@@ -21,80 +21,14 @@ concurrency:
 jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   # Stage 1 — Quality Gates (lint + unit + integration + model export)
+  # Uses reusable _quality.yml workflow to avoid duplication with ci.yml.
   # ═══════════════════════════════════════════════════════════════════════════
   quality:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - run: pnpm config set approve-builds true 2>/dev/null || true
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-
-      - name: Lint & Format
-        run: |
-          pnpm lint
-          pnpm format:check
-
-      - name: Unit Tests (no ONNX model)
-        run: pnpm test:unit
-
-      - name: Setup Python
-        if: ${{ !inputs.skip_tests }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Cache ONNX model (restore)
-        if: ${{ !inputs.skip_tests }}
-        id: cache-model
-        uses: actions/cache@v6
-        with:
-          path: models/timesfm-2.5.onnx
-          key: timesfm-model-${{ hashFiles('scripts/export-onnx.py', 'models/model-descriptor.json') }}-v4
-
-      - name: Export model for testing
-        if: ${{ !inputs.skip_tests && steps.cache-model.outputs.cache-hit != 'true' }}
-        run: |
-          pip install "timesfm[torch]" onnx onnxruntime onnxscript torch
-          python3 scripts/export-onnx.py \
-            --model google/timesfm-2.5-200m-pytorch \
-            --output models/timesfm-2.5.onnx \
-            --skip-validation
-        timeout-minutes: 15
-
-      - name: Run tests with coverage
-        if: ${{ !inputs.skip_tests }}
-        run: pnpm test:coverage
-
-      - name: Check coverage thresholds
-        if: ${{ !inputs.skip_tests }}
-        run: node scripts/ci-coverage-check.js --tier release --verbose
-
-      - name: Ensure coverage directory exists
-        if: ${{ !inputs.skip_tests }}
-        run: |
-          mkdir -p coverage
-          if [ ! -f coverage/coverage-summary.json ]; then
-            echo '{"total":{"lines":{"pct":0},"branches":{"pct":0},"functions":{"pct":0},"statements":{"pct":0}}}' > coverage/coverage-summary.json
-          fi
-        continue-on-error: true
-
-      - name: Upload coverage
-        if: ${{ !inputs.skip_tests }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report
-          path: coverage/
-          retention-days: 7
+    uses: ./.github/workflows/_quality.yml
+    with:
+      node_version: '22'
+      run_integration: ${{ !inputs.skip_tests }}
+      coverage_tier: release
 
   # ═══════════════════════════════════════════════════════════════════════════
   # Stage 2 — Benchmark (Node.js native ONNX) — reuses cached model
@@ -325,6 +259,10 @@ jobs:
         continue-on-error: true
 
       # ── Build coverage dashboard + root landing page ──
+      - name: Verify excluded-file test coverage
+        run: node scripts/ci-coverage-excluded-check.js --verbose
+        continue-on-error: true
+
       - name: Prepare pages
         run: node scripts/prepare-pages.js
 

@@ -95,11 +95,11 @@ export function createForecastConfig(
 }
 
 /**
- * Check whether two ForecastConfigs are equivalent (ignoring fields that
- * don't affect the compiled decode function).
+ * Check whether two ForecastConfigs are equivalent.
  *
- * @deprecated This function is not used in the current codebase and may be
- * removed in a future version. If you depend on it, please open an issue.
+ * Compares all fields that affect forecasting behaviour.  Useful for
+ * detecting config drift in long-running pipelines and for test assertions
+ * that verify config round-tripping through validateAndNormalizeConfig.
  */
 export function configsEqual(a: ForecastConfig, b: ForecastConfig): boolean {
   const keys: Array<keyof ForecastConfig> = [

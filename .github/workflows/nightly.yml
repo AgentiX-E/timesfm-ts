@@ -36,7 +36,7 @@ jobs:
       - name: Trigger model release
         if: steps.version-check.outputs.changed == 'true'
         run: |
-          gh workflow run model-release.yml
+          gh workflow run model-release.yml --ref master
           echo "Triggered model-release.yml for new HF revision"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
