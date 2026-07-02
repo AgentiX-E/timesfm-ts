@@ -57,7 +57,7 @@ function main() {
           .replace('.ts', '');
         const hasRefs =
           content.includes(moduleName) ||
-          content.includes(srcFile.split('/').pop()!.replace('.ts', ''));
+          content.includes(srcFile.split('/').pop()?.replace('.ts', ''));
         if (hasRefs) {
           found = true;
           verified.push({ srcFile, testFile });
