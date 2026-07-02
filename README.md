@@ -213,16 +213,16 @@ pnpm run check:latest
 
 ## Documentation & Reports
 
-| Resource          | Description                                                                      | URL                                                                                                |
-| ----------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 📚 **API Docs**   | Full TypeDoc reference for all packages                                          | [agentix-e.github.io/timesfm-ts/api/](https://agentix-e.github.io/timesfm-ts/api/)                 |
-| 📊 **Benchmark**  | Inference latency, throughput & accuracy reports (Node.js + WASM)                | [agentix-e.github.io/timesfm-ts/benchmark/](https://agentix-e.github.io/timesfm-ts/benchmark/)     |
-| 📈 **Coverage**   | Line, branch, function & statement coverage (≥95% on all covered source modules) | [agentix-e.github.io/timesfm-ts/coverage/](https://agentix-e.github.io/timesfm-ts/coverage/)       |
-| 📦 **npm (core)**         | `@agentix-e/timesfm-core`                                                        | [npmjs.com/package/@agentix-e/timesfm-core](https://www.npmjs.com/package/@agentix-e/timesfm-core) |
-| 📦 **npm (node)**         | `@agentix-e/timesfm-node`                                                        | [npmjs.com/package/@agentix-e/timesfm-node](https://www.npmjs.com/package/@agentix-e/timesfm-node) |
-| 📦 **npm (xreg)**         | `@agentix-e/timesfm-xreg`                                                        | [npmjs.com/package/@agentix-e/timesfm-xreg](https://www.npmjs.com/package/@agentix-e/timesfm-xreg) |
-| 📦 **npm (cli)**          | `@agentix-e/timesfm-cli`                                                         | [npmjs.com/package/@agentix-e/timesfm-cli](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   |
-| 📦 **npm (web)**          | `@agentix-e/timesfm-web`                                                         | [npmjs.com/package/@agentix-e/timesfm-web](https://www.npmjs.com/package/@agentix-e/timesfm-web)   |
+| Resource                  | Description                                                                      | URL                                                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 📚 **API Docs**           | Full TypeDoc reference for all packages                                          | [agentix-e.github.io/timesfm-ts/api/](https://agentix-e.github.io/timesfm-ts/api/)                                 |
+| 📊 **Benchmark**          | Inference latency, throughput & accuracy reports (Node.js + WASM)                | [agentix-e.github.io/timesfm-ts/benchmark/](https://agentix-e.github.io/timesfm-ts/benchmark/)                     |
+| 📈 **Coverage**           | Line, branch, function & statement coverage (≥95% on all covered source modules) | [agentix-e.github.io/timesfm-ts/coverage/](https://agentix-e.github.io/timesfm-ts/coverage/)                       |
+| 📦 **npm (core)**         | `@agentix-e/timesfm-core`                                                        | [npmjs.com/package/@agentix-e/timesfm-core](https://www.npmjs.com/package/@agentix-e/timesfm-core)                 |
+| 📦 **npm (node)**         | `@agentix-e/timesfm-node`                                                        | [npmjs.com/package/@agentix-e/timesfm-node](https://www.npmjs.com/package/@agentix-e/timesfm-node)                 |
+| 📦 **npm (xreg)**         | `@agentix-e/timesfm-xreg`                                                        | [npmjs.com/package/@agentix-e/timesfm-xreg](https://www.npmjs.com/package/@agentix-e/timesfm-xreg)                 |
+| 📦 **npm (cli)**          | `@agentix-e/timesfm-cli`                                                         | [npmjs.com/package/@agentix-e/timesfm-cli](https://www.npmjs.com/package/@agentix-e/timesfm-cli)                   |
+| 📦 **npm (web)**          | `@agentix-e/timesfm-web`                                                         | [npmjs.com/package/@agentix-e/timesfm-web](https://www.npmjs.com/package/@agentix-e/timesfm-web)                   |
 | 📦 **npm (hierarchical)** | `@agentix-e/timesfm-hierarchical`                                                | [npmjs.com/package/@agentix-e/timesfm-hierarchical](https://www.npmjs.com/package/@agentix-e/timesfm-hierarchical) |
 
 ## System Requirements

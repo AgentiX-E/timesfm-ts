@@ -627,9 +627,7 @@ describe('model-downloader', () => {
       process.env.HTTPS_PROXY = 'http://proxy:3128';
       process.env.NO_PROXY = '.github.com';
 
-      nock('https://api.github.com')
-        .get('/releases/download/v1/model.zip')
-        .reply(404);
+      nock('https://api.github.com').get('/releases/download/v1/model.zip').reply(404);
 
       try {
         await downloadModel({

@@ -211,17 +211,13 @@ program
   .option('--no-positive', 'Disable positive-value inference')
   .option('--no-fix-quantile-crossing', 'Disable quantile crossing fix')
   .option('--no-continuous-quantile-head', 'Disable continuous quantile head')
-  .option(
-    '--proxy-url <url>',
-    'Proxy URL for auto-downloading model through corporate firewall',
-  )
+  .option('--proxy-url <url>', 'Proxy URL for auto-downloading model through corporate firewall')
   .option('--proxy-username <user>', 'Proxy authentication username')
   .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
   .action(async (input: string, options: Record<string, unknown>) => {
     try {
       // Build proxy config from CLI args (only used for auto-download fallback)
-      const proxyUrl =
-        (options.proxyUrl as string) || process.env.TIMESFM_PROXY_URL || undefined;
+      const proxyUrl = (options.proxyUrl as string) || process.env.TIMESFM_PROXY_URL || undefined;
       const proxyUsername =
         (options.proxyUsername as string) || process.env.TIMESFM_PROXY_USERNAME || undefined;
       const proxyPassword =
@@ -231,10 +227,7 @@ program
         ? { url: proxyUrl, username: proxyUsername, password: proxyPassword }
         : undefined;
 
-      const resolvedPath = await resolveModelPath(
-        options.model as string | undefined,
-        proxyConfig,
-      );
+      const resolvedPath = await resolveModelPath(options.model as string | undefined, proxyConfig);
       if (!resolvedPath) {
         throw new Error('Failed to resolve model path.');
       }
