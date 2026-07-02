@@ -604,7 +604,10 @@ describe('model-downloader', () => {
       expect(proxyAgentCalls[0].uri).toContain('proxy:3128');
     });
 
-    it('NO_PROXY with .github.com strips proxy (subdomain match)', async () => {
+    it('NO_PROXY with .github.com does not match bare github.com (cURL spec)', async () => {
+      // Per cURL standard: '.github.com' matches subdomains like 'api.github.com'
+      // but NOT the bare 'github.com' itself.  Since our target is 'github.com',
+      // the dot-prefixed pattern should NOT exclude the proxy.
       process.env.HTTPS_PROXY = 'http://proxy:3128';
       process.env.NO_PROXY = '.github.com';
 
@@ -614,6 +617,31 @@ describe('model-downloader', () => {
         // Expected
       }
 
+      // .github.com does NOT match github.com → proxy SHOULD be applied
+      expect(proxyAgentCalls.length).toBe(1);
+      expect(proxyAgentCalls[0].uri).toContain('proxy:3128');
+    });
+
+    it('NO_PROXY with .github.com matches actual subdomain (cURL spec)', async () => {
+      // Per cURL standard: '.github.com' matches 'api.github.com'.
+      process.env.HTTPS_PROXY = 'http://proxy:3128';
+      process.env.NO_PROXY = '.github.com';
+
+      nock('https://api.github.com')
+        .get('/releases/download/v1/model.zip')
+        .reply(404);
+
+      try {
+        await downloadModel({
+          force: true,
+          logger: () => {},
+          url: 'https://api.github.com/releases/download/v1/model.zip',
+        });
+      } catch {
+        // Expected
+      }
+
+      // .github.com matches api.github.com → proxy should NOT be applied
       expect(proxyAgentCalls.length).toBe(0);
     });
 

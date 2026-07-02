@@ -229,10 +229,11 @@ function resolveProxyConfig(options?: DownloadOptions): ProxyConfig | null {
       .split(',')
       .map((p) => p.trim())
       .filter(Boolean);
-    // Extract the target host from the release URL.
+    // Extract the target host from the actual download URL (supports custom URLs).
     const targetHost = (() => {
       try {
-        return new URL(releaseUrl(DOWNLOAD_DEFAULT_PRECISION)).hostname.toLowerCase();
+        const url = options?.url ?? releaseUrl(DOWNLOAD_DEFAULT_PRECISION);
+        return new URL(url).hostname.toLowerCase();
       } catch {
         return 'github.com';
       }

@@ -91,9 +91,13 @@ export default [
     },
   },
 
-  // JS scripts
+  // JS scripts (ESM — uses import/export syntax)
   {
     files: ['scripts/**/*.js', '*.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+    },
     rules: {
       'no-console': 'off',
     },
