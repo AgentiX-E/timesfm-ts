@@ -221,12 +221,27 @@ function resolveProxyConfig(options?: DownloadOptions): ProxyConfig | null {
     process.env.HTTP_PROXY ||
     process.env.http_proxy;
 
-  // If NO_PROXY matches the GitHub releases domain, skip standard proxy
+  // If NO_PROXY is set, check whether the target host is excluded.
+  // NO_PROXY supports wildcards (*), domain suffixes (.example.com), and
+  // exact hostnames — matching standard cURL/wget behaviour.
   if (standardUrl && noProxy) {
-    const noProxyPatterns = noProxy.split(',').map((p) => p.trim());
-    const isExcluded = noProxyPatterns.some(
-      (p) => p === '*' || p === 'github.com' || p === '.github.com',
-    );
+    const noProxyPatterns = noProxy
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    // Extract the target host from the release URL.
+    const targetHost = (() => {
+      try {
+        return new URL(releaseUrl(DOWNLOAD_DEFAULT_PRECISION)).hostname.toLowerCase();
+      } catch {
+        return 'github.com';
+      }
+    })();
+    const isExcluded = noProxyPatterns.some((p) => {
+      if (p === '*') return true;
+      if (p.startsWith('.') && targetHost.endsWith(p)) return true;
+      return p === targetHost;
+    });
     if (!isExcluded) {
       return { url: standardUrl };
     }
@@ -618,34 +633,36 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
 /**
  * Extract a zip file to a target directory.
  *
- * Tries multiple extraction backends for maximum cross-platform compatibility:
- *   1. `unzip` (Linux/macOS, BSD)
- *   2. `7z` (cross-platform, common on Windows CI)
- *   3. `powershell -Command Expand-Archive` (Windows built-in)
+ * Tries multiple extraction backends in platform-aware order:
+ *   - Windows: PowerShell Expand-Archive → 7z → unzip
+ *   - Unix (Linux / macOS / BSD): unzip → 7z
  *
  * If all backends fail, a descriptive error with platform-specific
  * installation instructions is thrown.
- *
- * **Optimization note**: The backends are tried in order regardless of
- * platform.  On Windows, `unzip` is tried first (almost certain to fail)
- * before reaching `7z` or PowerShell.  A platform-aware reordering
- * (e.g., try PowerShell first on Windows, unzip first on Unix) would
- * eliminate wasted spawn attempts and reduce extraction latency.
  */
 async function extractZip(zipPath: string, outDir: string): Promise<void> {
-  const backends: Array<() => Promise<void>> = [
-    () => spawnExtractor('unzip', ['-o', zipPath, '-d', outDir]),
-    () => spawnExtractor('7z', ['x', `-o${outDir}`, '-y', zipPath]),
-    () => {
-      // PowerShell Expand-Archive (Windows)
-      // Escape single quotes by doubling them to prevent command injection:
-      // paths like C:\Users\O'Brien\model.zip are safe after escaping
-      const escapedZip = zipPath.replace(/'/g, "''");
-      const escapedDir = outDir.replace(/'/g, "''");
-      const psCmd = `Expand-Archive -Path '${escapedZip}' -DestinationPath '${escapedDir}' -Force`;
-      return spawnExtractor('powershell', ['-NoProfile', '-Command', psCmd]);
-    },
-  ];
+  // Platform-aware backend ordering: try the native backend first to
+  // avoid wasted spawn attempts on incompatible platforms.
+  const platform = process.platform;
+  let backends: Array<() => Promise<void>>;
+
+  if (platform === 'win32') {
+    backends = [
+      () => {
+        const escapedZip = zipPath.replace(/'/g, "''");
+        const escapedDir = outDir.replace(/'/g, "''");
+        const psCmd = `Expand-Archive -Path '${escapedZip}' -DestinationPath '${escapedDir}' -Force`;
+        return spawnExtractor('powershell', ['-NoProfile', '-Command', psCmd]);
+      },
+      () => spawnExtractor('7z', ['x', `-o${outDir}`, '-y', zipPath]),
+      () => spawnExtractor('unzip', ['-o', zipPath, '-d', outDir]),
+    ];
+  } else {
+    backends = [
+      () => spawnExtractor('unzip', ['-o', zipPath, '-d', outDir]),
+      () => spawnExtractor('7z', ['x', `-o${outDir}`, '-y', zipPath]),
+    ];
+  }
 
   const errors: string[] = [];
 
@@ -659,7 +676,6 @@ async function extractZip(zipPath: string, outDir: string): Promise<void> {
   }
 
   // All backends failed — provide helpful error
-  const platform = process.platform;
   const installHint =
     platform === 'win32'
       ? 'Install 7-Zip: winget install 7zip.7zip'
@@ -668,7 +684,7 @@ async function extractZip(zipPath: string, outDir: string): Promise<void> {
         : 'Install unzip: apt-get install unzip  or  yum install unzip';
 
   throw new DownloadError(
-    `Failed to extract model zip. Tried 3 backends — all failed:\n` +
+    `Failed to extract model zip. Tried ${backends.length} backend(s) — all failed:\n` +
       errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n') +
       `\n\nPlatform-specific fix: ${installHint}` +
       `\n\nAlternatively, extract manually:\n` +

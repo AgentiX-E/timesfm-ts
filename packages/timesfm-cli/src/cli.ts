@@ -27,6 +27,7 @@ import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { csvForecast, type CSVForecastOptions } from './csv-forecast';
+import type { ProxyConfig, DownloadOptions } from '@agentix-e/timesfm-core';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
@@ -158,8 +159,15 @@ program
  *   3. Path from `timesfm setup -o <path>` in the same process (programmatic use only)
  *   4. Default cache path (~/.cache/timesfm-ts/timesfm-2.5.onnx)
  *   5. Auto-download to default cache path
+ *
+ * @param explicitPath  Path from `--model` flag.
+ * @param proxyConfig   Optional proxy config forwarded to auto-download (step 5).
+ *                      When omitted, environment variables are used as fallback.
  */
-async function resolveModelPath(explicitPath: string | undefined): Promise<string> {
+async function resolveModelPath(
+  explicitPath: string | undefined,
+  proxyConfig?: ProxyConfig,
+): Promise<string> {
   // 1. Explicit --model flag
   if (explicitPath) return explicitPath;
 
@@ -176,9 +184,13 @@ async function resolveModelPath(explicitPath: string | undefined): Promise<strin
   const cached = core.getCachedModelPath();
   if (cached) return cached;
 
-  // 5. Auto-download (proxy is resolved automatically from env vars inside downloadModel)
+  // 5. Auto-download — proxy is resolved from CLI args first, then env vars
   console.error('No model found. Downloading TimesFM 2.5 200M…');
-  return core.downloadModel();
+  const downloadOpts: DownloadOptions = {};
+  if (proxyConfig) {
+    downloadOpts.proxy = proxyConfig;
+  }
+  return core.downloadModel(downloadOpts);
 }
 
 program
@@ -199,9 +211,30 @@ program
   .option('--no-positive', 'Disable positive-value inference')
   .option('--no-fix-quantile-crossing', 'Disable quantile crossing fix')
   .option('--no-continuous-quantile-head', 'Disable continuous quantile head')
+  .option(
+    '--proxy-url <url>',
+    'Proxy URL for auto-downloading model through corporate firewall',
+  )
+  .option('--proxy-username <user>', 'Proxy authentication username')
+  .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
   .action(async (input: string, options: Record<string, unknown>) => {
     try {
-      const resolvedPath = await resolveModelPath(options.model as string | undefined);
+      // Build proxy config from CLI args (only used for auto-download fallback)
+      const proxyUrl =
+        (options.proxyUrl as string) || process.env.TIMESFM_PROXY_URL || undefined;
+      const proxyUsername =
+        (options.proxyUsername as string) || process.env.TIMESFM_PROXY_USERNAME || undefined;
+      const proxyPassword =
+        (options.proxyPassword as string) || process.env.TIMESFM_PROXY_PASSWORD || undefined;
+
+      const proxyConfig = proxyUrl
+        ? { url: proxyUrl, username: proxyUsername, password: proxyPassword }
+        : undefined;
+
+      const resolvedPath = await resolveModelPath(
+        options.model as string | undefined,
+        proxyConfig,
+      );
       if (!resolvedPath) {
         throw new Error('Failed to resolve model path.');
       }
