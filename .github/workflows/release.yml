@@ -4,11 +4,6 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      skip_tests:
-        description: 'Skip full test suite (for hotfix releases)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -27,7 +22,7 @@ jobs:
     uses: ./.github/workflows/_quality.yml
     with:
       node_version: '22'
-      run_integration: ${{ !inputs.skip_tests }}
+      run_integration: true
       coverage_tier: release
 
   # ═══════════════════════════════════════════════════════════════════════════
@@ -35,7 +30,6 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   benchmark:
     needs: quality
-    if: ${{ !inputs.skip_tests }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -87,7 +81,6 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   web-benchmark:
     needs: quality
-    if: ${{ !inputs.skip_tests }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -139,7 +132,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   publish-npm:
     needs: [quality, benchmark, web-benchmark]
-    if: ${{ !cancelled() && needs.quality.result == 'success' && (needs.benchmark.result == 'success' || needs.benchmark.result == 'skipped') && (needs.web-benchmark.result == 'success' || needs.web-benchmark.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.benchmark.result == 'success' && needs.web-benchmark.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -194,7 +187,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   deploy-pages:
     needs: [quality, benchmark, web-benchmark]
-    if: ${{ !cancelled() && needs.quality.result == 'success' && (needs.benchmark.result == 'success' || needs.benchmark.result == 'skipped') && (needs.web-benchmark.result == 'success' || needs.web-benchmark.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.benchmark.result == 'success' && needs.web-benchmark.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
