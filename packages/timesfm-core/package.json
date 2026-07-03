@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-core",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Core inference engine for TimesFM — zero-shot time series forecasting",
   "main": "./dist/index.js",

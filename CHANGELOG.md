@@ -5,7 +5,7 @@ All notable changes to timesfm-ts will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] — 2026-07-03
 
 ### Added
 
@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vitest.unit.config.ts` now generates `lcov` coverage format for CI artifact compatibility.
 - **`web-engine.ts`** and **`model-loader.ts`** added to TypeDoc entry points for comprehensive browser API documentation.
 - `vitest.globalSetup.ts` migrated to ESM-compatible `import.meta.url` pattern (replaced `__dirname`).
+- **Sixth package `@agentix-e/timesfm-node`** — Node.js ONNX Runtime engine extracted as a standalone package for clean dependency management.
+- **Seven package `@agentix-e/timesfm-hierarchical`** — Hierarchical time series reconciliation (bottom-up, OLS, WLS, MinT).
+- **`suggestBatchSize` options-object overload** — New `SuggestBatchSizeOptions` interface for cleaner API (backward-compatible).
+- **`docs/CUSTOM-ENGINE.md`** — Comprehensive guide for implementing custom `IInferenceEngine` backends.
+- Coverage & Benchmark badge links in all 6 package READMEs for uniform navigation.
 
 ### Changed
 
@@ -31,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **P0 — Critical doc fix**: Quantile forecast output shape corrected in `timesfm-core` & `timesfm-web` READMEs (`[1, 10, 24]` → `[1, 24, 10]`).
 - **P0-P2 comprehensive fixes** by @Lambertyan — comprehensive audit-driven quality improvements
   - Accuracy Gate in CI benchmark workflow (fails if TimesFM MAE ≥ naive baseline)
   - Real-world test fixtures in accuracy benchmark (businessMetric, stockPrice, hourlyTemp, eCommerce, regimeShift)
@@ -42,7 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - CI deploy-pages shell-escaping fix: inline `node -e` replaced with `scripts/prepare-pages.js`
   - Unit test coverage config with 95% thresholds in `vitest.unit.config.ts`, `pnpm test:unit:coverage` command
 - CLI proxy support documentation in `packages/timesfm-cli/README.md`
-
 - **xreg-engine.ts**: Normalization uses numerically-stable two-pass variance algorithm (was one-pass E[X²]−E[X]², susceptible to catastrophic cancellation)
 - **onnx-engine.ts**: `load()` now accepts `{ skipWarmup?: boolean }` option for benchmark precision; `IInferenceEngine` interface updated
 - **ci.yml**: Removed redundant `pnpm test` step (coverage run already validates all tests, saving ~3 min CI wall time)
@@ -50,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI `deploy-pages` job shell-escaping error (inline `node -e` with JS template literals interpreted as bash command substitution)
 - Prettier formatting consistency across all modified files (v3.8.4, matching lockfile)
 - Local/CI test consistency: `pnpm ci:local` now runs with coverage checks matching CI behavior
+- ARCHITECTURE.md: replaced non-existent 'top-down' strategy reference with actual implemented strategies
+- CONTRIBUTING.md: updated package count (four → six), added timesfm-node to project structure
+- Disk space requirements corrected: 1 GB → 2 GB across docs (model is ~928 MB extracted + temp zip)
+
+## [Unreleased]
 
 ## [0.3.1] — 2026-06-26
 
