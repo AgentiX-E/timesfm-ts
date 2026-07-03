@@ -163,7 +163,7 @@ ONNX Runtime:
 | Component      | Minimum      | Recommended       |
 | -------------- | ------------ | ----------------- |
 | RAM            | 4 GB         | 8 GB+             |
-| Disk           | 1 GB free    | SSD               |
+| Disk           | 2 GB free    | SSD               |
 | GPU (Optional) | 2 GB VRAM    | 4 GB+ VRAM        |
 | CPU Mode       | ✅ Available | Slower but viable |
 

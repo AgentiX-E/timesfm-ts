@@ -72,5 +72,5 @@ const model = await TimesFMModel.fromPretrained({
 
 - Node.js ≥ 22
 - 4+ GB RAM
-- 1 GB disk space for the ONNX model (~885 MB)
+- 2 GB disk space for the ONNX model (~885 MB zipped, ~928 MB extracted)
 - CUDA 12+ (optional, for GPU inference)

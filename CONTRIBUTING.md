@@ -16,6 +16,7 @@ pnpm install && pnpm build
 timesfm-ts/
 ├── packages/
 │   ├── timesfm-core/           # Core inference engine
+│   ├── timesfm-node/           # Node.js ONNX Runtime engine
 │   ├── timesfm-xreg/           # Covariate regression
 │   ├── timesfm-cli/            # CLI tool
 │   ├── timesfm-web/            # Browser inference engine (WASM/WebGPU)
@@ -199,6 +200,6 @@ pnpm changeset version
 pnpm changeset publish
 ```
 
-All four packages (`timesfm-core`, `timesfm-xreg`, `timesfm-cli`, `timesfm-web`) are **fixed together** — they always share the same version number. When creating a changeset, specify which packages are affected; the version bump will be applied uniformly.
+All six packages (`timesfm-core`, `timesfm-node`, `timesfm-xreg`, `timesfm-cli`, `timesfm-web`, `timesfm-hierarchical`) are **fixed together** — they always share the same version number. When creating a changeset, specify which packages are affected; the version bump will be applied uniformly.
 
 **Important**: CI automatically publishes to npm when release tags are pushed. The release workflow (`release.yml`) handles OIDC-based npm provenance attestation.

@@ -2,6 +2,6 @@
   "model": "timesfm-2.5-200m",
   "precision": "fp32",
   "created": "2026-06-30T00:00:00Z",
-  "description": "Performance baseline for regression detection. Updated manually or via scheduled CI job.",
+  "description": "Performance baseline for regression detection. Automatically updated by the scheduled weekly CI job (ci.yml, cron: '0 6 * * 1'). Initial baseline is populated on the first scheduled run after bootstrap.",
   "latency": []
 }

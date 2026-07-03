@@ -41,6 +41,7 @@ export {
   configsEqual,
   suggestBatchSize,
 } from './config';
+export type { SuggestBatchSizeOptions } from './config';
 
 // ---- Model Descriptor ----
 export {

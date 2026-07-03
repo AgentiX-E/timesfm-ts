@@ -121,6 +121,16 @@ export function configsEqual(a: ForecastConfig, b: ForecastConfig): boolean {
 // ---------------------------------------------------------------------------
 
 /**
+ * Options for {@link suggestBatchSize}.
+ */
+export interface SuggestBatchSizeOptions {
+  /** Available RAM in GB (auto-detected via `os.freemem()` if omitted). */
+  freeMemoryGB?: number;
+  /** Fraction of free RAM to use (0–1, default 0.5). */
+  memoryFraction?: number;
+}
+
+/**
  * Suggest a `perCoreBatchSize` based on available system memory.
  *
  * TimesFM 2.5 200M loads ~1.5 GB into RAM (model weights + activations).
@@ -135,18 +145,35 @@ export function configsEqual(a: ForecastConfig, b: ForecastConfig): boolean {
  * import { suggestBatchSize, createForecastConfig } from '@agentix-e/timesfm-core';
  *
  * const bs = suggestBatchSize();
+ * // or with explicit options:
+ * const bs = suggestBatchSize({ freeMemoryGB: 8, memoryFraction: 0.5 });
  * const fc = createForecastConfig({ perCoreBatchSize: bs });
  * ```
  *
- * @param freeMemoryGB   Available RAM in GB (auto-detected via `os.freemem()`).
- * @param memoryFraction   Fraction of free RAM to use (0–1, default 0.5).
+ * @param freeMemoryGBOrOptions  Available RAM in GB, or an options object.
+ * @param memoryFractionArg      Fraction of free RAM to use (0–1, default 0.5).
+ *                               Only used when the first argument is a number.
  * @returns Suggested batch size (1–16).
  */
-export function suggestBatchSize(freeMemoryGB?: number, memoryFraction: number = 0.5): number {
+export function suggestBatchSize(
+  freeMemoryGBOrOptions?: number | SuggestBatchSizeOptions,
+  memoryFractionArg: number = 0.5,
+): number {
   // ~1.5 GB for model + ONNX Runtime overhead
   const MODEL_OVERHEAD_GB = 1.5;
   // ~0.2 GB per additional batch element (intermediate tensors)
   const PER_BATCH_GB = 0.2;
+
+  let freeMemoryGB: number | undefined;
+  let memoryFraction: number = memoryFractionArg;
+
+  if (typeof freeMemoryGBOrOptions === 'object' && freeMemoryGBOrOptions !== null) {
+    freeMemoryGB = freeMemoryGBOrOptions.freeMemoryGB;
+    memoryFraction = freeMemoryGBOrOptions.memoryFraction ?? 0.5;
+  } else {
+    freeMemoryGB = freeMemoryGBOrOptions;
+    memoryFraction = memoryFractionArg;
+  }
 
   if (freeMemoryGB === undefined) {
     freeMemoryGB = os.freemem() / 1024 ** 3;
