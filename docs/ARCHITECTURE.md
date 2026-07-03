@@ -63,7 +63,7 @@
                            │ uses (optional)
 ┌──────────────────────────▼──────────────────────────────────┐
 │           @agentix-e/timesfm-hierarchical                     │
-│  Hierarchical reconciliation: bottom-up, top-down, MinT     │
+│  Hierarchical reconciliation: bottom-up, OLS, WLS, MinT     │
 │  Components: reconciliation, summing-matrix, orchestration  │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -154,6 +154,9 @@ ONNX-free, enabling:
 `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node`
 when no custom engine is provided, making the dependency truly optional for
 browser users.
+
+For implementing custom inference backends (React Native, Deno Deploy, etc.),
+see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
 ### 6. Model Downloader
 

@@ -233,7 +233,7 @@ pnpm run check:latest
 | **Node.js**           | ≥ 22.x                  | ≥ 22.x                             |
 | **RAM**               | 4 GB                    | 8 GB+                              |
 | **Disk (code)**       | 10 MB                   | —                                  |
-| **Disk (model)**      | 1 GB                    | SSD                                |
+| **Disk (model)**      | 2 GB                    | SSD                                |
 | **GPU** (optional)    | 2 GB VRAM               | 4 GB+ VRAM (CUDA)                  |
 | **Python** (optional) | ≥ 3.10                  | Only needed for HuggingFace export |
 

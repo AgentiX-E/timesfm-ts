@@ -4,6 +4,8 @@
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-web.html)
+[![Benchmark](https://img.shields.io/badge/benchmark-latest-blue)](https://agentix-e.github.io/timesfm-ts/benchmark/)
+[![Coverage](https://img.shields.io/badge/coverage-report-blue)](https://agentix-e.github.io/timesfm-ts/coverage/)
 
 ## Overview
 
@@ -57,7 +59,7 @@ const result = await model.forecast(24, [
 ]);
 
 console.log(result.pointForecast); // Shape: [1, 24]
-console.log(result.quantileForecast); // Shape: [1, 10, 24]
+console.log(result.quantileForecast); // Shape: [1, 24, 10]
 
 await model.dispose();
 ```
