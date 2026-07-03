@@ -138,7 +138,8 @@ jobs:
   # Stage 4 — Publish npm Packages (OIDC)
   # ═══════════════════════════════════════════════════════════════════════════
   publish-npm:
-    needs: [quality, benchmark, web-benchmark]
+    needs: [quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -192,7 +193,8 @@ jobs:
   # Stage 5 — Deploy Documentation to GitHub Pages
   # ═══════════════════════════════════════════════════════════════════════════
   deploy-pages:
-    needs: [quality, benchmark, web-benchmark]
+    needs: [quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
