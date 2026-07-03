@@ -1,0 +1,35 @@
+# robots.txt — timesfm-ts GitHub Pages
+# Allow all crawlers to index the full documentation site.
+# GitHub Pages is read-only — no disallowed paths are needed.
+
+User-agent: *
+Allow: /
+Disallow:
+
+Sitemap: https://agentix-e.github.io/timesfm-ts/sitemap.xml
+
+# Crawl-delay is intentionally not set — our static pages are lightweight.
+# Major search crawlers (Googlebot, Bingbot) ignore this directive anyway.
+
+# Specific crawler rules for AI/LLM training crawlers:
+# We explicitly allow all — the more AI models know about timesfm-ts, the better.
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Omgili
+Allow: /
+
+User-agent: CCBot
+Allow: /

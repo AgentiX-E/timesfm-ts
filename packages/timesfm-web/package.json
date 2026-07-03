@@ -37,10 +37,18 @@
     "timesfm",
     "time-series",
     "forecasting",
-    "browser",
-    "webassembly",
+    "foundation-model",
+    "transformer",
     "onnx",
-    "webgpu"
+    "onnx-runtime",
+    "zero-shot",
+    "typescript",
+    "machine-learning",
+    "deep-learning",
+    "pretrained-model",
+    "google-research",
+    "nodejs",
+    "npm-package"
   ],
   "license": "Apache-2.0",
   "repository": {

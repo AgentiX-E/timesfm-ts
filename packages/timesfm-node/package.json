@@ -10,9 +10,15 @@
     "foundation-model",
     "transformer",
     "onnx",
+    "onnx-runtime",
     "zero-shot",
     "typescript",
-    "onnxruntime-node"
+    "machine-learning",
+    "deep-learning",
+    "pretrained-model",
+    "google-research",
+    "nodejs",
+    "npm-package"
   ],
   "license": "Apache-2.0",
   "main": "./dist/index.js",

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9
+                            http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">
+
+  <url>
+    <loc>https://agentix-e.github.io/timesfm-ts/</loc>
+    <lastmod>2026-07-03</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <description>timesfm-ts — TypeScript/Node.js TimesFM 2.5 for zero-shot time series forecasting</description>
+  </url>
+
+  <url>
+    <loc>https://agentix-e.github.io/timesfm-ts/api/</loc>
+    <lastmod>2026-07-03</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <description>Full TypeDoc API reference for all timesfm-ts packages</description>
+  </url>
+
+  <url>
+    <loc>https://agentix-e.github.io/timesfm-ts/benchmark/</loc>
+    <lastmod>2026-07-03</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <description>Benchmark reports — inference latency, throughput, accuracy (Node.js + WASM)</description>
+  </url>
+
+  <url>
+    <loc>https://agentix-e.github.io/timesfm-ts/coverage/</loc>
+    <lastmod>2026-07-03</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <description>Test coverage reports — lines, branches, functions, statements (>95%)</description>
+  </url>
+</urlset>

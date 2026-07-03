@@ -118,43 +118,38 @@ function writeCoverageIndex() {
 }
 
 // ── Root landing page ─────────────────────────────────────────────────────
+//
+// The root docs/index.html is a hand-crafted SEO-optimized template
+// committed to the repository.  prepare-pages.js does NOT regenerate it —
+// TypeDoc, benchmark, and coverage content are linked via stable URLs
+// and deployed independently by the CI pipeline.
+//
+// We only ensure the file exists; if missing (e.g. fresh checkout),
+// a minimal placeholder is written so the Pages deployment never 404s.
 
-function writeRootLandingPage() {
+function ensureRootLandingPage() {
   ensureDir('docs');
+  const indexPath = path.join('docs', 'index.html');
+  if (fs.existsSync(indexPath)) {
+    console.log('[prepare-pages] Root landing page exists — preserving hand-crafted template');
+    return;
+  }
+  // Absolute minimal fallback — the real template should be in the repo.
   const html =
     [
       '<!DOCTYPE html>',
       '<html lang="en">',
-      '<head>',
-      '<meta charset="UTF-8">',
-      '<title>timesfm-ts &middot; Docs</title>',
-      '<style>',
-      'body{font-family:system-ui,sans-serif;max-width:800px;margin:3rem auto;padding:0 1.5rem;line-height:1.7;color:#1a1a2e;background:#fafbfc}',
-      'h1{font-size:2rem;border-bottom:3px solid #2563eb;padding-bottom:0.5rem}',
-      '.card{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:1.5rem;margin:1.5rem 0;box-shadow:0 1px 3px rgba(0,0,0,0.05)}',
-      '.card h2{margin-top:0;font-size:1.3rem}.card a{color:#2563eb;text-decoration:none;font-weight:500}.card a:hover{text-decoration:underline}',
-      '.card p{color:#6b7280;margin:0.5rem 0 0}',
-      '</style>',
-      '</head>',
-      '<body>',
-      '<h1>&#x1F680; timesfm-ts</h1>',
-      '<p>Node.js/TypeScript reimplementation of Google Research&apos;s TimesFM 2.5 &mdash; zero-shot time series forecasting.</p>',
-      '<div class=card><h2>&#x1F4DA; <a href="api/index.html">API Documentation</a></h2><p>Full TypeDoc reference for all packages</p></div>',
-      '<div class=card><h2>&#x1F4CA; <a href="benchmark/">Benchmark Reports</a></h2><p>Inference latency, throughput, and prediction accuracy benchmarks (Node.js + WASM comparison)</p></div>',
-      '<div class=card><h2>&#x1F4C8; <a href="coverage/">Test Coverage</a></h2><p>Code coverage reports (lines, branches, functions, statements)</p></div>',
-      '<div class=card><h2>&#x1F3D7; <a href="https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/ARCHITECTURE.md">Architecture</a></h2><p>System design, data flow, component breakdown, and design principles</p></div>',
-      '<div class=card><h2>&#x1F4BB; <a href="https://github.com/AgentiX-E/timesfm-ts">Source Code</a></h2><p>GitHub repository with README, contributing guide, and full source</p></div>',
-      '</body>',
+      '<head><meta charset="UTF-8"><title>timesfm-ts</title></head>',
+      '<body><h1>timesfm-ts</h1><p>Node.js/TypeScript TimesFM 2.5. <a href="api/">API Docs</a> &middot; <a href="benchmark/">Benchmarks</a> &middot; <a href="coverage/">Coverage</a></p></body>',
       '</html>',
     ].join('\n') + '\n';
-
-  fs.writeFileSync('docs/index.html', html);
-  console.log('[prepare-pages] Wrote docs/index.html');
+  fs.writeFileSync(indexPath, html);
+  console.log('[prepare-pages] Wrote minimal fallback docs/index.html');
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
 ensureWebBenchmarkDir();
 writeCoverageIndex();
-writeRootLandingPage();
+ensureRootLandingPage();
 console.log('[prepare-pages] All pages generated successfully.');

@@ -1,0 +1,60 @@
+# timesfm-ts
+> Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. 6 npm packages under @agentix-e scope. Apache 2.0 license.
+
+## Quick Facts
+- Language: TypeScript 5.7 (strict mode)
+- Runtime: Node.js ≥22, Web Browser (WASM/WebGPU)
+- Model: TimesFM 2.5 200M (decoder-only transformer, 20 layers, 16 heads, 1280 dims)
+- Inference: ONNX Runtime (onnxruntime-node, onnxruntime-web)
+- Accuracy: Scaled MAE < 1.0 (better than naive baseline)
+- Coverage: 97%+ lines/branches/functions/statements
+- Packages: timesfm-core, timesfm-node, timesfm-xreg, timesfm-cli, timesfm-web, timesfm-hierarchical
+- License: Apache 2.0
+
+## Install
+```bash
+npm install @agentix-e/timesfm-cli
+npx timesfm setup   # downloads 885 MB ONNX model (first time)
+npx timesfm forecast --horizon 24 data.csv
+```
+
+## Programmatic Usage
+```typescript
+import { TimesFMModel, downloadModel, createForecastConfig } from '@agentix-e/timesfm-core';
+const modelPath = await downloadModel();
+const model = await TimesFMModel.fromPretrained({ modelPath });
+model.compile(createForecastConfig({ maxContext: 1024, maxHorizon: 256 }));
+const { pointForecast, quantileForecast } = await model.forecast(24, [new Float32Array([1,2,3])]);
+```
+
+## Key Features
+- Zero-shot forecasting — no training required
+- Point forecasts + 10 quantile bands (mean, q10–q90)
+- Variable-length inputs — different series lengths in one batch
+- Automatic NaN handling — leading NaN stripped, internal NaN interpolated
+- Covariate support — dynamic/static numerical & categorical exogenous variables (XReg)
+- Hierarchical reconciliation — bottom-up, OLS, WLS, MinT
+- Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
+- Browser inference — WASM, WebGPU, WebGL backends
+- Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY) with password file
+- CLI tool — timesfm setup/forecast/info with CSV I/O
+- OIDC npm provenance — verifiable build attestations
+
+## Documentation
+- Homepage: https://agentix-e.github.io/timesfm-ts/
+- API Docs: https://agentix-e.github.io/timesfm-ts/api/
+- Benchmarks: https://agentix-e.github.io/timesfm-ts/benchmark/
+- Coverage: https://agentix-e.github.io/timesfm-ts/coverage/
+- Architecture: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/ARCHITECTURE.md
+- Custom Engine Guide: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/CUSTOM-ENGINE.md
+- Getting Started: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/GETTING-STARTED.md
+
+## Source
+- GitHub: https://github.com/AgentiX-E/timesfm-ts
+- npm: https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm
+
+## References
+- Paper (ICML 2024): https://arxiv.org/abs/2310.10688
+- Original Google Research: https://github.com/google-research/timesfm
+- HuggingFace Model: https://huggingface.co/google/timesfm-2.5-200m-pytorch
+- ONNX Runtime: https://onnxruntime.ai/

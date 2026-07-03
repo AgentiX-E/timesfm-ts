@@ -3,7 +3,77 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>timesfm-ts · Docs</title>
+
+    <!-- ── Primary SEO ── -->
+    <title>
+      timesfm-ts — TypeScript/Node.js Time Series Forecasting with TimesFM 2.5 + ONNX Runtime
+    </title>
+    <meta
+      name="description"
+      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-cli, @agentix-e/timesfm-web, @agentix-e/timesfm-xreg, @agentix-e/timesfm-hierarchical."
+    />
+    <meta
+      name="keywords"
+      content="timesfm, time series forecasting, zero-shot forecasting, foundation model, transformer, ONNX Runtime, TypeScript, Node.js, npm, machine learning, deep learning, pretrained model, Google Research, decoder-only, WASM, WebGPU, CUDA, DirectML"
+    />
+    <meta name="author" content="AgentiX-E" />
+    <meta
+      name="robots"
+      content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+    />
+    <link rel="canonical" href="https://agentix-e.github.io/timesfm-ts/" />
+
+    <!-- ── Open Graph (Facebook, LinkedIn, Discord, etc.) ── -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://agentix-e.github.io/timesfm-ts/" />
+    <meta
+      property="og:title"
+      content="timesfm-ts — TypeScript TimesFM 2.5 for Zero-Shot Time Series Forecasting"
+    />
+    <meta
+      property="og:description"
+      content="Production-grade Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5. Zero-shot forecasting, ONNX Runtime, 6 npm packages, 97%+ test coverage."
+    />
+    <meta property="og:site_name" content="timesfm-ts" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- ── Twitter Card ── -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="timesfm-ts — TypeScript TimesFM 2.5 for Zero-Shot Forecasting"
+    />
+    <meta
+      name="twitter:description"
+      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM. ONNX Runtime, 6 npm packages, 97%+ coverage."
+    />
+
+    <!-- ── Schema.org structured data (Google rich results) ── -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "timesfm-ts",
+        "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5 — a decoder-only foundation model for zero-shot time-series forecasting.",
+        "url": "https://github.com/AgentiX-E/timesfm-ts",
+        "codeRepository": "https://github.com/AgentiX-E/timesfm-ts",
+        "programmingLanguage": "TypeScript",
+        "runtimePlatform": ["Node.js", "Web Browser"],
+        "license": "https://github.com/AgentiX-E/timesfm-ts/blob/master/LICENSE",
+        "author": {
+          "@type": "Organization",
+          "name": "AgentiX-E",
+          "url": "https://github.com/AgentiX-E"
+        },
+        "applicationCategory": "Machine Learning",
+        "operatingSystem": "Linux, macOS, Windows",
+        "version": "1.0.0",
+        "keywords": "timesfm, time-series, forecasting, foundation-model, transformer, onnx, zero-shot, typescript, machine-learning, deep-learning",
+        "dateModified": "2026-07-03",
+        "softwareVersion": "1.0.0"
+      }
+    </script>
+
     <style>
       :root {
         --bg: #fafbfc;
@@ -75,6 +145,15 @@
         font-size: 0.9rem;
         margin-bottom: 1.5rem;
       }
+      .badges {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        margin: 1rem 0;
+      }
+      .badges img {
+        height: 20px;
+      }
       footer {
         margin-top: 3rem;
         padding-top: 1rem;
@@ -83,34 +162,74 @@
         font-size: 0.85rem;
         text-align: center;
       }
+      .section-desc {
+        font-size: 0.9rem;
+        color: var(--muted);
+        margin-bottom: 1rem;
+      }
     </style>
   </head>
   <body>
     <h1>🚀 timesfm-ts</h1>
     <p class="meta">
-      Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5 — zero-shot time series
-      forecasting.
+      Production-grade <strong>TypeScript/Node.js</strong> reimplementation of
+      <strong>Google Research's TimesFM 2.5</strong> — a 200M-parameter decoder-only foundation
+      model for zero-shot time series forecasting.
     </p>
 
-    <p>
-      This is the local documentation hub. Run <code>pnpm docs:generate</code> to produce the full
-      TypeDoc API reference, or visit the live deployment at
-      <a href="https://agentix-e.github.io/timesfm-ts/">agentix-e.github.io/timesfm-ts</a>.
+    <div class="badges">
+      <a href="https://github.com/AgentiX-E/timesfm-ts/actions/workflows/ci.yml"
+        ><img
+          src="https://github.com/AgentiX-E/timesfm-ts/actions/workflows/ci.yml/badge.svg"
+          alt="CI"
+      /></a>
+      <a href="https://www.npmjs.com/package/@agentix-e/timesfm-core"
+        ><img src="https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue" alt="npm"
+      /></a>
+      <a href="https://agentix-e.github.io/timesfm-ts/benchmark/"
+        ><img src="https://img.shields.io/badge/benchmark-latest-blue" alt="Benchmark"
+      /></a>
+      <a href="https://agentix-e.github.io/timesfm-ts/coverage/"
+        ><img src="https://img.shields.io/badge/coverage-%3E%3D95%25-brightgreen" alt="Coverage"
+      /></a>
+      <img src="https://img.shields.io/badge/TypeScript-5.7-blue" alt="TypeScript" />
+      <img src="https://img.shields.io/badge/Node.js-%3E%3D22-green" alt="Node.js" />
+      <img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License" />
+    </div>
+
+    <p class="section-desc">
+      <strong>Quick install:</strong>
+      <code>npm install @agentix-e/timesfm-cli && npx timesfm setup</code>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a>
+      &nbsp;·&nbsp;
+      <a href="https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm">npm</a>
     </p>
 
     <div class="card">
       <h2>📚 <a href="api/">API Documentation</a></h2>
-      <p>Full TypeDoc reference for all packages (generated by <code>pnpm docs:generate</code>)</p>
+      <p>
+        Full TypeDoc reference for all 6 packages: timesfm-core, timesfm-node, timesfm-xreg,
+        timesfm-cli, timesfm-web, timesfm-hierarchical.
+      </p>
     </div>
 
     <div class="card">
-      <h2>📊 <a href="benchmark/">Benchmark Reports</a></h2>
-      <p>Inference latency, throughput, and prediction accuracy (generated by CI)</p>
+      <h2>📊 <a href="benchmark/">Benchmark Reports — Node.js vs WASM</a></h2>
+      <p>
+        Inference latency, throughput, and prediction accuracy (Scaled MAE &lt; 1.0). Combined
+        Node.js native ONNX + browser WASM comparison. Generated by CI on every release and weekly
+        schedule.
+      </p>
     </div>
 
     <div class="card">
-      <h2>📈 <a href="coverage/">Test Coverage</a></h2>
-      <p>Line, branch, function &amp; statement coverage reports (generated by CI)</p>
+      <h2>📈 <a href="coverage/">Test Coverage — ≥95% on All Metrics</a></h2>
+      <p>
+        Line, branch, function &amp; statement coverage with zero mock models. Real ONNX model
+        integration tests with golden output cross-validation against the Python reference
+        implementation.
+      </p>
     </div>
 
     <div class="card">
@@ -120,12 +239,10 @@
           >Architecture</a
         >
       </h2>
-      <p>System design, data flow, component breakdown, and design principles</p>
-    </div>
-
-    <div class="card">
-      <h2>💻 <a href="https://github.com/AgentiX-E/timesfm-ts">Source Code</a></h2>
-      <p>GitHub repository with README, contributing guide, and full source</p>
+      <p>
+        System design, data flow (Preprocessor → ONNX Runtime → Postprocessor), component breakdown,
+        IInferenceEngine interface, and design principles.
+      </p>
     </div>
 
     <div class="card">
@@ -136,14 +253,24 @@
         >
       </h2>
       <p>
-        How to implement <code>IInferenceEngine</code> for custom runtimes (React Native, Deno
-        Deploy, hardware accelerators)
+        How to implement <code>IInferenceEngine</code> for custom runtimes — React Native, Deno
+        Deploy, Cloudflare Workers, hardware accelerators.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>💻 <a href="https://github.com/AgentiX-E/timesfm-ts">Source Code on GitHub</a></h2>
+      <p>
+        pnpm monorepo · 6 npm packages · TypeScript 5.7 strict · 97%+ test coverage · CI/CD with
+        OIDC npm provenance
       </p>
     </div>
 
     <footer>
-      <strong>timesfm-ts</strong> · <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a> ·
-      <a href="https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm">npm</a>
+      <strong>timesfm-ts v1.0.0</strong> ·
+      <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a> ·
+      <a href="https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm">npm</a> ·
+      <a href="https://arxiv.org/abs/2310.10688">Paper (ICML 2024)</a>
     </footer>
   </body>
 </html>

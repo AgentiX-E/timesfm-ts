@@ -32,11 +32,20 @@
   },
   "keywords": [
     "timesfm",
-    "cli",
-    "forecasting",
     "time-series",
-    "csv",
-    "command-line"
+    "forecasting",
+    "foundation-model",
+    "transformer",
+    "onnx",
+    "onnx-runtime",
+    "zero-shot",
+    "typescript",
+    "machine-learning",
+    "deep-learning",
+    "pretrained-model",
+    "google-research",
+    "nodejs",
+    "npm-package"
   ],
   "license": "Apache-2.0",
   "repository": {

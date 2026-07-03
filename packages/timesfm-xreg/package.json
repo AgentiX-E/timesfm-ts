@@ -32,12 +32,20 @@
   },
   "keywords": [
     "timesfm",
-    "covariates",
-    "xreg",
     "time-series",
     "forecasting",
-    "ridge-regression",
-    "one-hot-encoder"
+    "foundation-model",
+    "transformer",
+    "onnx",
+    "onnx-runtime",
+    "zero-shot",
+    "typescript",
+    "machine-learning",
+    "deep-learning",
+    "pretrained-model",
+    "google-research",
+    "nodejs",
+    "npm-package"
   ],
   "license": "Apache-2.0",
   "repository": {

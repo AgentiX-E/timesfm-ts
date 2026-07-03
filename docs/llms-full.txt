@@ -1,0 +1,242 @@
+# timesfm-ts — Full Project Context for AI Models
+
+## Project Identity
+- **Name**: timesfm-ts
+- **Organization**: AgentiX-E (https://github.com/AgentiX-E)
+- **Repository**: https://github.com/AgentiX-E/timesfm-ts
+- **Homepage**: https://agentix-e.github.io/timesfm-ts/
+- **npm scope**: @agentix-e
+- **License**: Apache 2.0
+- **Version**: 1.0.0
+- **TypeScript**: 5.7
+- **Node.js**: ≥22
+- **pnpm**: ≥10
+
+## What is timesfm-ts?
+timesfm-ts is a production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 — a 200M-parameter decoder-only foundation model for zero-shot time-series forecasting. It brings Google's state-of-the-art forecasting model to the Node.js and browser ecosystems via ONNX Runtime.
+
+The original Google TimesFM is a Python/PyTorch library published at ICML 2024. timesfm-ts is NOT a wrapper — it is a complete ground-up reimplementation in TypeScript, featuring:
+- Identical model architecture (20 transformer layers, 16 attention heads, 1280 model dims)
+- Identical preprocessing (RevIN normalization, NaN handling, patch splitting)
+- Identical decode loop (prefill phase + autoregressive decode with KV cache)
+- Identical postprocessing (flip invariance, continuous quantile head, quantile crossing fix)
+- Verified accuracy: golden output cross-validation against Python reference
+
+## Architecture Overview
+
+```
+Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Forecasts
+                   (NaN cleaning,      (Trained       (Flip invariance,
+                    patch splitting,     TimesFM 2.5     quantile calibration,
+                    RevIN normalize)     model)          crossing fix)
+```
+
+The project follows a strict layered architecture with dependency injection:
+
+### Layer 1: Core Engine (timesfm-core)
+- Pure TypeScript, zero runtime dependencies
+- Defines `IInferenceEngine` interface — pluggable backend abstraction
+- Implements the complete inference pipeline:
+  - Preprocessor: NaN cleaning, series padding/truncation, patch splitting, RevIN normalization
+  - Decode loop: Prefill (full forward pass) + Autoregressive decode (step-by-step with KV cache)
+  - Postprocessor: Flip invariance enforcement, continuous quantile head calibration, quantile crossing fix, z-score reversal, positive clamping
+- Exports `TimesFMModel` class — the main public API
+- Model downloader with proxy support, SHA-256 verification, streaming zip extraction
+- Welford running statistics for numerically stable RevIN
+- Error taxonomy: TimesFMError → DownloadError → ProxyAuthError, ChecksumMismatchError; ModelNotCompiledError, ModelNotFoundError, ConfigValidationError, HorizonExceededError, InferenceError, HierarchyValidationError, CovariateError
+
+### Layer 2: Inference Engines
+
+**timesfm-node**: Node.js ONNX Runtime engine (onnxruntime-node)
+- CPUExecutionProvider (default), CUDAExecutionProvider, DmlExecutionProvider
+- Concurrent batch inference via Promise.all (ONNX sessions are concurrent-safe)
+- Fixed-shape handling: pads variable inputs to match exported model shape [1, 16, 64]
+- Warmup inference for JIT compilation
+- skipWarmup option for precise cold-start benchmarking
+
+**timesfm-web**: Browser inference engine (onnxruntime-web)
+- Supports WebGPU (Chrome 113+, Edge 113+), WASM (all modern browsers), WebGL (fallback)
+- Automatic provider fallback: tries webgpu → wasm → webgl
+- Accepts model as URL string or pre-loaded ArrayBuffer
+- WASM binary path auto-detection (Node.js require.resolve → jsdelivr CDN fallback)
+- 885 MB model must fit in WASM ~4GB memory limit
+
+### Layer 3: Extensions
+
+**timesfm-xreg**: Covariate regression extension
+- Ridge regression (L2-regularized) via normal equations (ml-matrix)
+- OneHotEncoder (scikit-learn compatible) for categorical covariates
+- Dynamic numerical covariates (time-varying, e.g., weather, promotions)
+- Static numerical covariates (per-series constants, e.g., store ID)
+- Static categorical covariates
+- Two modes: "xreg + timesfm" (fit covariates first, forecast residuals), "timesfm + xreg" (forecast first, fit residuals)
+- Numerically stable two-pass variance algorithm
+
+**timesfm-hierarchical**: Hierarchical forecast reconciliation
+- Strategies: Bottom-Up, OLS (Ordinary Least Squares), WLS (Weighted Least Squares), MinT (Minimum Trace with covariance)
+- Builds summing matrix S (m×n) from node hierarchy
+- Computes optimal projection matrix P for each strategy
+- Reconciles base forecasts to ensure coherence (child sum = parent)
+
+### Layer 4: CLI Tool (timesfm-cli)
+- Commander-based CLI with commands: setup, forecast, info
+- CSV input/output with auto NaN interpolation (csv-parse, csv-stringify)
+- Model path resolution: --model flag → TIMESFM_MODEL_PATH env → cache → auto-download
+- Proxy support via --proxy-url, --proxy-username, --proxy-password CLI flags
+
+## Monorepo Structure (pnpm workspace)
+```
+timesfm-ts/
+├── packages/
+│   ├── timesfm-core/           # Core inference engine (19 source files)
+│   ├── timesfm-node/           # Node.js ONNX Runtime engine (2 source files)
+│   ├── timesfm-xreg/           # Covariate regression (3 source files)
+│   ├── timesfm-cli/            # CLI tool (2 source files)
+│   ├── timesfm-web/            # Browser/WASM engine (3 source files)
+│   └── timesfm-hierarchical/   # Hierarchical reconciliation (5 source files)
+├── scripts/                    # CI/CD scripts (pipeline, benchmark, export, etc.)
+├── docs/                       # Documentation (arch, custom engine guide, etc.)
+├── models/                     # ONNX models (gitignored, LFS-tracked)
+└── benchmarks/                 # Performance baseline data
+```
+
+## Technical Specifications
+
+### Model Architecture (TimesFM 2.5 200M)
+- Type: Decoder-only transformer
+- Layers: 20
+- Attention heads: 16
+- Model dimensions: 1280
+- Head dimension: 80
+- Input patch length: 32
+- Output patch length: 128
+- Output quantile length: 1024
+- Context limit: 16,384 time steps
+- Exported patches: 16 (fixed ONNX shape)
+- Tokenizer: 64-dim (32 values + 32 mask) per patch
+- Quantiles: mean + q10, q20, q30, q40, q50, q60, q70, q80, q90
+- Decode index: 5 (median quantile)
+
+### ONNX Model
+- File: timesfm-2.5.onnx (~928 MB)
+- Input: inputs [1, 16, 64] (batch=1, patches=16, tokenizer_dim=64)
+- Outputs: input_emb [1, 16, 1280], output_emb [1, 16, 1280], output_ts [1, 16, 1280], output_qs [1, 16, 10240]
+- Opset: 18
+- SHA-256: verified per model-descriptor.json
+- Distribution: GitHub Releases (timesfm-latest channel), auto-downloaded on first use
+
+### ForecastConfig Parameters
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| maxContext | number | 1024 | Max context window (rounded to 32x) |
+| maxHorizon | number | 256 | Max forecast horizon (rounded to 128x) |
+| normalizeInputs | boolean | true | Z-score normalize inputs |
+| useContinuousQuantileHead | boolean | true | Better prediction intervals |
+| forceFlipInvariance | boolean | true | Ensure f(-x) = -f(x) |
+| inferIsPositive | boolean | true | Clamp forecasts ≥ 0 for positive inputs |
+| fixQuantileCrossing | boolean | true | Monotonic quantiles |
+| returnBackcast | boolean | false | Return input reconstruction |
+| perCoreBatchSize | number | 1 | Series per batch (more = throughput, less = memory) |
+
+### Output Shape
+| Output | Shape | Description |
+|--------|-------|-------------|
+| pointForecast | (B, H) | Median forecast |
+| quantileForecast | (B, H, 10) | Full distribution |
+| backcast | (B, C) | Input reconstruction (if returnBackcast) |
+
+## API Design
+```typescript
+// 1. Load model (with DI)
+const model = await TimesFMModel.fromPretrained({
+  modelPath: './timesfm-2.5.onnx',
+  executionProvider: 'cpu',      // 'cpu' | 'cuda' | 'dml'
+  intraOpNumThreads: 4,          // 0 = auto
+  skipWarmup: false,             // true for benchmarking
+});
+
+// 2. Compile (chainable)
+model.compile(createForecastConfig({
+  maxContext: 1024,
+  maxHorizon: 256,
+}));
+
+// 3. Forecast
+const { pointForecast, quantileForecast } = await model.forecast(
+  24,                              // horizon
+  [new Float32Array([1,2,3,...])], // inputs
+  {
+    signal: abortController.signal,
+    onProgress: (event) => console.log(event),
+  }
+);
+
+// 4. Dispose
+await model.dispose();
+```
+
+## CI/CD Pipeline
+- **ci.yml**: PR → lint → build → unit-test → integration-test → benchmark (Node) ∥ benchmark (WASM) → deploy-pages
+- **release.yml**: tag v* → lint → build → unit-test → integration-test → benchmark ∥ WASM-benchmark → publish-npm (OIDC)
+- **model-release.yml**: workflow_dispatch → check HF revision → export ONNX → validate → GitHub Release
+- **nightly.yml**: daily cron → check HF for new model version → trigger model-release if changed
+- **Husky pre-commit**: lint-staged → eslint → prettier → build → unit-test → coverage check (mirrors CI)
+
+## Proxy Support Architecture
+3-tier cascade for model download:
+1. `DownloadOptions.proxy` (explicit parameter)
+2. `TIMESFM_PROXY_URL` + `TIMESFM_PROXY_USERNAME`/`TIMESFM_PROXY_PASSWORD`/`TIMESFM_PROXY_PASSWORD_FILE`
+3. Standard `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy` (with `NO_PROXY` exclusion matching)
+
+Implementation uses undici `ProxyAgent` dispatcher (Node.js ≥20 built-in) with env-var fallback. Custom `ProxyAuthError` (HTTP 407) with actionable error messages.
+
+## Test Strategy
+- **Unit tests**: 17 files, no model needed, fast, runs on pre-commit
+- **Integration tests**: 7 files, requires 885 MB ONNX model, real inference
+- **Golden output validation**: Cross-validated against Python reference (generate-golden-outputs.py)
+- **Coverage**: 97%+ across all metrics, enforced by CI gate (≥95%)
+- **No mock models**: All integration tests use the real ONNX model
+- **Excluded-from-coverage files**: Documented with per-file rationale, verified by ci-coverage-excluded-check.js
+
+## Known Limitations
+- Univariate only (each series forecast independently)
+- TimesFM 2.5 200M only (no 1.0/2.0 checkpoints)
+- No fine-tuning API (planned, not yet implemented)
+- Browser memory: 885 MB model must fit in WASM ~4GB limit
+- No multivariate (cross-series) forecasting
+
+## Comparison with Google Research TimesFM
+| Feature | Google TimesFM (Python) | timesfm-ts (TypeScript) |
+|---------|------------------------|------------------------|
+| Language | Python/PyTorch | TypeScript/Node.js + Browser |
+| Inference | PyTorch | ONNX Runtime (CPU/CUDA/DML + WASM/WebGPU) |
+| Distribution | HuggingFace Hub | GitHub Releases + npm |
+| CLI | None | timesfm setup/forecast/info |
+| Proxy Support | None | 3-tier cascade + ProxyAuthError |
+| Covariates | Limited | Ridge + OneHot (two modes) |
+| Hierarchical | None | Bottom-up/OLS/WLS/MinT |
+| CSV I/O | None | Streaming CSV forecast |
+| Progress/Abort | None | ProgressCallback + AbortSignal |
+| Test Coverage | Unknown | 97%+ (no mock models) |
+| CI/CD | None | Full pipeline + OIDC npm provenance |
+| npm Packages | N/A | 6 scoped packages |
+
+## npm Packages
+| Package | Description |
+|---------|-------------|
+| @agentix-e/timesfm-core | Pure TypeScript core: model, config, pre/post-processing, decode loop |
+| @agentix-e/timesfm-node | Node.js ONNX Runtime engine (CPU/CUDA/DML) |
+| @agentix-e/timesfm-xreg | Covariate regression (Ridge + OneHot) |
+| @agentix-e/timesfm-cli | CLI tool (setup, forecast, info) |
+| @agentix-e/timesfm-web | Browser engine (WASM/WebGPU/WebGL) |
+| @agentix-e/timesfm-hierarchical | Hierarchical reconciliation (bottom-up, OLS, WLS, MinT) |
+
+## Key URLs
+- GitHub: https://github.com/AgentiX-E/timesfm-ts
+- Docs: https://agentix-e.github.io/timesfm-ts/
+- API: https://agentix-e.github.io/timesfm-ts/api/
+- Benchmarks: https://agentix-e.github.io/timesfm-ts/benchmark/
+- Coverage: https://agentix-e.github.io/timesfm-ts/coverage/
+- npm: https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm
+- Paper (ICML 2024): https://arxiv.org/abs/2310.10688
+- Original Google Research: https://github.com/google-research/timesfm
