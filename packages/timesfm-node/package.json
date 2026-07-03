@@ -38,7 +38,7 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "prepublishOnly": "rm -rf dist && tsc"
+    "prepublishOnly": "rm -rf dist && tsc -b"
   },
   "publishConfig": {
     "access": "public"
