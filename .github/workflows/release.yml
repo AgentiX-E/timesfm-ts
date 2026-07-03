@@ -138,8 +138,8 @@ jobs:
   # Stage 4 — Publish npm Packages (OIDC)
   # ═══════════════════════════════════════════════════════════════════════════
   publish-npm:
-    needs: [quality]
-    if: ${{ !cancelled() && needs.quality.result == 'success' }}
+    needs: [quality, benchmark, web-benchmark]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && (needs.benchmark.result == 'success' || needs.benchmark.result == 'skipped') && (needs.web-benchmark.result == 'success' || needs.web-benchmark.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -193,8 +193,8 @@ jobs:
   # Stage 5 — Deploy Documentation to GitHub Pages
   # ═══════════════════════════════════════════════════════════════════════════
   deploy-pages:
-    needs: [quality]
-    if: ${{ !cancelled() && needs.quality.result == 'success' }}
+    needs: [quality, benchmark, web-benchmark]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && (needs.benchmark.result == 'success' || needs.benchmark.result == 'skipped') && (needs.web-benchmark.result == 'success' || needs.web-benchmark.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
