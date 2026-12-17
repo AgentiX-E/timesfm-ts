@@ -200,7 +200,7 @@ describe('buildSummingMatrix', () => {
     expect(() => buildSummingMatrix(orphan)).toThrow('unknown parent');
   });
 
-  it('throws when a cycle creates unreachable nodes', () => {
+  it('throws when a parent chain forms a cycle', () => {
     const withCycle: HierarchyDefinition = {
       nodes: [
         { id: 'a', parentId: null },
@@ -209,7 +209,17 @@ describe('buildSummingMatrix', () => {
         { id: 'd', parentId: 'a' },
       ],
     };
-    expect(() => buildSummingMatrix(withCycle)).toThrow('Unreachable');
+    expect(() => buildSummingMatrix(withCycle)).toThrow('Cycle');
+  });
+
+  it('throws on a self-referencing node', () => {
+    const selfCycle: HierarchyDefinition = {
+      nodes: [
+        { id: 'root', parentId: null },
+        { id: 'loop', parentId: 'loop' },
+      ],
+    };
+    expect(() => buildSummingMatrix(selfCycle)).toThrow('Cycle');
   });
 
   it('works correctly when root is NOT the first node (insertion-order independence)', () => {

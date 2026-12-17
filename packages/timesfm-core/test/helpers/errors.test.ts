@@ -15,6 +15,9 @@ import {
   DownloadError,
   ProxyAuthError,
   ChecksumMismatchError,
+  InferenceError,
+  HierarchyValidationError,
+  CovariateError,
 } from '@agentix-e/timesfm-core';
 
 describe('Typed error hierarchy', () => {
@@ -89,6 +92,33 @@ describe('Typed error hierarchy', () => {
     expect(e).not.toBeInstanceOf(DownloadError);
   });
 
+  it('InferenceError carries cause', () => {
+    const cause = new Error('onnx failure');
+    const e = new InferenceError('inference failed', cause);
+    expect(e).toBeInstanceOf(Error);
+    expect(e).toBeInstanceOf(TimesFMError);
+    expect(e).toBeInstanceOf(InferenceError);
+    expect(e.cause).toBe(cause);
+    expect(e.name).toBe('InferenceError');
+  });
+
+  it('HierarchyValidationError chain', () => {
+    const e = new HierarchyValidationError('cycle detected');
+    expect(e).toBeInstanceOf(Error);
+    expect(e).toBeInstanceOf(TimesFMError);
+    expect(e).toBeInstanceOf(HierarchyValidationError);
+    expect(e.name).toBe('HierarchyValidationError');
+  });
+
+  it('CovariateError chain', () => {
+    const e = new CovariateError('bad covariates');
+    expect(e).toBeInstanceOf(Error);
+    expect(e).toBeInstanceOf(TimesFMError);
+    expect(e).toBeInstanceOf(CovariateError);
+    expect(e.message).toBe('bad covariates');
+    expect(e.name).toBe('CovariateError');
+  });
+
   it('catch by base TimesFMError', () => {
     const allErrors: TimesFMError[] = [
       new ModelNotCompiledError(),
@@ -98,6 +128,9 @@ describe('Typed error hierarchy', () => {
       new DownloadError('', 500),
       new ProxyAuthError('', 407),
       new ChecksumMismatchError(),
+      new InferenceError('failed'),
+      new HierarchyValidationError(),
+      new CovariateError(),
     ];
 
     for (const e of allErrors) {

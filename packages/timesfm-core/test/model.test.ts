@@ -12,7 +12,10 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { TimesFMModel, __test_setXregImport } from '../src/model';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { TimesFMModel, __test_setXregImport, __test_setNodeImport } from '../src/model';
 import { createForecastConfig } from '../src/config';
 import { getTestModelPath } from './helpers';
 import {
@@ -314,11 +317,11 @@ describe('TimesFMModel — realistic data patterns', () => {
   });
 
   it('handles long series near context limit', async () => {
-    // Test with a long series to exercise patching and memory
+    // Series longer than the model capacity is truncated to maxContext.
     const data = longSeries(4096);
     model.compile(
       createForecastConfig({
-        maxContext: 4096,
+        maxContext: 512,
         maxHorizon: 256,
       }),
     );
@@ -454,14 +457,19 @@ describe('TimesFMModel — realistic data patterns', () => {
     model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
     // In the monorepo, @agentix-e/timesfm-xreg is available as a workspace package.
     // The dynamic import should succeed and produce finite output.
-    const result = await model.forecastWithCovariates({
+    const params = {
       inputs: [new Float32Array(Array.from({ length: 40 }, (_, i) => i + 1))],
       dynamicNumericalCovariates: {
         trend: [new Float32Array(Array.from({ length: 48 }, (_, i) => i * 0.1))],
       },
-      xregMode: 'xreg + timesfm',
-    });
+      xregMode: 'xreg + timesfm' as const,
+    };
+    const result = await model.forecastWithCovariates(params);
     expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
+
+    // Second call exercises the cached-module fast path.
+    const cachedResult = await model.forecastWithCovariates(params);
+    expect(Number.isFinite(cachedResult.pointForecast[0][0])).toBe(true);
   });
 
   // -------------------------------------------------------------------
@@ -503,5 +511,82 @@ describe('TimesFMModel — realistic data patterns', () => {
     expect(phases).toContain('postprocess');
     // onProgress events carry step/total/batchIndex metadata
     expect(phases.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('TimesFMModel — contract and fallback coverage (real model)', () => {
+  if (!MODEL_PATH) {
+    it.skip('all model tests require ONNX model — skipping', () => {});
+    return;
+  }
+
+  let model: TimesFMModel;
+
+  beforeAll(async () => {
+    model = await TimesFMModel.fromPretrained({ modelPath: MODEL_PATH });
+  }, 120000);
+
+  afterAll(async () => {
+    if (model) await model.dispose();
+  });
+
+  it('rejects non-positive and non-finite horizons', async () => {
+    model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
+    const data = new Float32Array(Array.from({ length: 64 }, (_, i) => i + 1));
+    for (const horizon of [0, -4, NaN, Infinity]) {
+      await expect(model.forecast(horizon, [data])).rejects.toThrow('positive finite');
+    }
+  });
+
+  it('forecasts without flip invariance when disabled', async () => {
+    model.compile(
+      createForecastConfig({
+        maxContext: 128,
+        maxHorizon: 64,
+        forceFlipInvariance: false,
+      }),
+    );
+    const data = new Float32Array(Array.from({ length: 64 }, (_, i) => i + 1));
+    const result = await model.forecast(8, [data]);
+    expect(result.pointForecast[0]!.length).toBe(8);
+    expect(result.pointForecast[0]!.every((v) => Number.isFinite(v))).toBe(true);
+  });
+
+  it('exposes engine, modelConfig and globalBatchSize getters', () => {
+    model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
+    expect(model.engine).toBeDefined();
+    expect(model.modelConfig.contextLimit).toBeGreaterThan(0);
+    expect(model.globalBatchSize).toBeGreaterThan(0);
+  });
+
+  it('throws an actionable error when the node engine package is missing', async () => {
+    __test_setNodeImport(() => Promise.reject(new Error('Cannot find module')));
+    try {
+      await expect(TimesFMModel.fromPretrained({ modelPath: MODEL_PATH })).rejects.toThrow(
+        'No inference engine provided',
+      );
+    } finally {
+      __test_setNodeImport(null);
+    }
+  });
+
+  it('loads a descriptor that reports zero onnx size_bytes', async () => {
+    const sourceDescriptorPath = path.join(path.dirname(MODEL_PATH), 'model-descriptor.json');
+    const descriptor = JSON.parse(fs.readFileSync(sourceDescriptorPath, 'utf-8'));
+    descriptor.onnx.size_bytes = 0;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'timesfm-zero-size-'));
+    const linkedModel = path.join(tmpDir, 'timesfm-2.5.onnx');
+    fs.symlinkSync(MODEL_PATH, linkedModel);
+    fs.writeFileSync(path.join(tmpDir, 'model-descriptor.json'), JSON.stringify(descriptor));
+
+    let zeroSizeModel: TimesFMModel | null = null;
+    try {
+      zeroSizeModel = await TimesFMModel.fromPretrained({ modelPath: linkedModel });
+      expect(zeroSizeModel.isCompiled).toBe(false);
+    } finally {
+      if (zeroSizeModel) await zeroSizeModel.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

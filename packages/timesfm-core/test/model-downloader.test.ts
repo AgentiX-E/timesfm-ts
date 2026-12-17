@@ -8,7 +8,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import * as http from 'node:http';
 import { execSync } from 'node:child_process';
 import nock from 'nock';
 
@@ -17,26 +18,31 @@ import {
   getCachedModelPath,
   defaultModelPath,
   downloadModel,
+  sha256File,
 } from '../src/model-downloader';
-import { DownloadError, ChecksumMismatchError } from '../src/errors';
+import { DownloadError, ChecksumMismatchError, ProxyAuthError } from '../src/errors';
 
 // ─── Mock undici for proxy-agent tracking ───────────────────────────────────
 
-const { proxyAgentCalls } = vi.hoisted(() => ({
+const { proxyAgentCalls, undiciControl } = vi.hoisted(() => ({
   proxyAgentCalls: [] as Array<{ uri: string }>,
+  undiciControl: { failAgent: false, failClose: false },
 }));
 
 vi.mock('undici', () => ({
-  ProxyAgent: vi.fn().mockImplementation((opts: { uri: string }) => {
-    proxyAgentCalls.push({ uri: opts.uri });
-    // Return a minimal dispatcher so fetch() doesn't crash.
-    // nock intercepts at the http module level so dispatch() is never called.
-    return {
-      dispatch: vi.fn(),
-      close: vi.fn(),
-      destroy: vi.fn(),
-    };
-  }),
+  ProxyAgent: class {
+    dispatch = vi.fn();
+    destroy = vi.fn();
+
+    constructor(opts: { uri: string }) {
+      if (undiciControl.failAgent) throw new Error('ProxyAgent unavailable');
+      proxyAgentCalls.push({ uri: opts.uri });
+    }
+
+    async close(): Promise<void> {
+      if (undiciControl.failClose) throw new Error('close failed');
+    }
+  },
 }));
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -864,5 +870,808 @@ describe('model-downloader', () => {
         }
       }
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Extended download / proxy / extraction coverage
+// ---------------------------------------------------------------------------
+
+function createZipFromFiles(files: Record<string, Buffer>): Buffer {
+  const tmpDir = createTempDir();
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(tmpDir, name), content);
+    }
+    const zipPath = path.join(tmpDir, 'bundle.zip');
+    execSync(`cd "${tmpDir}" && zip -r "${zipPath}" .`, { stdio: 'pipe' });
+    return fs.readFileSync(zipPath);
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+const PROXY_ENV_KEYS = [
+  'TIMESFM_PROXY_URL',
+  'TIMESFM_PROXY_USERNAME',
+  'TIMESFM_PROXY_PASSWORD',
+  'TIMESFM_PROXY_PASSWORD_FILE',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'NO_PROXY',
+  'no_proxy',
+];
+
+describe('model-downloader — extended coverage', () => {
+  const githubPath = '/AgentiX-E/timesfm-ts/releases/download/timesfm-latest/timesfm-onnx-2.5.zip';
+  let envBackup: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    proxyAgentCalls.length = 0;
+    undiciControl.failAgent = false;
+    undiciControl.failClose = false;
+    envBackup = {};
+    for (const k of PROXY_ENV_KEYS) {
+      envBackup[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+
+  afterEach(() => {
+    for (const k of PROXY_ENV_KEYS) {
+      if (envBackup[k] === undefined) delete process.env[k];
+      else process.env[k] = envBackup[k];
+    }
+    undiciControl.failAgent = false;
+    undiciControl.failClose = false;
+    nock.cleanAll();
+  });
+
+  it('downloads multi-chunk zips and throttles progress callbacks', async () => {
+    const onnxContent = Buffer.alloc(220 * 1024);
+    // Incompressible pseudo-random payload forces multiple stream chunks.
+    for (let i = 0; i < onnxContent.length; i++) onnxContent[i] = (i * 1103515245 + 7) >>> 24;
+    const zipBuffer = createTestZip(onnxContent);
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zipBuffer, {
+        'content-length': String(zipBuffer.length),
+      });
+    const calls: Array<[number, number, number]> = [];
+    try {
+      const result = await downloadModel({
+        dest,
+        force: true,
+        logger: () => {},
+        onProgress: (received, total, speed) => calls.push([received, total, speed]),
+      });
+      expect(result).toBe(dest);
+      expect(calls.length).toBeGreaterThanOrEqual(1);
+      expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips checksum verification when the zip has no descriptor', async () => {
+    const onnxContent = Buffer.from('NO-DESCRIPTOR-MODEL');
+    const zipBuffer = createZipFromFiles({ 'timesfm-2.5.onnx': onnxContent });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zipBuffer, {
+        'content-length': String(zipBuffer.length),
+      });
+    try {
+      await downloadModel({ dest, force: true, logger: () => {} });
+      expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports HTTP 407 as ProxyAuthError with proxy details', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(407);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy.internal:8080', username: 'alice' },
+        }),
+      ).rejects.toThrow(ProxyAuthError);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports HTTP 407 without proxy configuration', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(407);
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Proxy authentication required (HTTP 407)',
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects 204 responses that have no body', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(204);
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'No response body',
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports extraction errors with platform-specific hints', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(200, Buffer.from('not-a-zip'), {
+      'content-length': '9',
+    });
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Failed to extract model zip',
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('includes Windows extraction hints on win32', async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(200, Buffer.from('not-a-zip'), {
+      'content-length': '9',
+    });
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'winget install 7zip.7zip',
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', originalDescriptor);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('includes macOS extraction hints on darwin', async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(200, Buffer.from('not-a-zip'), {
+      'content-length': '9',
+    });
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'brew install unzip',
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', originalDescriptor);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wraps network failures in DownloadError', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).replyWithError('boom');
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Failed to download model',
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports proxy-specific connection failures', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).replyWithError(new Error('proxy tunnel failure'));
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy.internal:8080', username: 'alice' },
+        }),
+      ).rejects.toThrow('Failed to connect through proxy');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses explicit proxy configuration and credentials', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://explicit-proxy:8080', username: 'u', password: 'p' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(proxyAgentCalls.length).toBe(1);
+      expect(proxyAgentCalls[0]!.uri).toContain('u:p@explicit-proxy');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('tolerates an unparseable proxy URL', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'not-a-url', username: 'u' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(proxyAgentCalls.length).toBe(1);
+      expect(proxyAgentCalls[0]!.uri).toBe('not-a-url');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to environment proxies when ProxyAgent is unavailable', async () => {
+    undiciControl.failAgent = true;
+    process.env.HTTPS_PROXY = 'http://original-proxy:3128';
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://fallback:8080', username: 'u', password: 'p' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(process.env.HTTPS_PROXY).toBe('http://original-proxy:3128');
+      expect(proxyAgentCalls.length).toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores an unset proxy environment after the fallback path', async () => {
+    undiciControl.failAgent = true;
+    delete process.env.HTTPS_PROXY;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'not a url', username: 'u' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(process.env.HTTPS_PROXY).toBeUndefined();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores dispatcher close failures during cleanup', async () => {
+    undiciControl.failClose = true;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy:8080' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(proxyAgentCalls.length).toBe(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to FP32 paths for unknown precision names', async () => {
+    expect(defaultModelPath('unknown-precision')).toContain('timesfm-2.5.onnx');
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          precision: 'unknown-precision',
+        }),
+      ).rejects.toThrow(DownloadError);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects cached FP32 models via getCachedModelPath and isModelCached', () => {
+    const originalXdg = process.env.XDG_CACHE_HOME;
+    const tmpCache = createTempDir();
+    process.env.XDG_CACHE_HOME = tmpCache;
+    try {
+      const cachedPath = defaultModelPath('fp32');
+      fs.mkdirSync(path.dirname(cachedPath), { recursive: true });
+      const fd = fs.openSync(cachedPath, 'w');
+      fs.ftruncateSync(fd, 800 * 1024 * 1024);
+      fs.closeSync(fd);
+      expect(getCachedModelPath()).toBe(cachedPath);
+      expect(isModelCached()).toBe(true);
+    } finally {
+      if (originalXdg === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = originalXdg;
+      fs.rmSync(tmpCache, { recursive: true, force: true });
+    }
+  });
+
+  it('hashes small files synchronously and large files via streaming', async () => {
+    const tmpDir = createTempDir();
+    const smallFile = path.join(tmpDir, 'small.bin');
+    const smallContent = Buffer.from('small-file-content');
+    fs.writeFileSync(smallFile, smallContent);
+    const expectedSmall = createHash('sha256').update(smallContent).digest('hex');
+    expect(await sha256File(smallFile)).toBe(expectedSmall);
+
+    const largeFile = path.join(tmpDir, 'large.bin');
+    const largeSize = 101 * 1024 * 1024;
+    const fd = fs.openSync(largeFile, 'w');
+    fs.ftruncateSync(fd, largeSize);
+    fs.closeSync(fd);
+    const expectedLarge = createHash('sha256');
+    const zeros = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 101; i++) expectedLarge.update(zeros);
+    try {
+      expect(await sha256File(largeFile)).toBe(expectedLarge.digest('hex'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Additional branch coverage: streaming servers, proxy fallbacks, descriptors
+// ---------------------------------------------------------------------------
+
+interface ChunkServer {
+  url: string;
+  close: () => Promise<void>;
+}
+
+function startChunkServer(
+  payload: Buffer,
+  options: { contentLength?: boolean; chunkSize?: number } = {},
+): Promise<ChunkServer> {
+  const contentLength = options.contentLength !== false;
+  const chunkSize = options.chunkSize ?? 32 * 1024;
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((_req, res) => {
+      const headers: Record<string, string> = { 'content-type': 'application/zip' };
+      if (contentLength) headers['content-length'] = String(payload.length);
+      res.writeHead(200, headers);
+      let offset = 0;
+      const pump = () => {
+        if (offset >= payload.length) {
+          res.end();
+          return;
+        }
+        const end = Math.min(offset + chunkSize, payload.length);
+        res.write(payload.subarray(offset, end));
+        offset = end;
+        setTimeout(pump, 1);
+      };
+      pump();
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        reject(new Error('Failed to bind test server'));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${addr.port}/timesfm-onnx-2.5.zip`,
+        close: () =>
+          new Promise<void>((done) => {
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}
+
+describe('model-downloader — final branch coverage', () => {
+  const githubPath = '/AgentiX-E/timesfm-ts/releases/download/timesfm-latest/timesfm-onnx-2.5.zip';
+  let envBackup: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    proxyAgentCalls.length = 0;
+    undiciControl.failAgent = false;
+    undiciControl.failClose = false;
+    envBackup = {};
+    for (const k of PROXY_ENV_KEYS) {
+      envBackup[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+
+  afterEach(() => {
+    for (const k of PROXY_ENV_KEYS) {
+      if (envBackup[k] === undefined) delete process.env[k];
+      else process.env[k] = envBackup[k];
+    }
+    undiciControl.failAgent = false;
+    undiciControl.failClose = false;
+    nock.cleanAll();
+  });
+
+  it('streams chunked responses from a real HTTP server', async () => {
+    const onnxContent = randomBytes(300 * 1024);
+    const zipBuffer = createTestZip(onnxContent);
+    const server = await startChunkServer(zipBuffer, { chunkSize: 32 * 1024 });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    const logs: string[] = [];
+    const progress: number[] = [];
+    try {
+      const result = await downloadModel({
+        dest,
+        force: true,
+        url: server.url,
+        logger: (msg) => logs.push(msg),
+        onProgress: (received) => progress.push(received),
+      });
+      expect(result).toBe(dest);
+      expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+      expect(progress.length).toBeGreaterThanOrEqual(1);
+      expect(logs.some((m) => m.includes('%'))).toBe(true);
+    } finally {
+      await server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('handles responses without content-length', async () => {
+    const onnxContent = randomBytes(64 * 1024);
+    const zipBuffer = createTestZip(onnxContent);
+    const server = await startChunkServer(zipBuffer, { contentLength: false });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      await downloadModel({
+        dest,
+        force: true,
+        url: server.url,
+        logger: () => {},
+      });
+      expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+    } finally {
+      await server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports int8 precision downloads', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5-int8.onnx');
+    nock('https://github.com')
+      .get('/AgentiX-E/timesfm-ts/releases/download/timesfm-latest-int8/timesfm-onnx-2.5-int8.zip')
+      .reply(404);
+    try {
+      await expect(
+        downloadModel({ dest, force: true, precision: 'int8', logger: () => {} }),
+      ).rejects.toThrow(DownloadError);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses defaults for force and logger when omitted', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(downloadModel({ dest })).rejects.toThrow(DownloadError);
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to github.com when the target URL cannot be parsed for NO_PROXY', async () => {
+    process.env.HTTPS_PROXY = 'http://proxy:3128';
+    process.env.NO_PROXY = 'github.com';
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      await expect(
+        downloadModel({ dest, force: true, url: 'not a url', logger: () => {} }),
+      ).rejects.toThrow('Failed to download model');
+      expect(proxyAgentCalls.length).toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fallback proxy env path handles missing credentials and restores lowercase proxy', async () => {
+    undiciControl.failAgent = true;
+    process.env.https_proxy = 'http://lower-original:1234';
+    delete process.env.HTTPS_PROXY;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://fallback:8080' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(process.env.https_proxy).toBe('http://lower-original:1234');
+      expect(process.env.HTTPS_PROXY).toBeUndefined();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fallback proxy env path handles username-only and password-only credentials', async () => {
+    undiciControl.failAgent = true;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).twice().reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://fallback:8080', username: 'only-user' },
+        }),
+      ).rejects.toThrow(DownloadError);
+
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://fallback:8080', password: 'only-pass' },
+        }),
+      ).rejects.toThrow(DownloadError);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('handles password-only proxy credentials with ProxyAgent', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy:8080', password: 'secret' },
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(proxyAgentCalls[0]!.uri).toContain(':secret@proxy:8080');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports HTTP 407 without a proxy username', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(407);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy:8080' },
+        }),
+      ).rejects.toThrow('Proxy authentication required (HTTP 407)');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('formats proxy connection failures without a username', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).replyWithError(new Error('tunnel refused'));
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          logger: () => {},
+          proxy: { url: 'http://proxy:8080' },
+        }),
+      ).rejects.toThrow('Failed to connect through proxy');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('handles non-Error and cause-less fetch rejections', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      fetchSpy.mockRejectedValueOnce('plain failure');
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Failed to download model: plain failure',
+      );
+
+      fetchSpy.mockRejectedValueOnce(new Error('no cause error'));
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Failed to download model: no cause error',
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips checksum verification when descriptor has no sha256', async () => {
+    const onnxContent = Buffer.from('MODEL-WITH-EMPTY-DESCRIPTOR');
+    const zipBuffer = createZipFromFiles({
+      'timesfm-2.5.onnx': onnxContent,
+      'model-descriptor.json': Buffer.from('{}'),
+    });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zipBuffer, {
+        'content-length': String(zipBuffer.length),
+      });
+    try {
+      await downloadModel({ dest, force: true, logger: () => {} });
+      expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects incomplete downloads whose size differs from content-length', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    let sent = false;
+    const mockResponse = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-length': '1000' }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (!sent) {
+              sent = true;
+              return { done: false, value: new Uint8Array(100) };
+            }
+            return { done: true };
+          },
+        }),
+      },
+    } as unknown as Response;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(mockResponse);
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Download incomplete',
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('propagates write-stream errors during backpressure drain', async () => {
+    if (!fs.existsSync('/dev/full')) return;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    // Redirect the temporary zip stream to /dev/full so writes fail with ENOSPC
+    // after the stream buffer crosses the highWaterMark and write() returns false.
+    fs.symlinkSync('/dev/full', path.join(tmpDir, 'timesfm-onnx-2.5.zip.tmp'));
+    const bigChunk = new Uint8Array(1024 * 1024);
+    let sent = false;
+    const mockResponse = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-length': String(bigChunk.length * 2) }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (!sent) {
+              sent = true;
+              return { done: false, value: bigChunk };
+            }
+            return { done: true };
+          },
+        }),
+      },
+    } as unknown as Response;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(mockResponse);
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow();
+    } finally {
+      fetchSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports spawn errors that are not ENOENT during extraction', async () => {
+    const originalPath = process.env.PATH;
+    const tmpDir = createTempDir();
+    const fakeBin = path.join(tmpDir, 'bin');
+    fs.mkdirSync(fakeBin);
+    // Non-executable file with the backend command name → spawn emits EACCES.
+    const fakeUnzip = path.join(fakeBin, 'unzip');
+    fs.writeFileSync(fakeUnzip, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    process.env.PATH = fakeBin;
+
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(200, Buffer.from('not-a-zip'), {
+      'content-length': '9',
+    });
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Failed to extract model zip',
+      );
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

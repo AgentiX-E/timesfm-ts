@@ -87,10 +87,30 @@ function mapeSafe(a: number[], b: number[]): number {
   return count > 0 ? sum / count : 0;
 }
 
+/**
+ * Compute Mean Absolute Error between a Python golden quantile forecast
+ * (shape [horizon][numQuantiles]) and a TypeScript quantile forecast
+ * (shape [numQuantiles][horizon]).
+ */
+function quantileMae(goldenQ: number[][], tsQ: Float32Array[]): number {
+  let sum = 0;
+  let count = 0;
+  for (let h = 0; h < goldenQ.length; h++) {
+    const row = goldenQ[h]!;
+    for (let q = 0; q < row.length; q++) {
+      sum += Math.abs(row[q]! - tsQ[q]![h]!);
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 0;
+}
+
 // Test tolerances — ONNX export + float32 may introduce small differences
 const POINT_MAE_TOLERANCE = 0.5; // Mean absolute error < 0.5
-const QUANTILE_MAE_TOLERANCE = 1.0; // Quantile MAE < 1.0
 const POINT_MAPE_TOLERANCE = 0.1; // 10% MAPE
+// Tight tolerance for deterministic inputs whose TS generator is bit-identical
+// to the Python generator used to produce the golden fixture.
+const DETERMINISTIC_Q_MAE_TOLERANCE = 1e-3;
 
 const modelPath = getModelPath();
 const describeIf = modelPath ? describe : describe.skip;
@@ -113,7 +133,7 @@ describeIf('Golden Output Validation (Python TimesFM → TypeScript)', () => {
     model.compile(
       createForecastConfig({
         maxContext: 512,
-        maxHorizon: 64,
+        maxHorizon: 256,
         normalizeInputs: true,
         useContinuousQuantileHead: true,
         forceFlipInvariance: true,
@@ -140,9 +160,11 @@ describeIf('Golden Output Validation (Python TimesFM → TypeScript)', () => {
     const tsPoint = Array.from(pointForecast[0]!);
     const err = mae(tc.point_forecast, tsPoint);
     const errPct = mapeSafe(tc.point_forecast, tsPoint);
+    const qErr = quantileMae(tc.quantile_forecast, quantileForecast[0]!);
 
     expect(err).toBeLessThan(POINT_MAE_TOLERANCE);
     expect(errPct).toBeLessThan(POINT_MAPE_TOLERANCE);
+    expect(qErr).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
 
     // Verify output shape (quantileForecast: [numSeries, 10, horizon])
     expect(pointForecast[0]!.length).toBe(tc.horizon);
@@ -153,42 +175,62 @@ describeIf('Golden Output Validation (Python TimesFM → TypeScript)', () => {
   it('sine wave — matches Python reference', async () => {
     const tc = goldenOutputs.test_cases['sine_wave']!;
     const input = new Float32Array(generateSineWave(tc.input_length));
-    const { pointForecast } = await model.forecast(tc.horizon, [input]);
+    const { pointForecast, quantileForecast } = await model.forecast(tc.horizon, [input]);
 
     const tsPoint = Array.from(pointForecast[0]!);
     const err = mae(tc.point_forecast, tsPoint);
+    const qErr = quantileMae(tc.quantile_forecast, quantileForecast[0]!);
 
-    expect(err).toBeLessThan(POINT_MAE_TOLERANCE);
+    expect(err).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
+    expect(qErr).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
     expect(pointForecast[0]!.length).toBe(tc.horizon);
   });
 
   it('step function — matches Python reference', async () => {
     const tc = goldenOutputs.test_cases['step_function']!;
     const input = new Float32Array(generateStepFunction(tc.input_length));
-    const { pointForecast } = await model.forecast(tc.horizon, [input]);
+    const { pointForecast, quantileForecast } = await model.forecast(tc.horizon, [input]);
 
     const tsPoint = Array.from(pointForecast[0]!);
     const err = mae(tc.point_forecast, tsPoint);
+    const qErr = quantileMae(tc.quantile_forecast, quantileForecast[0]!);
 
-    expect(err).toBeLessThan(POINT_MAE_TOLERANCE);
+    expect(err).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
+    expect(qErr).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
   });
 
   it('NaN series — handles NaN correctly and matches reference', async () => {
     const tc = goldenOutputs.test_cases['with_nans']!;
     const input = new Float32Array(generateWithNaNs(tc.input_length));
-    const { pointForecast } = await model.forecast(tc.horizon, [input]);
+    const { pointForecast, quantileForecast } = await model.forecast(tc.horizon, [input]);
 
     const tsPoint = Array.from(pointForecast[0]!);
 
     // NaN inputs produce different outputs after interpolation,
     // so use a looser tolerance
     const err = mae(tc.point_forecast, tsPoint);
-    expect(err).toBeLessThan(QUANTILE_MAE_TOLERANCE);
+    const qErr = quantileMae(tc.quantile_forecast, quantileForecast[0]!);
+    expect(err).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
+    expect(qErr).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
 
     // All forecast values must be finite
     for (const v of tsPoint) {
       expect(Number.isFinite(v)).toBe(true);
     }
+  });
+
+  it('long horizon — AR decode matches Python reference', async () => {
+    const tc = goldenOutputs.test_cases['long_horizon_trend']!;
+    expect(tc.horizon).toBeGreaterThan(128); // exercises autoregressive decode
+    const input = new Float32Array(generateLinearTrend(tc.input_length, 10, 100));
+    const { pointForecast, quantileForecast } = await model.forecast(tc.horizon, [input]);
+
+    const tsPoint = Array.from(pointForecast[0]!);
+    const err = mae(tc.point_forecast, tsPoint);
+    const qErr = quantileMae(tc.quantile_forecast, quantileForecast[0]!);
+
+    expect(err).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
+    expect(qErr).toBeLessThan(DETERMINISTIC_Q_MAE_TOLERANCE);
   });
 
   it('all golden test case quantile forecasts contain finite values', async () => {
@@ -232,20 +274,10 @@ function generateLinearTrend(len: number, start: number, end: number): number[] 
 
 function generateSineWave(len: number): number[] {
   const result: number[] = [];
-  // Simple LCG with seed 42 — advances state across samples to produce
-  // varying noise (unlike the previous per-sample reset which produced
-  // constant noise).  This does NOT match numpy RandomState(42) which
-  // uses MT19937, but the golden-output comparison tolerance
-  // (POINT_MAE_TOLERANCE=0.5) is wide enough to accommodate the
-  // difference in noise structure.
-  let state = 42;
   for (let i = 0; i < len; i++) {
-    const t = (i / (len - 1)) * 8 * Math.PI;
-    for (let j = 0; j < 3; j++) {
-      state = (state * 1664525 + 1013904223) & 0xffffffff;
-    }
-    const noise = ((state & 0x7fffffff) / 0x7fffffff - 0.5) * 0.2;
-    result.push(Math.sin(t) + noise * 0.1);
+    // Match numpy.linspace(0, 8π, len, dtype=float32) then float64 sin.
+    const t = Math.fround((i / (len - 1)) * 8 * Math.PI);
+    result.push(Math.sin(t));
   }
   return result;
 }
@@ -259,26 +291,17 @@ function generateStepFunction(len: number): number[] {
   return result;
 }
 
-// LCG-based PRNG matching Python's RandomState(99)
-function lcgRandomState99(len: number): number[] {
-  const result: number[] = [];
-  let state = 99;
-  for (let i = 0; i < len; i++) {
-    state = (state * 1664525 + 1013904223) & 0xffffffff;
-    result.push((state & 0x7fffffff) / 0x7fffffff - 0.5);
-  }
-  return result;
-}
-
 function generateWithNaNs(len: number): number[] {
-  const noise = lcgRandomState99(len);
   const result: number[] = [];
   for (let i = 0; i < len; i++) {
     if ((i >= 50 && i < 55) || (i >= 200 && i < 205)) {
       result.push(NaN);
-    } else {
-      result.push(noise[i]! * 5 + 50);
+      continue;
     }
+    // Match numpy float32 linspace + float64 sine, summed in float64.
+    const base = Math.fround((i / (len - 1)) * 100);
+    const t = Math.fround((i / (len - 1)) * 8 * Math.PI);
+    result.push(base + 5 * Math.sin(t));
   }
   return result;
 }

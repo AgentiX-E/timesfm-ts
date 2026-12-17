@@ -61,6 +61,7 @@ export class DeterministicInferenceEngine implements IInferenceEngine {
   private _scale: number;
   private _callCount: { value: number };
   private _outputShape: { patches: number; perPatch: number };
+  private readonly _hasExplicitShape: boolean;
   private readonly _mc: ModelConfig;
 
   constructor(options: DeterministicEngineOptions = {}, config: ModelConfig = TIMESFM_25_CONFIG) {
@@ -71,6 +72,7 @@ export class DeterministicInferenceEngine implements IInferenceEngine {
     const patches = options.outputShape?.patches ?? mc.exportedPatches;
     const perPatch = options.outputShape?.perPatch ?? mc.outputPatchLen * mc.numQuantiles;
     this._outputShape = { patches, perPatch };
+    this._hasExplicitShape = options.outputShape !== undefined;
   }
 
   async load(_modelPath: string, _options?: { skipWarmup?: boolean }): Promise<void> {
@@ -97,9 +99,15 @@ export class DeterministicInferenceEngine implements IInferenceEngine {
     this._callCount.value++;
 
     const batchSize = inputs.length;
-    const { patches, perPatch } = this._outputShape;
+    const { perPatch } = this._outputShape;
+    // Dynamic-sequence models emit one output position per input patch.
+    const patches =
+      !this._hasExplicitShape && this._mc.dynamicSequence === true
+        ? Math.floor((inputs[0]?.length ?? 0) / this._mc.inputPatchLen)
+        : this._outputShape.patches;
     const tsl = patches * perPatch;
-    const qsLen = this._mc.outputQuantileLen * this._mc.numQuantiles;
+    const qsPerPatch = this._mc.outputQuantileLen * this._mc.numQuantiles;
+    const qsLen = this._mc.dynamicSequence === true ? patches * qsPerPatch : qsPerPatch;
 
     const outputTimeSeries: Float32Array[] = [];
     const outputQuantileSpread: Float32Array[] = [];

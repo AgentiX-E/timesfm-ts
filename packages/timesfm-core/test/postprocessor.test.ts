@@ -1041,3 +1041,71 @@ describe('postprocessor — postProcess (main entry point)', () => {
     }
   });
 });
+
+// ===================================================================
+// Defensive branch coverage
+// ===================================================================
+
+describe('postprocessor — missing flip spreads and non-finite backcast', () => {
+  it('falls back to zero spreads when flip decode has no quantileSpreads entry', () => {
+    const fcFlip: ForecastConfig = {
+      ...DEFAULT_FORECAST_CONFIG,
+      forceFlipInvariance: true,
+      useContinuousQuantileHead: false,
+      fixQuantileCrossing: false,
+      normalizeInputs: false,
+      inferIsPositive: false,
+    };
+    const mainDr = makeDecodeResult(TIMESFM_25_CONFIG.outputPatchLen, () => 10);
+    const flipDr = {
+      ...makeDecodeResult(TIMESFM_25_CONFIG.outputPatchLen, () => 6),
+      quantileSpreads: [],
+    };
+
+    const output = postProcess(mainDr, 2, fcFlip, TIMESFM_25_CONFIG, null, flipDr, null);
+    expect(output.pointForecast[0][0]).toBeCloseTo(2, 5);
+  });
+
+  it('replaces non-finite backcast median values with zero', () => {
+    const fc: ForecastConfig = {
+      ...DEFAULT_FORECAST_CONFIG,
+      returnBackcast: true,
+      forceFlipInvariance: false,
+      useContinuousQuantileHead: false,
+      fixQuantileCrossing: false,
+      normalizeInputs: false,
+      inferIsPositive: false,
+    };
+    const timesteps = TIMESFM_25_CONFIG.outputPatchLen * 2;
+    const pf = new Float32Array(timesteps * NUM_Q);
+    for (let i = 0; i < pf.length; i++) pf[i] = 1;
+    // First backcast step median (t=0, q=decodeIndex) is non-finite.
+    pf[DECODE_IDX] = NaN;
+
+    const dr: DecodeResult = {
+      pfOutputs: [pf],
+      quantileSpreads: [new Float32Array(timesteps * NUM_Q)],
+      arOutputs: null,
+    };
+    const output = postProcess(dr, 2, fc, TIMESFM_25_CONFIG, null, null, null);
+    expect(output.backcast).toBeDefined();
+    expect(output.backcast![0][0]).toBe(0);
+    expect(output.backcast![0][1]).toBe(1);
+  });
+
+  it('extracts the last output patch from multi-patch flip decodes', () => {
+    const fcFlip: ForecastConfig = {
+      ...DEFAULT_FORECAST_CONFIG,
+      forceFlipInvariance: true,
+      useContinuousQuantileHead: false,
+      fixQuantileCrossing: false,
+      normalizeInputs: false,
+      inferIsPositive: false,
+    };
+    const timesteps = TIMESFM_25_CONFIG.outputPatchLen * 2;
+    const mainDr = makeDecodeResult(timesteps, () => 10);
+    const flipDr = makeDecodeResult(timesteps, () => 6);
+    const output = postProcess(mainDr, 2, fcFlip, TIMESFM_25_CONFIG, null, flipDr, null);
+    expect(output.pointForecast[0]![0]).toBeCloseTo(2, 5);
+  });
+});

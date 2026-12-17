@@ -427,3 +427,75 @@ describe('resolveModelConfig', () => {
     }),
   );
 });
+
+describe('dynamic sequence descriptor support', () => {
+  it('maps dynamic_sequence: true to ModelConfig.dynamicSequence', () => {
+    const desc: ModelDescriptor = {
+      ...CANONICAL_DESCRIPTOR,
+      onnx: {
+        ...CANONICAL_DESCRIPTOR.onnx,
+        input_shape: [1, 512, 64],
+        dynamic_sequence: true,
+      },
+    };
+    const config = descriptorToModelConfig(desc);
+    expect(config.dynamicSequence).toBe(true);
+    expect(config.exportedPatches).toBe(512);
+  });
+
+  it('defaults dynamicSequence to false when field is absent', () => {
+    const config = descriptorToModelConfig(CANONICAL_DESCRIPTOR);
+    expect(config.dynamicSequence).toBe(false);
+  });
+
+  it('handles empty quantiles list (decodeIndex falls back to mean)', () => {
+    const desc: ModelDescriptor = {
+      ...CANONICAL_DESCRIPTOR,
+      architecture: { ...CANONICAL_DESCRIPTOR.architecture, quantiles: [] },
+    };
+    const config = descriptorToModelConfig(desc);
+    expect(config.numQuantiles).toBe(1);
+    expect(config.decodeIndex).toBe(0);
+  });
+
+  it(
+    'rejects descriptors with non-positive input_shape[1]',
+    withTempDir(async (dir) => {
+      const bad = {
+        ...CANONICAL_DESCRIPTOR,
+        onnx: { ...CANONICAL_DESCRIPTOR.onnx, input_shape: [1, 0, 64] },
+      };
+      writeDescriptor(dir, 'model-descriptor.json', bad);
+      expect(await loadModelDescriptor(dir)).toBeNull();
+    }),
+  );
+
+  it(
+    'rejects descriptors with non-boolean dynamic_sequence',
+    withTempDir(async (dir) => {
+      const bad = {
+        ...CANONICAL_DESCRIPTOR,
+        onnx: { ...CANONICAL_DESCRIPTOR.onnx, dynamic_sequence: 'yes' },
+      };
+      writeDescriptor(dir, 'model-descriptor.json', bad);
+      expect(await loadModelDescriptor(dir)).toBeNull();
+    }),
+  );
+
+  it(
+    'accepts descriptors with boolean dynamic_sequence',
+    withTempDir(async (dir) => {
+      const good = {
+        ...CANONICAL_DESCRIPTOR,
+        onnx: {
+          ...CANONICAL_DESCRIPTOR.onnx,
+          input_shape: [1, 512, 64],
+          dynamic_sequence: true,
+        },
+      };
+      writeDescriptor(dir, 'model-descriptor.json', good);
+      const desc = await loadModelDescriptor(dir);
+      expect(desc?.onnx.dynamic_sequence).toBe(true);
+    }),
+  );
+});

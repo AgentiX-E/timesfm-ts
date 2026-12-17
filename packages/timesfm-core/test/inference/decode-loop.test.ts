@@ -479,9 +479,13 @@ describe('decode (with DeterministicInferenceEngine)', () => {
         MC,
       );
 
+      // The forward input contains the full context history followed by the
+      // new AR sub-patches.  New AR tokens must have zero (valid) masks.
+      const arLen = MC.outputPatchesPerInput * MC.inputPatchLen;
       expect(secondCallMasks.length).toBeGreaterThan(0);
       for (const mask of secondCallMasks) {
-        for (let i = 0; i < mask.length; i++) {
+        expect(mask.length).toBeGreaterThanOrEqual(arLen);
+        for (let i = mask.length - arLen; i < mask.length; i++) {
           expect(mask[i]).toBe(0); // AR inputs have no padding
         }
       }
@@ -617,6 +621,94 @@ describe('decode (with DeterministicInferenceEngine)', () => {
     });
   });
 
+  // ── Dynamic sequence (full-history AR) tests ──────────────────────────
+
+  describe('Dynamic sequence models', () => {
+    const DYNAMIC_MC: ModelConfig = {
+      ...MC,
+      exportedPatches: 512,
+      dynamicSequence: true,
+    };
+
+    it('feeds exact patch count and grows AR history by m sub-patches per step', async () => {
+      const seenInputPatches: number[] = [];
+      const engine = new DeterministicInferenceEngine({ scale: 1.0 }, DYNAMIC_MC);
+      engine.load('test');
+      const originalForward = engine.forward.bind(engine);
+      engine.forward = async (inputs, masks) => {
+        seenInputPatches.push(inputs[0]!.length / DYNAMIC_MC.inputPatchLen);
+        return originalForward(inputs, masks);
+      };
+
+      const maxContext = 128; // 4 patches
+      const fc = makeForecastConfig(maxContext, 384); // 2 AR steps
+      const numPatches = 4;
+      const result = await decode(
+        engine,
+        [makePatchedInput(numPatches)],
+        [makeMask(numPatches)],
+        makeContextMu(1, numPatches),
+        makeContextSigma(1, numPatches),
+        makeLastStats(1),
+        257,
+        fc,
+        DYNAMIC_MC,
+      );
+
+      // prefill=4, AR step1=4+4=8, AR step2=8+4=12
+      expect(seenInputPatches).toEqual([4, 8, 12]);
+      expect(result.arOutputs![0].length).toBe(2 * 128 * 10);
+      expect(result.pfOutputs[0].length).toBe(4 * 128 * 10);
+    });
+
+    it('dynamic prefill output matches input patch count (quantile spreads extract correctly)', async () => {
+      const engine = new DeterministicInferenceEngine({ scale: 2.0 }, DYNAMIC_MC);
+      engine.load('test');
+      const fc = makeForecastConfig(256, 128); // 8 patches
+      const result = await decode(
+        engine,
+        [makePatchedInput(8, 1.0)],
+        [makeMask(8)],
+        makeContextMu(1, 8, 0),
+        makeContextSigma(1, 8, 1),
+        makeLastStats(1),
+        64,
+        fc,
+        DYNAMIC_MC,
+      );
+
+      expect(result.pfOutputs[0].length).toBe(8 * 128 * 10);
+      expect(result.quantileSpreads[0].length).toBe(MC.outputQuantileLen * MC.numQuantiles);
+      // Deterministic engine fills quantile spreads with scale * 0.5 = 1.0;
+      // sigma=1, mu=0 -> denormed value = 1.0.
+      expect(result.quantileSpreads[0][0]).toBeCloseTo(1.0, 5);
+    });
+
+    it('throws when dynamic AR history exceeds sequence capacity', async () => {
+      const tinyDynamic: ModelConfig = {
+        ...MC,
+        exportedPatches: 5,
+        dynamicSequence: true,
+      };
+      const engine = new DeterministicInferenceEngine({ scale: 1.0 }, tinyDynamic);
+      engine.load('test');
+      const fc = makeForecastConfig(128, 256); // 4 input patches; AR needs 4+4=8 > 5
+      await expect(
+        decode(
+          engine,
+          [makePatchedInput(4)],
+          [makeMask(4)],
+          makeContextMu(1, 4),
+          makeContextSigma(1, 4),
+          makeLastStats(1),
+          129,
+          fc,
+          tinyDynamic,
+        ),
+      ).rejects.toThrow('exceeding');
+    });
+  });
+
   // ── AbortSignal tests ─────────────────────────────────────────────────
 
   describe('AbortSignal handling', () => {
@@ -679,5 +771,184 @@ describe('decode (with DeterministicInferenceEngine)', () => {
         ),
       ).rejects.toThrow();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Defensive validation / fallback branches
+// ---------------------------------------------------------------------------
+
+describe('decode — validation and fallback branches', () => {
+  const DYNAMIC_MC: ModelConfig = {
+    ...MC,
+    exportedPatches: 512,
+    dynamicSequence: true,
+  };
+
+  it('rejects dynamic inputs with zero patches', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 }, DYNAMIC_MC);
+    engine.load('test');
+    const fc = makeForecastConfig(128, 128);
+    await expect(
+      decode(
+        engine,
+        [new Float32Array(0)],
+        [new Uint8Array(0)],
+        makeContextMu(1, 0),
+        makeContextSigma(1, 0),
+        makeLastStats(1),
+        64,
+        fc,
+        DYNAMIC_MC,
+      ),
+    ).rejects.toThrow('at least one patch');
+  });
+
+  it('rejects an empty batch array for dynamic models', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 }, DYNAMIC_MC);
+    engine.load('test');
+    const fc = makeForecastConfig(128, 128);
+    await expect(decode(engine, [], [], [], [], [], 64, fc, DYNAMIC_MC)).rejects.toThrow(
+      'at least one patch',
+    );
+  });
+
+  it('rejects dynamic prefill inputs that exceed the model capacity', async () => {
+    const tinyDynamic: ModelConfig = { ...MC, exportedPatches: 3, dynamicSequence: true };
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 }, tinyDynamic);
+    engine.load('test');
+    const fc = makeForecastConfig(128, 128); // 4 input patches > 3 capacity
+    await expect(
+      decode(
+        engine,
+        [makePatchedInput(4)],
+        [makeMask(4)],
+        makeContextMu(1, 4),
+        makeContextSigma(1, 4),
+        makeLastStats(1),
+        64,
+        fc,
+        tinyDynamic,
+      ),
+    ).rejects.toThrow('input has 4 patches');
+  });
+
+  it('falls back to default context stats when stats entries are missing', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 }, DYNAMIC_MC);
+    engine.load('test');
+    const fc = makeForecastConfig(64, 64); // 2 patches
+    const result = await decode(
+      engine,
+      [makePatchedInput(2, 4.0)],
+      [makeMask(2)],
+      [],
+      [],
+      makeLastStats(1),
+      64,
+      fc,
+      DYNAMIC_MC,
+    );
+    expect(result.pfOutputs[0]!.length).toBe(2 * 128 * 10);
+    expect(result.quantileSpreads[0]!.every((v) => Number.isFinite(v))).toBe(true);
+  });
+
+  it('falls back when context stats entries are empty arrays', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 }, DYNAMIC_MC);
+    engine.load('test');
+    const fc = makeForecastConfig(64, 64);
+    const emptyStats = [new Float32Array(0), new Float32Array(0)];
+    const result = await decode(
+      engine,
+      [makePatchedInput(2, 4.0)],
+      [makeMask(2)],
+      emptyStats,
+      emptyStats,
+      makeLastStats(1),
+      64,
+      fc,
+      DYNAMIC_MC,
+    );
+    expect(result.pfOutputs[0]!.every((v) => Number.isFinite(v))).toBe(true);
+  });
+
+  it('treats missing AR output samples as zero', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 });
+    engine.load('test');
+    const originalForward = engine.forward.bind(engine);
+    let calls = 0;
+    engine.forward = async (inputs, masks) => {
+      calls++;
+      const res = await originalForward(inputs, masks);
+      if (calls === 2) {
+        return {
+          ...res,
+          outputTimeSeries: res.outputTimeSeries.map(() => new Float32Array(0)),
+        };
+      }
+      return res;
+    };
+
+    const fc = makeForecastConfig(512, 256);
+    const numPatches = Math.floor(512 / MC.inputPatchLen);
+    const result = await decode(
+      engine,
+      [makePatchedInput(numPatches)],
+      [makeMask(numPatches)],
+      makeContextMu(1, numPatches),
+      makeContextSigma(1, numPatches),
+      makeLastStats(1),
+      129, // 1 AR step
+      fc,
+      MC,
+    );
+
+    expect(result.arOutputs).not.toBeNull();
+    expect(result.arOutputs![0]!.length).toBe(MC.outputPatchLen * MC.numQuantiles);
+    expect(result.arOutputs![0]!.every((v) => Number.isFinite(v))).toBe(true);
+  });
+
+  it('sanitises non-finite AR seeds to zero before the next step', async () => {
+    const engine = new DeterministicInferenceEngine({ scale: 1.0 });
+    engine.load('test');
+    const originalForward = engine.forward.bind(engine);
+    let calls = 0;
+    const forwardedInputs: Float32Array[][] = [];
+    engine.forward = async (inputs, masks) => {
+      calls++;
+      forwardedInputs.push(inputs.map((a) => new Float32Array(a)));
+      const res = await originalForward(inputs, masks);
+      if (calls === 2) {
+        // First AR step produces NaN outputs → next seed must be sanitised.
+        return {
+          ...res,
+          outputTimeSeries: res.outputTimeSeries.map((a) => new Float32Array(a.length).fill(NaN)),
+        };
+      }
+      return res;
+    };
+
+    const fc = makeForecastConfig(512, 256);
+    const numPatches = Math.floor(512 / MC.inputPatchLen);
+    const result = await decode(
+      engine,
+      [makePatchedInput(numPatches, 1.0)],
+      [makeMask(numPatches)],
+      makeContextMu(1, numPatches),
+      makeContextSigma(1, numPatches),
+      makeLastStats(1),
+      257, // 2 AR steps → 3 forward calls
+      fc,
+      MC,
+    );
+
+    expect(calls).toBe(3);
+    // Inputs of the final forward pass must contain no NaN/Infinity.
+    for (const value of forwardedInputs[2]![0]!) {
+      expect(Number.isFinite(value)).toBe(true);
+    }
+    // First AR chunk retains raw NaN outputs; second chunk is finite.
+    expect(
+      result.arOutputs![0]!.slice(0, MC.outputPatchLen * MC.numQuantiles).some(Number.isNaN),
+    ).toBe(true);
   });
 });

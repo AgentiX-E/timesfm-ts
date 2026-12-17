@@ -5,7 +5,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createRunningStats, updateRunningStats, computeStats } from '../../src/utils/stats.ts';
+import {
+  createRunningStats,
+  updateRunningStats,
+  computeStats,
+  computeZScoreStats,
+} from '../../src/utils/stats.ts';
 import { revin, revinBatch, revinBatch4D } from '../../src/utils/revin.ts';
 
 // ---------------------------------------------------------------------------
@@ -472,5 +477,101 @@ describe('revinBatch4D — per-batch mu/sigma and safe sigma', () => {
     expect(normed[0][3]).toBeCloseTo(1, 5);
     expect(normed[0][4]).toBeCloseTo(2, 5);
     expect(normed[0][5]).toBeCloseTo(3, 5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeStats ddof and computeZScoreStats
+// ---------------------------------------------------------------------------
+
+describe('computeStats — ddof edge cases', () => {
+  it('returns std 0 when ddof >= n', () => {
+    const { mean, std } = computeStats(new Float32Array([1, 2]), undefined, { ddof: 2 });
+    expect(mean).toBeCloseTo(1.5, 6);
+    expect(std).toBe(0);
+  });
+
+  it('uses unbiased denominator when ddof=1', () => {
+    const { std } = computeStats(new Float32Array([1, 2]), undefined, { ddof: 1 });
+    expect(std).toBeCloseTo(Math.sqrt(0.5), 6);
+  });
+});
+
+describe('computeZScoreStats', () => {
+  it('matches unbiased std of the Python reference', () => {
+    const { mean, std } = computeZScoreStats(new Float32Array([1, 2, 3, 4, 5]));
+    expect(mean).toBeCloseTo(3, 6);
+    expect(std).toBeCloseTo(Math.sqrt(2.5), 6);
+  });
+
+  it('is overflow-safe for huge magnitudes', () => {
+    const { mean, std } = computeZScoreStats(new Float32Array([1e30, 2e30, 3e30]));
+    expect(mean).toBeCloseTo(2e30, -24);
+    expect(std).toBeCloseTo(1e30, -25);
+  });
+
+  it('respects mask and skips non-finite values', () => {
+    const values = new Float32Array([999, 2, NaN, 4]);
+    const mask = new Uint8Array([1, 0, 0, 0]);
+    const { mean, std } = computeZScoreStats(values, mask);
+    expect(mean).toBeCloseTo(3, 6);
+    expect(std).toBeCloseTo(Math.sqrt(2), 6);
+  });
+
+  it('returns zero stats for empty or all-masked input', () => {
+    expect(computeZScoreStats(new Float32Array(0))).toEqual({ mean: 0, std: 0 });
+    expect(computeZScoreStats(new Float32Array([1, 2]), new Uint8Array([1, 1]))).toEqual({
+      mean: 0,
+      std: 0,
+    });
+  });
+
+  it('returns zero std for a single finite sample', () => {
+    const { mean, std } = computeZScoreStats(new Float32Array([7]));
+    expect(mean).toBe(7);
+    expect(std).toBe(0);
+  });
+
+  it('handles large magnitude below 1 (clamped to 1)', () => {
+    const { mean, std } = computeZScoreStats(new Float32Array([0.1, 0.2]));
+    expect(mean).toBeCloseTo(0.15, 6);
+    expect(std).toBeCloseTo(Math.sqrt(0.005), 6);
+  });
+});
+
+describe('revin — 4D per-batch broadcasting and error paths', () => {
+  it('reverses normalization with safe sigma (< tolerance) for scalar revin', () => {
+    const values = new Float32Array([10, 20]);
+    const mu = new Float32Array([25]);
+    const sigma = new Float32Array([0]);
+    const reversed = revin(values, mu, sigma, true);
+    expect(Array.from(reversed)).toEqual([35, 45]);
+  });
+
+  it('4D per-batch broadcasting when mu.length === batchSize', () => {
+    const values = [new Float32Array([1, 2, 3, 4, 5, 6]), new Float32Array([2, 4, 6, 8, 10, 12])];
+    const mu = [new Float32Array([10]), new Float32Array([20])];
+    const sigma = [new Float32Array([2]), new Float32Array([2])];
+    const normed = revinBatch4D(values, mu, sigma, false, 2, 3, 1);
+    // batch 0: (1-10)/2 = -4.5
+    expect(normed[0][0]).toBeCloseTo(-4.5, 5);
+    // batch 1: (2-20)/2 = -9
+    expect(normed[1][0]).toBeCloseTo(-9, 5);
+  });
+
+  it('flattenParam handles non-divisible per-patch lengths (remainder branch)', () => {
+    const values = new Float32Array([1, 2, 3, 4, 5]);
+    const mu = [new Float32Array([10]), new Float32Array([20])];
+    const sigma = [new Float32Array([1]), new Float32Array([1])];
+    const normed = revin(values, mu, sigma, false);
+    // Broadcast pattern: 10,10,10,20,20
+    expect(Array.from(normed)).toEqual([-9, -8, -7, -16, -15]);
+  });
+
+  it('throws when broadcast1D length is incompatible', () => {
+    const values = new Float32Array([1, 2, 3]);
+    const mu = new Float32Array([1, 2]);
+    const sigma = new Float32Array([1, 1, 1]);
+    expect(() => revin(values, mu, sigma, false)).toThrow(RangeError);
   });
 });

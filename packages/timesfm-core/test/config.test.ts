@@ -14,7 +14,7 @@ import { DEFAULT_FORECAST_CONFIG, TIMESFM_25_CONFIG } from '../src/types.ts';
 describe('createForecastConfig', () => {
   it('creates defaults when no overrides', () => {
     const fc = createForecastConfig();
-    expect(fc.maxContext).toBe(1024);
+    expect(fc.maxContext).toBe(512);
     expect(fc.maxHorizon).toBe(256);
     expect(fc.normalizeInputs).toBe(true);
     expect(fc.useContinuousQuantileHead).toBe(true);
@@ -177,5 +177,38 @@ describe('suggestBatchSize', () => {
     const bs = suggestBatchSize();
     expect(bs).toBeGreaterThanOrEqual(1);
     expect(bs).toBeLessThanOrEqual(16);
+  });
+});
+
+describe('validateAndNormalizeConfig — error branches', () => {
+  it('rejects non-positive or non-finite perCoreBatchSize', () => {
+    for (const bad of [0, -1, NaN, Infinity]) {
+      expect(() =>
+        validateAndNormalizeConfig(
+          { ...DEFAULT_FORECAST_CONFIG, perCoreBatchSize: bad },
+          TIMESFM_25_CONFIG,
+        ),
+      ).toThrow('perCoreBatchSize');
+    }
+  });
+
+  it('rejects maxContext beyond the model sequence capacity', () => {
+    expect(() => createForecastConfig({ maxContext: 1024 })).toThrow('sequence capacity');
+  });
+
+  it('rejects maxContext + maxHorizon beyond contextLimit when capacity allows', () => {
+    const dynamicConfig = { ...TIMESFM_25_CONFIG, exportedPatches: 512 };
+    expect(() =>
+      validateAndNormalizeConfig(
+        { ...DEFAULT_FORECAST_CONFIG, maxContext: 16384, maxHorizon: 512 },
+        dynamicConfig,
+      ),
+    ).toThrow('context limit');
+  });
+
+  it('suggestBatchSize accepts an options object (explicit and default memoryFraction)', () => {
+    expect(suggestBatchSize({ freeMemoryGB: 8, memoryFraction: 1.0 })).toBe(16);
+    expect(suggestBatchSize({ freeMemoryGB: 8 })).toBeGreaterThanOrEqual(1);
+    expect(suggestBatchSize({})).toBeGreaterThanOrEqual(1);
   });
 });

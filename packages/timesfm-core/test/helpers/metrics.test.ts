@@ -309,3 +309,24 @@ describe('piWidth', () => {
     expect(piWidth(lower, upper)).toBeCloseTo(2, 10);
   });
 });
+
+describe('metrics — degenerate branches', () => {
+  it('r2Score returns 1 for constant target with perfect prediction', () => {
+    const actual = new Float32Array([5, 5, 5]);
+    expect(r2Score(actual, new Float32Array([5, 5, 5]))).toBe(1);
+  });
+
+  it('r2Score returns 0 for constant target with imperfect prediction', () => {
+    const actual = new Float32Array([5, 5, 5]);
+    expect(r2Score(actual, new Float32Array([6, 6, 6]))).toBe(0);
+  });
+
+  it('picCoverage returns 0 when all values are non-finite', () => {
+    const nf = new Float32Array([NaN, NaN]);
+    expect(picCoverage(nf, new Float32Array([0, 0]), new Float32Array([1, 1]))).toBe(0);
+  });
+
+  it('piWidth returns 0 when all pairs are non-finite', () => {
+    expect(piWidth(new Float32Array([NaN]), new Float32Array([1]))).toBe(0);
+  });
+});

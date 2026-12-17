@@ -5,7 +5,7 @@
  * Tests include realistic input data patterns for meaningful signal validation.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { TimesFMNodeEngine } from '../src/node-engine';
 import { TIMESFM_25_CONFIG } from '@agentix-e/timesfm-core';
 import { getTestModelPath } from '../../timesfm-core/test/helpers';
@@ -276,5 +276,260 @@ engineDescribe('TimesFMNodeEngine', () => {
   it('accepts custom execution provider', () => {
     const eng = new TimesFMNodeEngine(TIMESFM_25_CONFIG, { executionProvider: 'cuda' });
     expect(eng.executionProvider).toBe('CUDAExecutionProvider');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Engine edge-case and error coverage
+// ---------------------------------------------------------------------------
+
+describe('TimesFMNodeEngine — edge cases', () => {
+  it('falls back to the CPU provider for unknown provider names', () => {
+    const eng = new TimesFMNodeEngine(mc, { executionProvider: 'unknown-provider' });
+    expect(eng.executionProvider).toBe('CPUExecutionProvider');
+  });
+
+  it('createDefaultEngine returns a usable node engine', async () => {
+    const { createDefaultEngine } = await import('../src/node-engine');
+    const eng = createDefaultEngine(mc, { executionProvider: 'cpu', intraOpNumThreads: 1 });
+    expect(eng).toBeInstanceOf(TimesFMNodeEngine);
+    expect(eng.isLoaded()).toBe(false);
+    await eng.dispose();
+  });
+
+  it('skips warmup when requested', async () => {
+    if (!MODEL_PATH) return;
+    const eng = new TimesFMNodeEngine(mc);
+    await eng.load(MODEL_PATH, { skipWarmup: true });
+    expect(eng.isLoaded()).toBe(true);
+    await eng.dispose();
+  });
+
+  it('pads short inputs for fixed-shape engines', async () => {
+    if (!MODEL_PATH) return;
+    const eng = new TimesFMNodeEngine(mc);
+    await eng.load(MODEL_PATH, { skipWarmup: true });
+    try {
+      const output = await eng.forward([new Float32Array(32)], [new Uint8Array(32)]);
+      expect(output.outputTimeSeries[0]!.length).toBe(
+        mc.exportedPatches * mc.outputPatchLen * mc.numQuantiles,
+      );
+    } finally {
+      await eng.dispose();
+    }
+  });
+
+  it('warmup short-circuits without a session or input names', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    await expect((eng as any)._warmup()).resolves.toBeUndefined();
+
+    const fakeOrt = { Tensor: class {} };
+    (eng as any)._ortModule = fakeOrt;
+    (eng as any)._session = { inputNames: [], run: async () => ({}) };
+    await expect((eng as any)._warmup()).resolves.toBeUndefined();
+  });
+
+  it('warns but does not throw when warmup inference fails', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (eng as any)._ortModule = {
+      Tensor: class {
+        constructor(..._args: unknown[]) {}
+      },
+    };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      run: async () => {
+        throw new Error('warmup boom');
+      },
+    };
+    try {
+      await (eng as any)._warmup();
+      expect(spy).toHaveBeenCalledWith(expect.stringContaining('Warmup inference failed'));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('wraps inference errors raised by the session', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    (eng as any)._ortModule = { Tensor: class {} };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['input_emb', 'output_emb', 'output_ts', 'output_qs'],
+      run: async () => {
+        throw new Error('session failure');
+      },
+    };
+    await expect(eng.forward([new Float32Array(32)], [new Uint8Array(32)])).rejects.toThrow(
+      'ONNX Runtime inference failed: session failure',
+    );
+  });
+
+  it('wraps non-Error rejections without attaching a cause', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    (eng as any)._ortModule = { Tensor: class {} };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['input_emb', 'output_emb', 'output_ts', 'output_qs'],
+      run: async () => {
+        throw 'plain string failure';
+      },
+    };
+    let caught: unknown;
+    try {
+      await eng.forward([new Float32Array(32)], [new Uint8Array(32)]);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('ONNX Runtime inference failed');
+    expect((caught as { cause?: unknown }).cause).toBeUndefined();
+  });
+
+  it('throws when the session reports no input names', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    (eng as any)._ortModule = { Tensor: class {} };
+    (eng as any)._session = {
+      inputNames: [],
+      outputNames: [],
+      run: async () => ({}),
+    };
+    await expect(eng.forward([new Float32Array(32)], [new Uint8Array(32)])).rejects.toThrow(
+      'Model session has no input names defined',
+    );
+  });
+
+  it('resolves canonical outputs from alternate output names', async () => {
+    const smallConfig = { ...mc, exportedPatches: 2 };
+    const eng = new TimesFMNodeEngine(smallConfig);
+    const data = new Float32Array(4);
+    (eng as any)._ortModule = {
+      Tensor: class {
+        constructor(..._args: unknown[]) {}
+      },
+    };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['input_emb', 'output_emb', 'output_ts', 'output_qs'],
+      run: async () => ({
+        input_emb: { type: 'float32', data },
+        output_emb: { type: 'float32', data },
+        output_ts: { type: 'float32', data },
+        output_qs: { type: 'float32', data },
+      }),
+    };
+    const out = await eng.forward([new Float32Array(32)], [new Uint8Array(32)]);
+    expect(out.inputEmbeddings[0]!.length).toBe(4);
+    expect(out.outputQuantileSpread[0]!.length).toBe(4);
+
+    // Alternate names: preferred names missing → fall back to positional order.
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['emb_in', 'emb_out', 'ts', 'qs'],
+      run: async () => ({
+        emb_in: { type: 'float32', data },
+        emb_out: { type: 'float32', data },
+        ts: { type: 'float32', data },
+        qs: { type: 'float32', data },
+      }),
+    };
+    const alt = await eng.forward([new Float32Array(32)], [new Uint8Array(32)]);
+    expect(alt.outputTimeSeries[0]!.length).toBe(4);
+  });
+
+  it('rejects non-float32 model outputs', async () => {
+    const eng = new TimesFMNodeEngine({ ...mc, exportedPatches: 1 });
+    const data = new Float64Array(4);
+    (eng as any)._ortModule = {
+      Tensor: class {
+        constructor(..._args: unknown[]) {}
+      },
+    };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['input_emb', 'output_emb', 'output_ts', 'output_qs'],
+      run: async () => ({
+        input_emb: { type: 'float64', data },
+        output_emb: { type: 'float64', data },
+        output_ts: { type: 'float64', data },
+        output_qs: { type: 'float64', data },
+      }),
+    };
+    await expect(eng.forward([new Float32Array(32)], [new Uint8Array(32)])).rejects.toThrow(
+      'Expected float32 tensor',
+    );
+  });
+
+  it('throws for unknown output names that cannot be mapped positionally', async () => {
+    const eng = new TimesFMNodeEngine({ ...mc, exportedPatches: 1 });
+    (eng as any)._ortModule = {
+      Tensor: class {
+        constructor(..._args: unknown[]) {}
+      },
+    };
+    (eng as any)._session = {
+      inputNames: ['inputs'],
+      outputNames: ['only_one'],
+      run: async () => ({ only_one: { type: 'float32', data: new Float32Array(4) } }),
+    };
+    await expect(eng.forward([new Float32Array(32)], [new Uint8Array(32)])).rejects.toThrow(
+      'ONNX Runtime inference failed',
+    );
+  });
+
+  it('disposes release-capable sessions cleanly', async () => {
+    const eng = new TimesFMNodeEngine(mc);
+    let released = false;
+    (eng as any)._session = {
+      release: async () => {
+        released = true;
+      },
+    };
+    (eng as any)._ortModule = {};
+    await eng.dispose();
+    expect(released).toBe(true);
+    expect(eng.isLoaded()).toBe(false);
+  });
+});
+
+const dynamicEngineDescribe = MODEL_PATH ? describe : describe.skip;
+
+dynamicEngineDescribe('TimesFMNodeEngine — dynamic sequence models', () => {
+  const dynamicConfig = { ...mc, exportedPatches: 512, dynamicSequence: true };
+  let eng: TimesFMNodeEngine;
+
+  beforeAll(async () => {
+    eng = new TimesFMNodeEngine(dynamicConfig);
+    await eng.load(MODEL_PATH, { skipWarmup: true });
+  }, 60000);
+
+  afterAll(async () => {
+    await eng.dispose();
+  });
+
+  it('runs with the exact input patch count', async () => {
+    const output = await eng.forward(
+      [new Float32Array(2 * mc.inputPatchLen)],
+      [new Uint8Array(2 * mc.inputPatchLen)],
+    );
+    expect(output.outputTimeSeries[0]!.length).toBe(2 * mc.outputPatchLen * mc.numQuantiles);
+    expect(output.outputQuantileSpread[0]!.length).toBe(2 * mc.outputQuantileLen * mc.numQuantiles);
+  });
+
+  it('rejects inputs exceeding the dynamic sequence capacity', async () => {
+    const patches = dynamicConfig.exportedPatches + 1;
+    await expect(
+      eng.forward(
+        [new Float32Array(patches * mc.inputPatchLen)],
+        [new Uint8Array(patches * mc.inputPatchLen)],
+      ),
+    ).rejects.toThrow('exceeding the dynamic ONNX model sequence capacity');
+  });
+
+  it('rejects inputs with zero patches', async () => {
+    await expect(eng.forward([new Float32Array(0)], [new Uint8Array(0)])).rejects.toThrow(
+      'at least one patch',
+    );
   });
 });

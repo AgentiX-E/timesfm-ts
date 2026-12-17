@@ -50,10 +50,13 @@ export default defineConfig({
     // ─── Unit-tier coverage ──────────────────────────────────────────────
     //
     // Same thresholds as integration tier (≥95% across all metrics).
-    // Exclusions are broader here because unit tests cannot load:
-    //   • The 885 MB ONNX model (model.ts, onnx-engine.ts)
-    //   • Web environment (timesfm-web/src/**)
-    //   • Real-model-dependent modules (xreg-engine.ts, hierarchical.ts)
+    // The unit tier runs without the 885 MB ONNX model, so only modules that
+    // inherently require the real model or every real model-backed module are
+    // excluded here; they are measured and gated by the integration tier:
+    //   • model.ts / node-engine.ts / xreg-engine.ts / hierarchical.ts
+    //     → require the real TimesFM ONNX model
+    //   • types/ & types.ts / index.ts barrels / cli.ts → no testable logic
+    // model-downloader.ts and the web engine are fully covered by unit tests.
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary', 'lcov', 'html'],
@@ -61,19 +64,19 @@ export default defineConfig({
         'packages/timesfm-core/src/**/*.ts',
         'packages/timesfm-xreg/src/**/*.ts',
         'packages/timesfm-cli/src/**/*.ts',
+        'packages/timesfm-web/src/**/*.ts',
         'packages/timesfm-hierarchical/src/**/*.ts',
       ],
       exclude: [
         'packages/*/src/index.ts', // barrel re-exports — no runtime logic
         'packages/timesfm-cli/src/cli.ts', // Commander entry point (IO-only)
-        'packages/timesfm-core/src/model-downloader.ts', // network IO; cache helpers tested
-        'packages/timesfm-core/src/model.ts', // requires real ONNX model (covered by integration tests)
-        'packages/timesfm-node/src/node-engine.ts', // requires real ONNX model (covered by integration tests)
-        'packages/timesfm-core/src/types/', // pure type definitions — no runtime code
-        'packages/timesfm-xreg/src/xreg-engine.ts', // requires real TimesFM model (covered by integration tests)
-        'packages/timesfm-web/src/**', // requires browser/WASM environment
-        'packages/timesfm-hierarchical/src/hierarchical.ts', // requires real TimesFM model (covered by integration tests)
-        'packages/timesfm-hierarchical/src/types.ts', // pure type definitions — no runtime code
+        'packages/timesfm-core/src/model.ts', // requires real ONNX model (integration tier)
+        'packages/timesfm-node/src/node-engine.ts', // requires real ONNX model (integration tier)
+        'packages/timesfm-core/src/types/', // .d.ts type declarations only
+        'packages/timesfm-core/src/types.ts', // type aliases/interfaces only
+        'packages/timesfm-hierarchical/src/types.ts', // type aliases only
+        'packages/timesfm-xreg/src/xreg-engine.ts', // requires real TimesFM model (integration tier)
+        'packages/timesfm-hierarchical/src/hierarchical.ts', // requires real TimesFM model (integration tier)
       ],
       thresholds: {
         lines: 95,

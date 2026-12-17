@@ -201,3 +201,32 @@ describe('hasInvalid', () => {
     expect(hasInvalid(new Float32Array([1, 2, 3]))).toBe(false);
   });
 });
+
+describe('tensor-utils — validation error paths', () => {
+  it('reshape2D rejects invalid dimensions', () => {
+    expect(() => reshape2D(new Float32Array(4), -1, 2)).toThrow(RangeError);
+    expect(() => reshape2D(new Float32Array(4), NaN, 2)).toThrow(RangeError);
+  });
+
+  it('stack rejects arrays of mismatched lengths', () => {
+    expect(() => stack([new Float32Array([1, 2]), new Float32Array([3])])).toThrow(RangeError);
+  });
+
+  it('elementwiseMean rejects arrays of mismatched lengths', () => {
+    expect(() => elementwiseMean(new Float32Array([1]), new Float32Array([1, 2]))).toThrow(
+      RangeError,
+    );
+  });
+
+  it('elementwiseDiff rejects arrays of mismatched lengths', () => {
+    expect(() => elementwiseDiff(new Float32Array([1]), new Float32Array([1, 2]))).toThrow(
+      RangeError,
+    );
+  });
+});
+
+describe('tensor-utils — empty stack', () => {
+  it('stack returns an empty array for an empty list', () => {
+    expect(Array.from(stack([]))).toEqual([]);
+  });
+});

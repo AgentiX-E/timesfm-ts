@@ -16,15 +16,20 @@ const { mockFromPretrained, mockForecast, mockCompile, mockDispose, mockCreateFo
     mockCreateForecastConfig: vi.fn(),
   }));
 
-vi.mock('@agentix-e/timesfm-core', () => ({
-  TimesFMModel: {
-    fromPretrained: mockFromPretrained,
-  },
-  createForecastConfig: mockCreateForecastConfig,
-}));
+vi.mock('@agentix-e/timesfm-core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agentix-e/timesfm-core')>();
+  return {
+    ...actual,
+    TimesFMModel: {
+      fromPretrained: mockFromPretrained,
+    },
+    createForecastConfig: mockCreateForecastConfig,
+  };
+});
 
 import {
   removeTrailingNaN,
+  warnIfLargeCSV,
   parseCSVData,
   outputCSV,
   outputJSON,
@@ -567,5 +572,25 @@ describe('csvForecast', () => {
 
     // console.error spy should have been called by the default logger
     expect(console.error).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Large-file warning helper
+// ---------------------------------------------------------------------------
+
+describe('warnIfLargeCSV', () => {
+  it('warns when size exceeds 100 MiB', () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnIfLargeCSV(100 * 1024 * 1024 + 1);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![0]).toContain('Warning: CSV file is');
+  });
+
+  it('does not warn at or below the 100 MiB boundary', () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnIfLargeCSV(100 * 1024 * 1024);
+    warnIfLargeCSV(1024);
+    expect(spy).not.toHaveBeenCalled();
   });
 });

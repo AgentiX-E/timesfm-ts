@@ -322,3 +322,131 @@ describe('reconcileBaseForecasts', () => {
     expect(() => reconcileBaseForecasts(summing, missing)).toThrow('missing');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Validation and edge-case coverage
+// ---------------------------------------------------------------------------
+
+describe('reconciliation — validation and edge cases', () => {
+  const summing = buildSummingMatrix(TWO_LEVEL);
+  let baseForecasts: BaseForecasts;
+
+  beforeEach(() => {
+    baseForecasts = makeTwoLevelBaseForecasts();
+  });
+
+  it('defaults to the MinT strategy when options are omitted', () => {
+    const result = reconcileBaseForecasts(summing, baseForecasts);
+    expect(result.strategy).toBe('mint');
+    const { S, allNodeIds, bottomNodeIds } = summing;
+    for (let h = 0; h < HORIZON; h++) {
+      const bottomVals = bottomNodeIds.map((id) => result.reconciled[id]![h]!);
+      for (let i = 0; i < allNodeIds.length; i++) {
+        let sum = 0;
+        for (let j = 0; j < bottomNodeIds.length; j++) sum += S[i]![j]! * bottomVals[j]!;
+        expect(result.reconciled[allNodeIds[i]!]![h]).toBeCloseTo(sum, 4);
+      }
+    }
+  });
+
+  it('throws when the root base forecast is missing', () => {
+    const missingRoot = { ...baseForecasts };
+    delete missingRoot.total;
+    expect(() => reconcileBaseForecasts(summing, missingRoot)).toThrow(
+      'missing from baseForecasts or has an empty horizon',
+    );
+  });
+
+  it('throws when the root base forecast has an empty horizon', () => {
+    const empty = { ...baseForecasts, total: new Float32Array(0) };
+    expect(() => reconcileBaseForecasts(summing, empty)).toThrow('empty horizon');
+  });
+
+  it('throws on a non-finite base forecast value', () => {
+    const bad = { ...baseForecasts, a: new Float32Array(baseForecasts.a!) };
+    bad.a![3] = NaN;
+    expect(() => reconcileBaseForecasts(summing, bad)).toThrow('non-finite base forecast');
+  });
+
+  it('throws when residualCovariance does not have m rows', () => {
+    expect(() =>
+      reconcileBaseForecasts(summing, baseForecasts, {
+        strategy: 'mint',
+        residualCovariance: [
+          [1, 0],
+          [0, 1],
+        ],
+      }),
+    ).toThrow('square 4×4');
+  });
+
+  it('throws when a residualCovariance row has the wrong length', () => {
+    expect(() =>
+      reconcileBaseForecasts(summing, baseForecasts, {
+        strategy: 'mint',
+        residualCovariance: [
+          [1, 0, 0, 0],
+          [0, 1, 0],
+          [0, 0, 1, 0],
+          [0, 0, 0, 1],
+        ],
+      }),
+    ).toThrow('row 1 must have 4 columns');
+  });
+
+  it('throws when a residualCovariance entry is non-finite', () => {
+    expect(() =>
+      reconcileBaseForecasts(summing, baseForecasts, {
+        strategy: 'mint',
+        residualCovariance: [
+          [1, 0, 0, 0],
+          [0, Infinity, 0, 0],
+          [0, 0, 1, 0],
+          [0, 0, 0, 1],
+        ],
+      }),
+    ).toThrow('entry (1, 1) must be finite');
+  });
+
+  it('WLS handles zero diagonal covariance entries', () => {
+    const result = reconcileBaseForecasts(summing, baseForecasts, {
+      strategy: 'wls',
+      residualCovariance: [
+        [0, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+      ],
+    });
+    for (const id of summing.allNodeIds) {
+      for (const v of result.reconciled[id]!) expect(Number.isFinite(v)).toBe(true);
+    }
+  });
+
+  it('auto-estimated variance handles horizon length 1', () => {
+    const horizonOne: BaseForecasts = {};
+    for (const [id, values] of Object.entries(baseForecasts)) {
+      horizonOne[id] = values.slice(0, 1);
+    }
+    const result = reconcileBaseForecasts(summing, horizonOne, { strategy: 'mint' });
+    for (const id of summing.allNodeIds) {
+      expect(Number.isFinite(result.reconciled[id]![0])).toBe(true);
+    }
+  });
+
+  it('rejects zero, negative or non-finite ridge regularisation', () => {
+    const S = new Matrix(summing.S.length, summing.S[0]!.length);
+    for (let r = 0; r < summing.S.length; r++) {
+      for (let c = 0; c < summing.S[0]!.length; c++) S.set(r, c, summing.S[r]![c]!);
+    }
+    for (const ridge of [0, -1, NaN, Infinity]) {
+      expect(() => computeProjectionMatrix(S, 'ols', { ridge })).toThrow('positive finite');
+    }
+  });
+
+  it('throws a validation error when ridge retries are exhausted', () => {
+    const emptyS = new Matrix(0, 0);
+    // Each solve fails, ridge is multiplied by 10 until it reaches maxRidge.
+    expect(() => computeProjectionMatrix(emptyS, 'ols')).toThrow('Reconciliation failed');
+  });
+});

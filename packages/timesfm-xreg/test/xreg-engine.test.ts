@@ -6,7 +6,7 @@
  * that exercise TimesFM's forecasting capability meaningfully.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core';
 import { forecastWithCovariates } from '../src/xreg-engine.ts';
 import * as fs from 'fs';
@@ -472,5 +472,214 @@ describe('forecastWithCovariates', () => {
         xregMode: 'xreg + timesfm',
       }),
     ).rejects.toThrow(/must be finite/);
+  });
+
+  // ── Parameter validation paths ───────────────────────────────────────────
+
+  it('rejects an empty input list', async () => {
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [],
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('At least one input series is required');
+  });
+
+  it('rejects covariate arrays whose outer length mismatches the series count', async () => {
+    const inputs = [new Float32Array(40), new Float32Array(40).fill(2)];
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        dynamicNumericalCovariates: { x: [new Float32Array(48)] },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('Dynamic numerical covariate "x" has 1 entries but 2 input series');
+
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        dynamicCategoricalCovariates: { c: [Array.from({ length: 48 }, () => 1)] },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('Dynamic categorical covariate "c" has 1 entries but 2 input series');
+
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        staticNumericalCovariates: { s: [1] },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('Static numerical covariate "s" has 1 entries but 2 input series');
+
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        staticCategoricalCovariates: { c: ['a'] },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('Static categorical covariate "c" has 1 entries but 2 input series');
+  });
+
+  it('rejects timesfm + xreg when every input is shorter than one patch', async () => {
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [new Float32Array(20).fill(1)],
+        xregMode: 'timesfm + xreg',
+      }),
+    ).rejects.toThrow('at least one input must be longer than the input patch length');
+  });
+
+  it('rejects mismatched dynamic covariate lengths across keys', async () => {
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [new Float32Array(30).fill(1)],
+        dynamicNumericalCovariates: {
+          a: [new Float32Array(40).fill(1)],
+          b: [new Float32Array(41).fill(1)],
+        },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('Covariate "b" has length 41 for series 0, expected 40');
+  });
+
+  it('rejects dynamic covariates shorter than the input series', async () => {
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [new Float32Array(30).fill(1)],
+        dynamicNumericalCovariates: { a: [new Float32Array(20).fill(1)] },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('shorter than the input series length 30');
+  });
+
+  it('rejects dynamic covariate horizons longer than maxHorizon', async () => {
+    // maxHorizon=64 is rounded up to the next multiple of the output patch
+    // (128), so a horizon of maxHorizon + 1 exceeds the effective limit.
+    const maxHorizon = model.forecastConfig!.maxHorizon;
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [new Float32Array(30).fill(1)],
+        dynamicNumericalCovariates: {
+          a: [new Float32Array(30 + maxHorizon + 1).fill(1)],
+        },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow('longer than maxHorizon');
+  });
+
+  it('rejects numeric and categorical dynamic covariates disagreeing on horizon', async () => {
+    await expect(
+      forecastWithCovariates(model, {
+        inputs: [new Float32Array(30).fill(1)],
+        dynamicNumericalCovariates: { num: [new Float32Array(38).fill(1)] },
+        dynamicCategoricalCovariates: {
+          cat: [Array.from({ length: 39 }, (_, i) => i % 3)],
+        },
+        xregMode: 'xreg + timesfm',
+      }),
+    ).rejects.toThrow(
+      'Dynamic categorical covariate "cat" has length 39 for series 0, expected 38',
+    );
+  });
+
+  // ── Normalization toggles and edge series ───────────────────────────────
+
+  it('combines xreg + timesfm without target normalization', async () => {
+    const horizon = 8;
+    const contextLen = 40;
+    const totalLen = contextLen + horizon;
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(Array.from({ length: contextLen }, (_, i) => i + 1))],
+      dynamicNumericalCovariates: {
+        x: [new Float32Array(Array.from({ length: totalLen }, (_, i) => Math.sin(i * 0.3)))],
+      },
+      xregMode: 'xreg + timesfm',
+      normalizeXregTargetPerInput: false,
+    });
+    expect(result.pointForecast.length).toBe(1);
+    expect(result.pointForecast[0].length).toBe(horizon);
+    expect(result.xregOutputs[0].length).toBe(horizon);
+    expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
+  });
+
+  it('combines timesfm + xreg without target normalization', async () => {
+    const horizon = 8;
+    const contextLen = 40;
+    const totalLen = contextLen + horizon;
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(Array.from({ length: contextLen }, (_, i) => i + 1))],
+      dynamicNumericalCovariates: {
+        trend: [new Float32Array(Array.from({ length: totalLen }, (_, i) => i * 0.1))],
+      },
+      xregMode: 'timesfm + xreg',
+      normalizeXregTargetPerInput: false,
+    });
+    expect(result.pointForecast.length).toBe(1);
+    expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
+  });
+
+  it('handles a constant target series when normalizing per-series targets', async () => {
+    const horizon = 8;
+    const contextLen = 40;
+    const totalLen = contextLen + horizon;
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(contextLen).fill(5)],
+      dynamicNumericalCovariates: {
+        x: [new Float32Array(Array.from({ length: totalLen }, (_, i) => i % 4))],
+      },
+      xregMode: 'xreg + timesfm',
+    });
+    expect(result.pointForecast.length).toBe(1);
+    expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
+  });
+
+  it('handles an empty input series without crashing through normalization', async () => {
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(0)],
+      dynamicNumericalCovariates: { x: [new Float32Array(8).fill(1)] },
+      xregMode: 'xreg + timesfm',
+    });
+    expect(result.pointForecast.length).toBe(1);
+    expect(result.pointForecast[0].length).toBe(8);
+    expect(result.xregOutputs[0].length).toBe(8);
+    expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
+  });
+
+  // ── Engine contract violations (defensive validation) ────────────────────
+
+  it('rejects timesfm + xreg when the model omits backcast', async () => {
+    const original = model.forecast.bind(model);
+    const spy = vi.spyOn(model, 'forecast').mockImplementationOnce(async (...args) => {
+      const res = await original(...args);
+      return { ...res, backcast: undefined };
+    });
+    try {
+      await expect(
+        forecastWithCovariates(model, {
+          inputs: [new Float32Array(40).fill(1)],
+          xregMode: 'timesfm + xreg',
+        }),
+      ).rejects.toThrow('requires backcast');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('rejects timesfm + xreg when the backcast is shorter than the training window', async () => {
+    const original = model.forecast.bind(model);
+    const spy = vi.spyOn(model, 'forecast').mockImplementationOnce(async (...args) => {
+      const res = await original(...args);
+      return { ...res, backcast: [new Float32Array(2)] };
+    });
+    try {
+      await expect(
+        forecastWithCovariates(model, {
+          inputs: [new Float32Array(40).fill(1)],
+          xregMode: 'timesfm + xreg',
+        }),
+      ).rejects.toThrow('is shorter than training length');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
