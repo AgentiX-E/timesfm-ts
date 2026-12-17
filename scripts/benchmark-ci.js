@@ -125,26 +125,84 @@ function getSystemInfo() {
 // ─── Regression Check ───────────────────────────────────────────────────────
 
 /**
+ * Build a stable hardware fingerprint for latency comparisons.
+ * Timings are only comparable between runs on the same CPU class, core count,
+ * platform, architecture and Node major version.
+ */
+function getHardwareFingerprint(info) {
+  if (!info) return 'unknown';
+  const cpu = String(info.cpu_model || 'unknown')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const nodeMajor =
+    String(info.node_version || '')
+      .replace(/^v/, '')
+      .split('.')[0] || 'unknown';
+  return [
+    info.platform || 'unknown',
+    info.arch || 'unknown',
+    cpu,
+    `${info.cpu_cores || 0}c`,
+    `node${nodeMajor}`,
+  ].join('|');
+}
+
+/**
+ * Resolve the baseline latency entries applicable to the current hardware.
+ * Schema 2 baselines store per-environment measurements under
+ * `environments[fingerprint]`; legacy flat `latency` baselines are still read
+ * for backward compatibility.
+ */
+function resolveBaselineLatency(current, baseline) {
+  if (!baseline) return { latency: [], reason: 'No baseline data available.' };
+
+  if (baseline.environments && typeof baseline.environments === 'object') {
+    // Derive the fingerprint from the environment metadata when present so that
+    // callers passing a legacy-shaped object still match correctly.
+    const currentInfo = current.environment || current;
+    const fingerprint = getHardwareFingerprint(currentInfo);
+    const env = baseline.environments[fingerprint];
+    if (!env || !Array.isArray(env.latency) || env.latency.length === 0) {
+      return {
+        latency: [],
+        reason:
+          `No baseline entry for current hardware (${fingerprint}). ` +
+          `Baseline environments: ${Object.keys(baseline.environments).sort().join(', ') || 'none'}.`,
+      };
+    }
+    return { latency: env.latency, reason: null };
+  }
+
+  if (Array.isArray(baseline.latency) && baseline.latency.length > 0) {
+    return { latency: baseline.latency, reason: null };
+  }
+  return { latency: [], reason: 'No baseline data available.' };
+}
+
+/**
  * Compare current benchmark against baseline and detect regressions.
  *
  * Returns an object with:
  *   - has_regression: boolean
  *   - has_critical:   boolean (any > threshold*1.5)
+ *   - skipped:        boolean (true when hardware mismatch prevents comparison)
  *   - comparisons:     array of {context, batch_size, current_ms, baseline_ms, delta_pct, level}
  *   - summary:         human-readable summary string
  */
 function checkRegression(current, baseline, threshold) {
-  if (!baseline || !baseline.latency || baseline.latency.length === 0) {
+  const resolved = resolveBaselineLatency(current, baseline);
+  if (resolved.latency.length === 0) {
     return {
       has_regression: false,
       has_critical: false,
+      skipped: true,
       comparisons: [],
-      summary: 'No baseline data available — skipping regression check.',
+      summary: `⚠️  Latency regression check skipped: ${resolved.reason}`,
     };
   }
 
   const baselineMap = new Map();
-  for (const b of baseline.latency) {
+  for (const b of resolved.latency) {
     const key = `${b.context}_${b.batch_size || 1}`;
     baselineMap.set(key, b.avg_ms);
   }
@@ -1020,10 +1078,17 @@ async function main() {
   if (baselinePath && fs.existsSync(baselinePath)) {
     try {
       const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf-8'));
-      if (baseline && baseline.latency) {
+      if (baseline) {
         regression = checkRegression(report, baseline, regressionThreshold);
         // Store baseline info in regression object for HTML report
-        regression.baseline_info = `${baseline.timestamp || 'unknown'} (${baseline.git_sha || 'unknown'})`;
+        const fingerprint = getHardwareFingerprint(report);
+        const matchedEnv =
+          baseline.environments && typeof baseline.environments === 'object'
+            ? baseline.environments[fingerprint]
+            : null;
+        regression.baseline_info = matchedEnv
+          ? `${matchedEnv.updated || baseline.updated || 'unknown'} (${matchedEnv.git_sha || baseline.git_sha || 'unknown'})`
+          : `${baseline.timestamp || baseline.updated || 'unknown'} (${baseline.git_sha || 'unknown'})`;
         console.log(`\n  ── Regression ──`);
         console.log(`  ${regression.summary}`);
         for (const c of regression.comparisons) {
@@ -1072,18 +1137,42 @@ async function main() {
 
   // ── Save baseline (if requested) ───────────────────────────────────────────
   if (saveBaselinePath) {
-    const baseline = {
-      model: 'timesfm-2.5-200m',
-      precision: 'fp32',
-      created: new Date().toISOString(),
-      description: 'Performance baseline for regression detection. Updated by scheduled CI.',
-      timestamp: new Date().toISOString(),
+    const now = new Date().toISOString();
+    const fingerprint = getHardwareFingerprint(report);
+    let existing = null;
+    try {
+      if (fs.existsSync(saveBaselinePath)) {
+        existing = JSON.parse(fs.readFileSync(saveBaselinePath, 'utf-8'));
+      }
+    } catch {
+      existing = null;
+    }
+    const environments =
+      existing && existing.environments && typeof existing.environments === 'object'
+        ? { ...existing.environments }
+        : {};
+    environments[fingerprint] = {
+      platform: report.platform,
+      arch: report.arch,
+      cpu_model: report.cpu_model,
+      cpu_cores: report.cpu_cores,
+      node_version: report.node_version,
+      updated: now,
       git_sha: report.git_sha,
       latency: report.latency,
     };
+    const baseline = {
+      schema_version: 2,
+      model: 'timesfm-2.5-200m',
+      precision: 'fp32',
+      created: existing?.created || now,
+      updated: now,
+      description: 'Performance baseline keyed by hardware environment. Updated by scheduled CI.',
+      environments,
+    };
     fs.writeFileSync(saveBaselinePath, JSON.stringify(baseline, null, 2));
     console.log(
-      `  ✅ Baseline saved: ${saveBaselinePath} (${report.latency.length} latency entries)`,
+      `  ✅ Baseline saved: ${saveBaselinePath} (${report.latency.length} latency entries for ${fingerprint})`,
     );
   }
 
