@@ -15,12 +15,10 @@ pnpm install && pnpm build
 ```
 timesfm-ts/
 ├── packages/
-│   ├── timesfm-core/           # Core inference engine
-│   ├── timesfm-node/           # Node.js ONNX Runtime engine
-│   ├── timesfm-xreg/           # Covariate regression
-│   ├── timesfm-cli/            # CLI tool
-│   ├── timesfm-web/            # Browser inference engine (WASM/WebGPU)
-│   └── timesfm-hierarchical/   # Hierarchical reconciliation engine
+│   ├── timesfm-core/           # Core engine + XReg, hierarchical, multivariate, benchmark adapters
+│   ├── timesfm-node/           # Node.js ONNX Runtime engine + Chronos-2 backend & downloader
+│   ├── timesfm-web/            # Browser inference engine (WASM/WebGPU/WebGL)
+│   └── timesfm-cli/            # CLI tool
 ├── docs/                   # Documentation
 ├── scripts/                # Pipeline/export scripts
 ├── .github/workflows/      # CI/CD automation
@@ -84,7 +82,7 @@ Before submitting a PR, ensure:
 1. **Unit tests pass with ≥95% coverage**: `pnpm ci:local`
 2. **Integration tests pass with ≥95% coverage** (requires ONNX model): `pnpm test:coverage`
 3. **Full CI simulation**: `pnpm ci:full`
-4. **Benchmarks run successfully** (requires ONNX model): `pnpm benchmark`
+4. **Benchmarks run successfully**: `pnpm benchmark` (requires TimesFM ONNX model) and `pnpm benchmark:multivariate` (synthetic multivariate DGP suite)
 
 > **Local ↔ CI parity**: The local `pnpm ci:local` and `pnpm ci:full` commands use the exact same vitest configs as CI. If it passes locally, it will pass on CI — no surprises.
 
@@ -104,6 +102,14 @@ node -e "const {downloadModel}=require('@agentix-e/timesfm-core');downloadModel(
 ```
 
 The model file is gitignored — it should be at `models/timesfm-2.5.onnx` for local development.
+
+For the optional Chronos-2 integration tests, download and verify the external Chronos-2 ONNX graph (~478 MB):
+
+```bash
+pnpm download:chronos2-model --output models/chronos-2.onnx
+# Then run integration tests with:
+TIMESFM_CHRONOS2_MODEL=models/chronos-2.onnx pnpm test:coverage
+```
 
 ### Pre-commit Hook
 
@@ -200,6 +206,6 @@ pnpm changeset version
 pnpm changeset publish
 ```
 
-All six packages (`timesfm-core`, `timesfm-node`, `timesfm-xreg`, `timesfm-cli`, `timesfm-web`, `timesfm-hierarchical`) are **fixed together** — they always share the same version number. When creating a changeset, specify which packages are affected; the version bump will be applied uniformly.
+All four packages (`timesfm-core`, `timesfm-node`, `timesfm-web`, `timesfm-cli`) are **fixed together** — they always share the same version number. When creating a changeset, specify which packages are affected; the version bump will be applied uniformly.
 
 **Important**: CI automatically publishes to npm when release tags are pushed. The release workflow (`release.yml`) handles OIDC-based npm provenance attestation.

@@ -326,11 +326,13 @@ console.log(`80% CI Coverage: ${((withinCI / H) * 100).toFixed(1)}%`);
 
 ### 3.5 Covariate Forecasting (XReg)
 
-Requires `@agentix-e/timesfm-xreg`:
+XReg is built into `@agentix-e/timesfm-core` (also re-exported from
+`@agentix-e/timesfm-node` and `@agentix-e/timesfm-web`). Import from the root
+entry or the `@agentix-e/timesfm-core/xreg` subpath:
 
 ```typescript
 import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core';
-import { forecastWithCovariates } from '@agentix-e/timesfm-xreg';
+import { forecastWithCovariates } from '@agentix-e/timesfm-core'; // or from '@agentix-e/timesfm-node'
 
 const model = await TimesFMModel.fromPretrained({
   modelPath: './models/timesfm-2.5.onnx',
@@ -371,9 +373,11 @@ const result = await forecastWithCovariates(model, {
 ### 3.6 Multivariate Joint Forecasting
 
 TimesFM 2.5 forecasts series independently. Joint multivariate forecasting is
-available through two opt-in packages.
+provided by the residual dependence layer built into `@agentix-e/timesfm-core`
+(also re-exported by `timesfm-node` / `timesfm-web`) and by the Chronos-2
+backend in `@agentix-e/timesfm-node`.
 
-#### Residual dependence layer (`@agentix-e/timesfm-multivariate`)
+#### Residual dependence layer (`@agentix-e/timesfm-core/multivariate`)
 
 ```typescript
 import {
@@ -381,7 +385,7 @@ import {
   forecastJoint,
   aggregateSampleQuantiles,
   eventProbability,
-} from '@agentix-e/timesfm-multivariate';
+} from '@agentix-e/timesfm-core'; // or '@agentix-e/timesfm-node'
 
 const dependence = await calibrateDependence((inputs, horizon) => model.forecast(horizon, inputs), {
   inputs: [seriesA, seriesB],
@@ -416,12 +420,18 @@ const pIncrease = eventProbability(
 Covariates can be passed via `covariates` (forwarded to
 `forecastWithCovariates`) with the top-level `horizon` always applied.
 
-#### Native Chronos-2 backend (`@agentix-e/timesfm-chronos2`)
+#### Native Chronos-2 backend (`@agentix-e/timesfm-node`)
 
-Requires an external Chronos-2 ONNX export (Apache-2.0 weights):
+Requires an external Chronos-2 ONNX export (Apache-2.0 weights). Download and
+verify it with the built-in downloader:
+
+```bash
+pnpm download:chronos2-model --output ./models/chronos-2.onnx
+# or programmatically: downloadChronos2Model({ outputPath: './models/chronos-2.onnx' })
+```
 
 ```typescript
-import { createChronos2Forecaster } from '@agentix-e/timesfm-chronos2';
+import { createChronos2Forecaster } from '@agentix-e/timesfm-node';
 
 const forecaster = await createChronos2Forecaster('./models/chronos-2.onnx');
 const result = await forecaster.forecast({
@@ -431,6 +441,49 @@ const result = await forecaster.forecast({
 });
 console.log(result.pointForecast, result.quantileForecast, result.nativeQuantiles);
 await forecaster.dispose();
+```
+
+### 3.7 Hierarchical Reconciliation
+
+```typescript
+import { TimesFMModel, reconcileForecast } from '@agentix-e/timesfm-core';
+
+const result = await reconcileForecast(model, {
+  hierarchy: {
+    nodes: [
+      { id: 'total', parentId: null },
+      { id: 'west', parentId: 'total' },
+      { id: 'east', parentId: 'total' },
+      { id: 's1', parentId: 'west' },
+      { id: 's2', parentId: 'east' },
+    ],
+  },
+  inputs: { total, west, east, s1, s2 },
+  horizon: 12,
+  reconcile: { strategy: 'mint' }, // 'bu' | 'ols' | 'wls' | 'mint'
+});
+console.log(result.reconciled.total.pointForecast);
+```
+
+### 3.8 Benchmark Protocol Evaluation
+
+The `@agentix-e/timesfm-core/benchmarks` subpath (also re-exported from root
+entries and `/benchmarks` on node/web) converts fev-bench, GIFT-Eval and ProbTS
+exports into canonical causal episodes and scores them:
+
+```typescript
+import { loadFevEpisodes, evaluateEpisode, evaluateSuite } from '@agentix-e/timesfm-core';
+
+const episodes = loadFevEpisodes(records, { horizon: 12, frequency: 'H' });
+const result = await evaluateEpisode(episodes[0]!, {
+  forecast: (inputs, h) => model.forecast(h, inputs),
+  forecastWithCovariates: (params) => model.forecastWithCovariates(params),
+});
+const suite = await evaluateSuite(episodes, forecaster, {
+  samples: 200,
+  seed: 42,
+  bootstrap: { resamples: 1000, confidence: 0.95 },
+});
 ```
 
 ---

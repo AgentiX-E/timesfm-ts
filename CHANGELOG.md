@@ -5,6 +5,32 @@ All notable changes to timesfm-ts will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — 2026-12-18
+
+### Breaking Changes
+
+- **Consolidated from eight packages to four** — `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`, `@agentix-e/timesfm-web`, `@agentix-e/timesfm-cli`. Removed `@agentix-e/timesfm-xreg`, `@agentix-e/timesfm-hierarchical`, `@agentix-e/timesfm-multivariate` and `@agentix-e/timesfm-chronos2` to eliminate install/versioning/cognitive overhead.
+  - XReg, hierarchical reconciliation, the multivariate dependence layer and benchmark protocol adapters now live in `@agentix-e/timesfm-core` with subpath exports `./xreg`, `./hierarchical`, `./multivariate`, `./benchmarks`, plus full root re-exports.
+  - The Chronos-2 ONNX backend and its new model downloader live in `@agentix-e/timesfm-node`; `@agentix-e/timesfm-node` and `@agentix-e/timesfm-web` re-export the entire core API from their root entries and expose `./benchmarks`.
+  - `TimesFMModel.forecastWithCovariates()` now delegates to the built-in XReg engine (no dynamic optional-package import).
+  - `@agentix-e/timesfm-core` adds `ml-matrix` as its only runtime dependency (used by XReg and reconciliation); `@agentix-e/timesfm-cli` drops the removed xreg dependency.
+
+### Added
+
+- **Chronos-2 model downloader (`packages/timesfm-node/src/chronos2-downloader.ts`)** — streaming download, SHA-256 checksum and exact byte-count verification, `.partial` temporary file with atomic rename, transient HTTP/network error retries (checksum mismatches fail fast), cache hit verification and corrupted-cache re-download, progress/logging callbacks. Public API: `downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_DEFAULT_MODEL_URL/SHA256/BYTES`.
+- **`pnpm download:chronos2-model` CLI script** (`scripts/download-chronos2-model.mts`) with `--output`, `--url`, `--sha256`, `--force`, `--quiet`, `--help`.
+- **CI model caching** — the integration-test job caches the verified Chronos-2 ONNX graph via `actions/cache` (keyed by the downloader source hash) and re-downloads on cache miss.
+- **Benchmark protocol adapters & runner (`packages/timesfm-core/src/benchmarks/`)**:
+  - Loaders: `loadFevEpisodes` (native & grouped rows, multiple target columns, known-future covariates), `loadGiftEvalEpisodes`, `loadProbtsEpisodes`; JSON array or JSONL exports; strict rolling/explicit cutoff validation and `validateEpisode`.
+  - Metrics: `fevMetrics` (MASE/SQL/MQL matching `fev`), `giftEvalMetrics` with `axis=None` pooling, MSIS and official 15-column CSV output (`giftEvalResultRow`, `formatGiftEvalCsv`), `probtsCombinedMetrics` (ND/weighted_ND/CRPS/NRMSE/MSE/MASE plus `-Sum` variants matching ProbTS `Evaluator`), deterministic percentile `bootstrapCI`.
+  - Runner: `evaluateEpisode` (strictly causal rolling-origin calibration, optional covariates, joint sample scoring, fev/GIFT/ProbTS metrics, weighted aggregate metrics) and `evaluateSuite` (per-metric bootstrap summaries).
+- Unit and real-model integration test suites for the downloader, loaders, metrics/runner and benchmark protocol end-to-end paths.
+- Docs updated for the four-package 2.0.0 architecture.
+
+### Fixed
+
+- Documented `quantileForecast` layout corrected to `[series][quantileIndex][horizon]` (shape `(B, 10, H)`) across README and package docs; `quantileForecast[b][0]` is the mean, `[1..9]` map to q10..q90 and `[5]` is the median.
+
 ## [1.0.0] — 2026-07-03
 
 ### Added

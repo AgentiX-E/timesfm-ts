@@ -7,77 +7,51 @@
 ## High-Level Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                 @agentix-e/timesfm-cli                        │
-│  Commander-based CLI: setup (model download) + forecast      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ uses
-┌──────────────────────────▼──────────────────────────────────┐
-│               @agentix-e/timesfm-core                         │
-│  ┌──────────┐  ┌──────────┐  ┌────────────┐  ┌───────────┐ │
-│  │  Model   │  │  Config  │  │ Preprocess │  │Postprocess│ │
-│  │  (API)   │  │ (types)  │  │  (pipeline)│  │ (pipeline)│ │
-│  └────┬─────┘  └──────────┘  └─────┬──────┘  └─────┬─────┘ │
-│       │                            │               │       │
-│       │    ┌───────────────────────┴───────────────┘       │
-│       │    │                                                │
-│       ▼    ▼                                                │
-│  ┌─────────────────────────────────────────┐              │
-│  │         Decode Loop                      │              │
-│  │  Phase 1: Prefill (full forward pass)    │              │
-│  │  Phase 2: Autoregressive decode          │              │
-│  └────────────────┬────────────────────────┘              │
-│                   │ uses                                    │
-│  ┌────────────────▼────────────────────────┐              │
-│  │   IInferenceEngine (abstraction)         │              │
-│  │   load() / forward() / dispose()         │              │
-│  │   Implementations: ⇓                     │              │
-│  └─────────────────────────────────────────┘              │
-│                                                             │
-│  Utilities: NaN handler, RevIN, RunningStats, Tensor ops    │
-│  Model Downloader: GitHub Releases → streaming fetch        │
-└─────────────────────────────────────────────────────────────┘
-                           │ implements IInferenceEngine
-┌──────────────────────────▼──────────────────────────────────┐
-│               @agentix-e/timesfm-node                         │
-│  ┌─────────────────────────────────────────┐              │
-│  │       TimesFMNodeEngine                   │              │
-│  │  ONNX Runtime backend (onnxruntime-node)  │              │
-│  │  Concurrent batch inference (Promise.all) │              │
-│  └─────────────────────────────────────────┘              │
-└─────────────────────────────────────────────────────────────┘
-                           │ implements IInferenceEngine
-┌──────────────────────────▼──────────────────────────────────┐
-│               @agentix-e/timesfm-web                          │
-│  ┌─────────────────────────────────────────┐              │
-│  │    TimesFMWebInferenceEngine              │              │
-│  │  WASM/WebGPU backend (onnxruntime-web)    │              │
-│  └─────────────────────────────────────────┘              │
-└─────────────────────────────────────────────────────────────┘
-                           │ uses (optional)
-┌──────────────────────────▼──────────────────────────────────┐
-│               @agentix-e/timesfm-xreg                         │
-│  Ridge regression + OneHotEncoder for exogenous covariates   │
-│  Modes: "xreg + timesfm" | "timesfm + xreg"                 │
-└─────────────────────────────────────────────────────────────┘
-                           │ uses (optional)
-┌──────────────────────────▼──────────────────────────────────┐
-│           @agentix-e/timesfm-hierarchical                     │
-│  Hierarchical reconciliation: bottom-up, OLS, WLS, MinT     │
-│  Components: reconciliation, summing-matrix, orchestration  │
-└─────────────────────────────────────────────────────────────┘
-                           │ uses (optional)
-┌──────────────────────────▼──────────────────────────────────┐
-│           @agentix-e/timesfm-multivariate                     │
-│  Joint residual dependence layer over marginal forecasts     │
-│  Copula (Gaussian/t) + Ridge VAR(p) + deterministic sampling │
-└─────────────────────────────────────────────────────────────┘
-┌─────────────────────────────────────────────────────────────┐
-│           @agentix-e/timesfm-chronos2                         │
-│  Optional native multivariate ONNX backend (Chronos-2)      │
-│  Joint group attention + known-future covariates             │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│                    @agentix-e/timesfm-cli                         │
+│  Commander-based CLI: setup (model download) + forecast + info    │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ uses
+┌───────────────────────────────▼──────────────────────────────────┐
+│                    @agentix-e/timesfm-core                        │
+│                                                                   │
+│  ┌──────────┐  ┌──────────┐  ┌────────────┐  ┌────────────┐      │
+│  │  Model   │  │  Config  │  │ Preprocess │  │Postprocess │      │
+│  └────┬─────┘  └──────────┘  └─────┬──────┘  └─────┬──────┘      │
+│       │                            │               │             │
+│       ▼                            ▼               │             │
+│  ┌────────────────────────────────────────┐        │             │
+│  │  Decode Loop (prefill + AR decode)     │        │             │
+│  │  uses IInferenceEngine (abstraction)   │        │             │
+│  └────────────────────────────────────────┘        │             │
+│                                                                   │
+│  Runtime-agnostic capabilities (subpath exports):                 │
+│  ┌──────────────┐ ┌───────────────┐ ┌────────────────┐            │
+│  │ xreg/        │ │ hierarchical/ │ │ benchmarks/    │            │
+│  │ Ridge + OHE  │ │ BU/OLS/WLS/   │ │ fev/GIFT/      │            │
+│  │ covariates   │ │ MinT reconcile│ │ ProbTS runner  │            │
+│  └──────────────┘ └───────────────┘ └────────────────┘            │
+│  ┌──────────────────────────────┐                                 │
+│  │ multivariate/                │                                 │
+│  │ copula + Ridge VAR + joint   │                                 │
+│  │ sampling + proper scoring    │                                 │
+│  └──────────────────────────────┘                                 │
+└───────────────┬────────────────────────────────┬─────────────────┘
+                │ implements IInferenceEngine     │
+┌───────────────▼──────────────────┐ ┌───────────▼─────────────────┐
+│      @agentix-e/timesfm-node      │ │     @agentix-e/timesfm-web   │
+│  TimesFMNodeEngine (onnxruntime-  │ │  TimesFMWebInferenceEngine   │
+│  node; CPU/CUDA/DirectML)         │ │  (onnxruntime-web; WASM/     │
+│  Chronos2Forecaster + verified    │ │  WebGPU/WebGL)               │
+│  model downloader                │ │  + full core re-export       │
+│  + full core re-export            │ │                              │
+└──────────────────────────────────┘ └──────────────────────────────┘
 ```
+
+The four-package layout keeps every backend-agnostic capability in
+`@agentix-e/timesfm-core`; `@agentix-e/timesfm-node` and
+`@agentix-e/timesfm-web` re-export the complete core API from their root
+entries so users only need one runtime package.
 
 ---
 
@@ -94,6 +68,7 @@ The main entry point. Implements `ITimesFMModel` for testability and DI.
 model = TimesFMModel.fromPretrained({ modelPath, executionProvider });
 model.compile(forecastConfig); // returns this (chainable)
 result = model.forecast(horizon, inputs);
+result = model.forecastWithCovariates(params);
 model.dispose();
 ```
 
@@ -102,7 +77,8 @@ model.dispose();
 - **Private constructor + static factory**: Ensures async initialization is enforced
 - **`compile()` returns `this`**: Enables method chaining
 - **`ITimesFMModel` interface**: Enables testable separation of concerns
-- **`forecastWithCovariates()`**: Dynamically imports `@agentix-e/timesfm-xreg` when available
+- **`forecastWithCovariates()`**: Delegates statically to the built-in XReg engine in `packages/timesfm-core/src/xreg/`
+- **`fromPretrained()`**: Dynamically imports `@agentix-e/timesfm-node` when no custom engine is supplied, keeping the native runtime optional for browser/custom-engine users
 
 ### 2. Preprocessor Pipeline
 
@@ -150,6 +126,9 @@ Step 7: Positive clamping → clamp ≥ 0 (only for all-non-negative inputs)
 Step 8: Split into point, quantile, and backcast arrays
 ```
 
+Output layout: `pointForecast[series][h]`, `quantileForecast[series][q][h]`
+with `q = 0` mean and `q = 1..9` q10..q90 (`q = 5` is the median).
+
 ### 5. Node.js Inference Engine
 
 **File**: `packages/timesfm-node/src/node-engine.ts`
@@ -167,10 +146,6 @@ ONNX-free, enabling:
 - `@agentix-e/timesfm-node` — Node.js engine (onnxruntime-node)
 - `@agentix-e/timesfm-web` — Browser engine (onnxruntime-web via WASM/WebGPU)
 
-`TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node`
-when no custom engine is provided, making the dependency truly optional for
-browser users.
-
 For implementing custom inference backends (React Native, Deno Deploy, etc.),
 see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
@@ -187,14 +162,16 @@ see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
 ### 7. XReg Engine
 
-**File**: `packages/timesfm-xreg/src/xreg-engine.ts`
+**Files**: `packages/timesfm-core/src/xreg/{xreg-engine.ts,one-hot-encoder.ts}` (`@agentix-e/timesfm-core/xreg`)
 
 Exogenous covariate support with Ridge regression:
 
 - **"xreg + timesfm"**: Fit covariates → forecast residuals with TimesFM → combine
 - **"timesfm + xreg"**: Forecast with TimesFM → fit covariates on residuals (using backcast) → combine
 - **Per-series target normalization**: Enabled by default (`normalizeXregTargetPerInput: true`)
+- **Explicit horizon**: `CovariateForecastParams.horizon` validates dynamic covariate lengths (`context + horizon`) and bounds; when omitted, legacy inference semantics apply
 - **OneHotEncoder**: Pure-TypeScript scikit-learn compatible encoder
+- **Classical extrapolation**: Linear regression on static features plus Ridge/L2 penalties via `ml-matrix`
 
 ### 8. Web Inference Engine
 
@@ -210,24 +187,22 @@ Browser-compatible inference via onnxruntime-web:
 
 ### 9. Hierarchical Reconciliation Engine
 
-**Package**: `@agentix-e/timesfm-hierarchical`
+**Files**: `packages/timesfm-core/src/hierarchical/*` (`@agentix-e/timesfm-core/hierarchical`)
 
 Hierarchical time series reconciliation with multiple strategies:
 
-| File                | Description                                               |
-| ------------------- | --------------------------------------------------------- |
-| `reconciliation.ts` | Optimal reconciliation (bottom-up, top-down, MinT)        |
-| `summing-matrix.ts` | S matrix construction for hierarchy definition            |
-| `hierarchical.ts`   | Orchestration engine managing the reconciliation pipeline |
-| `types.ts`          | Type definitions for hierarchical structures              |
-
----
+| File                | Description                                                      |
+| ------------------- | ---------------------------------------------------------------- |
+| `reconciliation.ts` | Optimal reconciliation (bottom-up, OLS, WLS, MinT)               |
+| `summing-matrix.ts` | Summing matrix S construction for hierarchy definition           |
+| `hierarchical.ts`   | Orchestration engine (`reconcileForecast`) managing the pipeline |
+| `types.ts`          | Type definitions for hierarchical structures                     |
 
 ### 10. Multivariate Dependence Layer
 
-**Package**: `@agentix-e/timesfm-multivariate`
+**Files**: `packages/timesfm-core/src/multivariate/*` (`@agentix-e/timesfm-core/multivariate`)
 
-TimesFM 2.5 is univariate. This package keeps TimesFM as the marginal
+TimesFM 2.5 is univariate. This module keeps TimesFM as the marginal
 forecaster and models the dependence of its residuals:
 
 1. `calibrateDependence()` runs a single batched forecast call over rolling
@@ -247,9 +222,28 @@ forecaster and models the dependence of its residuals:
    `evaluateJointForecast()` provide downstream aggregate/event outputs and
    proper scoring rules (Energy Score, Variogram Score, interval coverage).
 
-### 11. Chronos-2 Backend
+### 11. Benchmark Protocol Adapters and Runner
 
-**Package**: `@agentix-e/timesfm-chronos2`
+**Files**: `packages/timesfm-core/src/benchmarks/*` (`@agentix-e/timesfm-core/benchmarks`)
+
+| File         | Responsibility                                                                                                             |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `types.ts`   | `CanonicalEpisode`, task/window configs, protocol metric result types                                                      |
+| `loaders.ts` | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `parseExportRecords`, `resolveCutoffs`, `validateEpisode` |
+| `metrics.ts` | `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, GIFT CSV formatting                               |
+| `runner.ts`  | `evaluateEpisode`, `evaluateSuite`, `SUMMARY_EXTRACTORS`                                                                   |
+
+Episode windows are strictly causal: `history` precedes each cutoff and
+`future` holds held-out observations. The runner calibrates the dependence
+layer for each episode using rolling origins inside `history` only, generates
+joint samples over the full history, scores them with joint proper scoring
+rules and the benchmark-specific marginal metrics, and optionally aggregates
+variates with custom weights. Suite results include deterministic bootstrap
+confidence intervals per metric.
+
+### 12. Chronos-2 Backend and Model Downloader
+
+**Files**: `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts}`
 
 An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
@@ -258,6 +252,13 @@ unknown future values are encoded as `NaN` with mask `0`. Horizons are padded
 to the 16-step output patch size. The forecaster validates the graph contract,
 interpolates standard q10..q90 from the 21 native quantiles, integrates the
 mean, enforces monotone quantiles and wraps session errors in `InferenceError`.
+
+`chronos2-downloader.ts` streams the external graph to a `.partial` file while
+computing SHA-256, verifies checksum and exact byte count, atomically renames
+on success, reuses verified cached files, re-downloads corrupted caches, and
+retries transient HTTP/network failures (checksum mismatches fail fast).
+`scripts/download-chronos2-model.mts` (`pnpm download:chronos2-model`) exposes
+the same flow on the command line, and CI caches the verified file.
 
 ---
 
@@ -302,6 +303,7 @@ User Data (Float32Array[])
 ForecastConfig   — mutable config (validated by compile())
 ModelConfig      — frozen, read-only (TIMESFM_25_CONFIG singleton)
 ForecastOutput   — { pointForecast, quantileForecast, backcast? }
+CanonicalEpisode — strictly causal benchmark episode used by all adapters
 ITimesFMModel    — public interface for dependency injection
 IInferenceEngine — pluggable backend (ONNX)
 ```
@@ -313,23 +315,22 @@ IInferenceEngine — pluggable backend (ONNX)
 1. **Functional core, imperative shell**: All utility functions are pure; only `TimesFMModel` manages state
 2. **Interface-based abstraction**: `IInferenceEngine` decouples the model from ONNX Runtime
 3. **Self-describing models**: `model-descriptor.json` is the single source of truth for architecture constants — `fromPretrained()` resolves `ModelConfig` via `resolveModelConfig()` from the descriptor, falling back to `TIMESFM_25_CONFIG` only when no descriptor is present
-4. **Zero-dependency core**: Only `onnxruntime-node` (dynamic import); all tensor math is hand-rolled
+4. **Minimal dependencies**: `@agentix-e/timesfm-core` has a single runtime dependency (`ml-matrix` for regression/reconciliation math); ONNX Runtime is confined to the runtime packages
 5. **Python parity**: Every source file cites the corresponding Python source for cross-verification
-6. **Progressive disclosure**: Public API exports both high-level (`TimesFMModel`) and advanced (`decode`, `preprocess`, `revin`) APIs
+6. **Progressive disclosure**: Public API exports both high-level (`TimesFMModel`) and advanced (`decode`, `preprocess`, `revin`, protocol adapters) APIs
+7. **Four packages, one API surface**: Node.js and Web packages re-export core; capabilities are reachable via root entries and explicit subpaths
 
 ---
 
 ## Package Sizes
 
-| Package                           | Code Size | Dependencies                                                                                                               |
-| --------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `@agentix-e/timesfm-core`         | ~100 KB   | _Zero runtime dependencies_ (pure TypeScript)                                                                              |
-| `@agentix-e/timesfm-node`         | ~15 KB    | `@agentix-e/timesfm-core`, `onnxruntime-node`                                                                              |
-| `@agentix-e/timesfm-xreg`         | ~30 KB    | `@agentix-e/timesfm-core`, `ml-matrix`                                                                                     |
-| `@agentix-e/timesfm-cli`          | ~15 KB    | `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`, `@agentix-e/timesfm-xreg`, `commander`, `csv-parse`, `csv-stringify` |
-| `@agentix-e/timesfm-web`          | ~10 KB    | `@agentix-e/timesfm-core`, `onnxruntime-web` (peer)                                                                        |
-| `@agentix-e/timesfm-hierarchical` | ~30 KB    | `@agentix-e/timesfm-core`, `ml-matrix`                                                                                     |
-| `@agentix-e/timesfm-multivariate` | ~40 KB    | `@agentix-e/timesfm-core`, `ml-matrix`                                                                                     |
-| `@agentix-e/timesfm-chronos2`     | ~20 KB    | `@agentix-e/timesfm-core`, `onnxruntime-node` (optional runtime)                                                           |
+| Package                   | Code Size | Dependencies                                                                                    |
+| ------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `@agentix-e/timesfm-core` | ~150 KB   | `ml-matrix` (only runtime dependency)                                                           |
+| `@agentix-e/timesfm-node` | ~30 KB    | `@agentix-e/timesfm-core`, `onnxruntime-node`                                                   |
+| `@agentix-e/timesfm-web`  | ~10 KB    | `@agentix-e/timesfm-core`, `onnxruntime-web` (peer)                                             |
+| `@agentix-e/timesfm-cli`  | ~15 KB    | `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`, `commander`, `csv-parse`, `csv-stringify` |
 
-Model weights (885 MB) are downloaded separately from GitHub Releases.
+Model weights (885 MB) are downloaded separately from GitHub Releases; the
+optional Chronos-2 ONNX graph (~478 MB) is downloaded from its upstream release
+and verified by SHA-256.

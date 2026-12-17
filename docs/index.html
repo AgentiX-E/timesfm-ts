@@ -11,7 +11,7 @@
     </title>
     <meta
       name="description"
-      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-cli, @agentix-e/timesfm-web, @agentix-e/timesfm-xreg, @agentix-e/timesfm-hierarchical."
+      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-web, @agentix-e/timesfm-cli — covering XReg covariates, hierarchical reconciliation, joint multivariate forecasting (residual copula/VAR layer + Chronos-2 ONNX backend) and fev-bench/GIFT-Eval/ProbTS benchmark protocols."
     />
     <meta
       name="keywords"
@@ -33,7 +33,7 @@
     />
     <meta
       property="og:description"
-      content="Production-grade Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5. Zero-shot forecasting, ONNX Runtime, 8 npm packages, ≥95% gated test coverage."
+      content="Production-grade Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5. Zero-shot forecasting, ONNX Runtime, 4 npm packages, ≥95% gated test coverage."
     />
     <meta property="og:site_name" content="timesfm-ts" />
     <meta property="og:locale" content="en_US" />
@@ -46,7 +46,7 @@
     />
     <meta
       name="twitter:description"
-      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM. ONNX Runtime, 8 npm packages, ≥95% gated coverage."
+      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM. ONNX Runtime, 4 npm packages, ≥95% gated coverage."
     />
 
     <!-- ── Schema.org structured data (Google rich results) ── -->
@@ -210,8 +210,9 @@
     <div class="card">
       <h2>📚 <a href="api/">API Documentation</a></h2>
       <p>
-        Full TypeDoc reference for all 6 packages: timesfm-core, timesfm-node, timesfm-xreg,
-        timesfm-cli, timesfm-web, timesfm-hierarchical, timesfm-multivariate, timesfm-chronos2.
+        Full TypeDoc reference for all 4 packages: timesfm-core, timesfm-node, timesfm-web and
+        timesfm-cli (including XReg, hierarchical reconciliation, multivariate forecasting and
+        benchmark protocol APIs).
       </p>
     </div>
 
@@ -262,7 +263,7 @@
     <div class="card">
       <h2>💻 <a href="https://github.com/AgentiX-E/timesfm-ts">Source Code on GitHub</a></h2>
       <p>
-        pnpm monorepo · 8 npm packages · TypeScript 6.0 strict · ≥95% gated test coverage · CI/CD
+        pnpm monorepo · 4 npm packages · TypeScript 6.0 strict · ≥95% gated test coverage · CI/CD
         with OIDC npm provenance
       </p>
     </div>

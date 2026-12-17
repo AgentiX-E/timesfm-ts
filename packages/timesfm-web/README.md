@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-web
 
-> Browser inference engine for TimesFM — zero-shot forecasting via WebAssembly, WebGPU, or WebGL.
+> Browser inference engine for TimesFM — zero-shot forecasting via WebAssembly, WebGPU, or WebGL, with the complete backend-agnostic API surface.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-web.html)
@@ -9,7 +9,7 @@
 
 ## Overview
 
-`@agentix-e/timesfm-web` enables TimesFM inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB ONNX model via `fetch()` with streaming.
+`@agentix-e/timesfm-web` enables TimesFM inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB ONNX model via `fetch()` with streaming. The root entry re-exports the full `@agentix-e/timesfm-core` API (model, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters), and the `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
 
 ### Backend Support
 
@@ -59,7 +59,7 @@ const result = await model.forecast(24, [
 ]);
 
 console.log(result.pointForecast); // Shape: [1, 24]
-console.log(result.quantileForecast); // Shape: [1, 24, 10]
+console.log(result.quantileForecast); // Shape: [1, 10, 24] -> [series][quantile][horizon]
 
 await model.dispose();
 ```
@@ -74,6 +74,7 @@ Key exports:
 - `loadModelFromUrl` — Fetch-based model loader with streaming progress callback
 - `checkModelAvailability` — HEAD request check for model availability
 - `WebEngineLogger` — Custom logger interface for browser engine diagnostics
+- All `@agentix-e/timesfm-core` exports (including `forecastWithCovariates`, `reconcileForecast`, `forecastJoint`, `evaluateSuite`)
 
 ## License
 

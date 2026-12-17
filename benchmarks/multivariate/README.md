@@ -56,10 +56,10 @@ metrics are meaningful.
      using `calibrateDependence` with `horizon` matching the task horizon
      (choose `minContext`/`origins` so calibration cutoffs stay inside the
      training split).
-  3. Forecast with `forecastJoint` (optionally via `@agentix-e/timesfm-xreg`
-     for covariate tasks, passing `horizon` explicitly) or with
-     `Chronos2Forecaster` (`Chronos2ForecastParams.covariates`) for the native
-     multivariate backend.
+  3. Forecast with `forecastJoint` (optionally via the built-in XReg engine
+     `@agentix-e/timesfm-core/xreg` for covariate tasks, passing `horizon`
+     explicitly) or with `Chronos2Forecaster` from `@agentix-e/timesfm-node`
+     (`Chronos2ForecastParams.covariates`) for the native multivariate backend.
   4. Report the benchmark's primary metrics computed by the FEV harness
      (SQL / MASE / CRPS per target) and bootstrap confidence intervals across
      tasks/windows. Additionally report `energyScore`, `variogramScore`,
@@ -89,6 +89,68 @@ metrics are meaningful.
   provided by the dataset configuration; our standard output supports q10..q90
   and Chronos-2 additionally exposes the 21 native quantiles.
 
+### Adapter and runner workflow (implemented)
+
+All three protocols share one strictly causal `CanonicalEpisode` contract,
+implemented in `packages/timesfm-core/src/benchmarks/` and exported from
+`@agentix-e/timesfm-core/benchmarks` as well as the root entries of `core`,
+`node` and `web`:
+
+```typescript
+import {
+  loadFevEpisodes,
+  loadGiftEvalEpisodes,
+  loadProbtsEpisodes,
+  evaluateEpisode,
+  evaluateSuite,
+} from '@agentix-e/timesfm-node';
+
+const forecaster = {
+  forecast: (inputs, horizon) => model.forecast(horizon, inputs),
+  forecastWithCovariates: (params) => model.forecastWithCovariates(params),
+};
+
+// fev-bench export (JSON array or JSONL, native or grouped rows)
+const fevEpisodes = loadFevEpisodes(records, {
+  horizon: 12,
+  frequency: 'H',
+  known_dynamic_columns: ['promo'],
+});
+// GIFT-Eval records (single or multivariate targets + variates metadata)
+const giftEpisodes = loadGiftEvalEpisodes(records, { horizon: 12 });
+// ProbTS records (context/past + future/target aliases, inferred horizon)
+const probtsEpisodes = loadProbtsEpisodes(records);
+
+const result = await evaluateEpisode(fevEpisodes[0]!, forecaster);
+const suite = await evaluateSuite(fevEpisodes, forecaster, {
+  samples: 200,
+  seed: 42,
+  bootstrap: { resamples: 1000, confidence: 0.95 },
+});
+```
+
+Metrics follow the upstream implementations:
+
+- **fev-bench**: `fevMetrics` reports MASE (point forecast), SQL
+  (seasonal-error-scaled quantile loss, `2·|(y−q)·(1{y≤q}−α)|`) and MQL
+  (unscaled mean quantile loss), with NaN-safe aggregation.
+- **GIFT-Eval**: `giftEvalMetrics` pools MSE/MAE/MAPE/sMAPE/ND/NRMSE across
+  variates and horizon steps (`axis=None`), averages per-variate MASE and MSIS
+  (central 95% interval from joint samples), and reports
+  `mean_weighted_sum_quantile_loss`; `giftEvalResultRow` and
+  `formatGiftEvalCsv` emit the official 15-column `all_results.csv` layout.
+- **ProbTS**: `probtsCombinedMetrics` implements the `Evaluator` formulas
+  (ND, weighted ND, CRPS averaged over q10..q90, NRMSE, MSE, MASE) and the
+  aggregate-sum `-Sum` variants on summed targets/samples.
+- **Joint scoring**: every episode result also reports Energy Score, Variogram
+  Score, point MAE, 80/90% coverage and weighted aggregate MAE/coverage.
+
+`evaluateEpisode` calibrates the dependence layer strictly on the episode's
+history (rolling origins), forecasts with optional covariates, samples joint
+paths deterministically for a given seed, and scores them against `future`.
+`evaluateSuite` aggregates per-metric deterministic percentile bootstrap
+confidence intervals across episodes.
+
 ### Protocol invariants for all external runs
 
 - No information leakage: calibration uses only observations before each
@@ -99,6 +161,10 @@ metrics are meaningful.
 - Report per-task results and bootstrap intervals, not just means.
 - Document model hashes, TimesFM/Chronos-2 ONNX descriptor versions and
   package versions alongside results.
+- For Chronos-2 runs, fetch the graph with `pnpm download:chronos2-model`
+  (streaming SHA-256 + byte verification, atomic cache reuse). CI caches the
+  verified graph between runs; integration tests honor
+  `TIMESFM_CHRONOS2_MODEL`.
 
 ## 3. Regression gates
 
@@ -106,5 +172,7 @@ The synthetic suite is deterministic and fast (<1 s) and runs in CI. Any
 change to the dependence layer, sampler, marginal interpolation or calibration
 that degrades parameter recovery or proper-scoring-rule performance fails the
 build. Real-model integration tests (`multivariate-integration.test.ts`,
-`chronos2-integration.test.ts`) additionally verify end-to-end behavior with
-TimesFM 2.5 and Chronos-2 ONNX graphs.
+`benchmarks-integration.test.ts`, `chronos2-integration.test.ts`) additionally
+verify end-to-end behavior with TimesFM 2.5 and Chronos-2 ONNX graphs, and
+unit tests for the downloader and protocol adapters (including the real local
+HTTP download path) gate the CI caching strategy.

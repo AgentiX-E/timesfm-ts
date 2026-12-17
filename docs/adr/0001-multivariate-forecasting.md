@@ -3,8 +3,10 @@
 - **Status**: Accepted
 - **Date**: 2026-12-18
 - **Authors**: Lambertyan
-- **Scope**: `@agentix-e/timesfm-multivariate`, `@agentix-e/timesfm-chronos2`,
-  `@agentix-e/timesfm-xreg` explicit-horizon support
+- **Scope**: `@agentix-e/timesfm-core/multivariate` (and `./xreg`),
+  `@agentix-e/timesfm-node` Chronos-2 backend and verified model downloader
+  (originally shipped as standalone `timesfm-multivariate`, `timesfm-chronos2`
+  and `timesfm-xreg` packages before the 2.0.0 consolidation)
 
 ## Context
 
@@ -34,12 +36,14 @@ We considered four ways to close this gap without training:
 
 The user requested a combination of **A and C** without a TimesFM 3.0 backend
 and without any training. We therefore ship two complementary, independently
-usable packages:
+usable capabilities inside the four-package layout:
 
-1. `@agentix-e/timesfm-multivariate` — model-agnostic residual dependence layer
-   (works with any marginal forecaster that returns point + q10..q90
-   forecasts; integrates with TimesFM and optionally XReg covariates).
-2. `@agentix-e/timesfm-chronos2` — optional native joint ONNX backend adapter.
+1. `@agentix-e/timesfm-core/multivariate` — model-agnostic residual dependence
+   layer (works with any marginal forecaster that returns point + q10..q90
+   forecasts; integrates with TimesFM and optionally XReg covariates; also
+   re-exported from the root entries of core, node and web).
+2. `@agentix-e/timesfm-node` (Chronos-2 exports) — optional native joint ONNX
+   backend adapter plus a verified model downloader.
 
 The dependence layer (A) is the default path because it preserves all TimesFM
 2.5 behaviour, has no extra model download, and is fully deterministic and
@@ -49,7 +53,7 @@ graph.
 
 ## Decision
 
-### 1. Residual dependence layer (`@agentix-e/timesfm-multivariate`)
+### 1. Residual dependence layer (`@agentix-e/timesfm-core/multivariate`)
 
 **Pipeline**
 
@@ -132,15 +136,15 @@ forecastJoint(model, { inputs, horizon, dependence, samples, seed })
 - `forecastJoint` validates horizon/variate counts, forwards `horizon`
   explicitly to `forecastWithCovariates` (and rejects conflicting
   `covariates.horizon`), and preserves `backcast`/`xregOutputs`.
-- `@agentix-e/timesfm-xreg` now accepts an optional `horizon` on
-  `CovariateForecastParams`. When omitted it keeps the legacy inference
+- XReg (now built into `@agentix-e/timesfm-core`, subpath `./xreg`) accepts an
+  optional `horizon` on `CovariateForecastParams`. When omitted it keeps the legacy inference
   (dynamic covariate length or compiled `maxHorizon`); when supplied it
   validates bounds and requires each dynamic covariate to have length
   `inputLength + horizon`. This closes a real integration hazard where joint
   forecasting could return a marginal forecast longer than the requested
   horizon.
 
-### 2. Native Chronos-2 backend (`@agentix-e/timesfm-chronos2`)
+### 2. Native Chronos-2 backend (`@agentix-e/timesfm-node`)
 
 **Contract** (OpenSTEF/chronos-2-onnx dynamic fp32 export of
 `amazon/chronos-2`, Apache-2.0):
@@ -171,8 +175,8 @@ custom runtimes be injected; `loadChronos2Session` lazily imports
 
 - **Unit tier**: every pure module has exhaustive tests (invalid inputs,
   degenerate correlations, constant residuals, single horizon/variate,
-  deterministic PRNG, serialization round trips, error paths). Coverage of new
-  packages is 100% statements/lines and ≥95% branches.
+  deterministic PRNG, serialization round trips, error paths). Coverage of the
+  new modules is ≥95% on every metric (currently ~100% lines/statements).
 - **Real-model integration**: `multivariate-integration.test.ts` runs the full
   rolling-origin calibration → serialization → joint forecast → scoring →
   covariate pipeline against TimesFM 2.5 200M and XReg.
@@ -186,12 +190,16 @@ custom runtimes be injected; `loadChronos2Session` lazily imports
   selection and df recovery, VAR(1) feedback recovery (BIC lag, spectral
   radius, coefficient error ≤ 0.25), and joint-vs-independent scoring on 120
   held-out trajectories (energy/variogram improvement, 80/90% coverage).
-- **Authoritative external protocols** are documented in
-  `benchmarks/multivariate/README.md` for reproduction on fev-bench,
-  GIFT-Eval and ProbTS, including the recommended metrics and caveats (GIFT-Eval
-  aggregates multivariate variates and therefore does not by itself prove
-  joint dependence; energy/variogram scores and event probabilities are the
-  appropriate discriminators).
+- **Authoritative external protocols** are implemented in
+  `packages/timesfm-core/src/benchmarks/` (`loadFevEpisodes`,
+  `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `fevMetrics`,
+  `giftEvalMetrics`, `probtsCombinedMetrics`, `evaluateEpisode`,
+  `evaluateSuite`) and documented in `benchmarks/multivariate/README.md`,
+  including upstream formula parity, GIFT-Eval's 15-column CSV, ProbTS
+  aggregate-sum variants, strictly causal episodes and bootstrap intervals.
+  `benchmarks-integration.test.ts` exercises the adapters and runner against
+  the real TimesFM 2.5 model, and `chronos2-downloader.test.ts` verifies the
+  streaming/chunked download, checksum, cache and retry behaviour.
 
 ## Alternatives considered
 
@@ -203,7 +211,7 @@ custom runtimes be injected; `loadChronos2Session` lazily imports
   rejected: raw levels are non-stationary with arbitrary marginals; coupling
   residual copulas on top of calibrated marginals is more robust and matches
   the TimesFM output contract.
-- **Chronos-2 only** — rejected as the sole solution: it requires a 457 MB
+- **Chronos-2 only** — rejected as the sole solution: it requires a 478 MB
   model download and does not help existing TimesFM users; kept as an opt-in
   native joint backend.
 
@@ -220,3 +228,8 @@ custom runtimes be injected; `loadChronos2Session` lazily imports
   compute padded steps that are discarded.
 - XReg gains an explicit `horizon` option; existing calls without it preserve
   previous semantics.
+- **2.0.0 consolidation**: the capabilities above now live in the four-package
+  layout (`core`, `node`, `web`, `cli`); the standalone `timesfm-multivariate`,
+  `timesfm-chronos2` and `timesfm-xreg` packages were removed. All behaviour,
+  algorithms and guarantees are unchanged; only import paths moved to the
+  documented subpaths and root re-exports.

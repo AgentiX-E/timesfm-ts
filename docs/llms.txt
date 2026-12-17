@@ -1,5 +1,5 @@
 # timesfm-ts
-> Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. 8 npm packages under @agentix-e scope. Apache 2.0 license.
+> Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. 4 npm packages under @agentix-e scope. Apache 2.0 license.
 
 ## Quick Facts
 - Language: TypeScript 6.0 (strict mode)
@@ -7,8 +7,8 @@
 - Model: TimesFM 2.5 200M (decoder-only transformer, 20 layers, 16 heads, 1280 dims)
 - Inference: ONNX Runtime (onnxruntime-node, onnxruntime-web)
 - Accuracy: Scaled MAE < 1.0 (better than naive baseline)
-- Coverage: ≥95% lines/branches/functions/statements (100% statements/lines on current suite)
-- Packages: timesfm-core, timesfm-node, timesfm-xreg, timesfm-cli, timesfm-web, timesfm-hierarchical, timesfm-multivariate, timesfm-chronos2
+- Coverage: ≥95% lines/branches/functions/statements (unit tier ~100% lines)
+- Packages: timesfm-core, timesfm-node, timesfm-web, timesfm-cli
 - License: Apache 2.0
 
 ## Install
@@ -25,17 +25,25 @@ const modelPath = await downloadModel();
 const model = await TimesFMModel.fromPretrained({ modelPath });
 model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
 const { pointForecast, quantileForecast } = await model.forecast(24, [new Float32Array([1,2,3])]);
+// pointForecast: [B][H], quantileForecast: [B][10][H] (0=mean, 1..9=q10..q90)
 ```
+
+## Package Layout (4 packages)
+- `@agentix-e/timesfm-core` — pure TypeScript core: model, IInferenceEngine abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark protocol adapters. Subpaths: `./xreg`, `./hierarchical`, `./multivariate`, `./benchmarks`; all also re-exported from the root entry.
+- `@agentix-e/timesfm-node` — Node.js ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader (`downloadChronos2Model`, `defaultChronos2ModelPath`); re-exports all core APIs; `./benchmarks` subpath.
+- `@agentix-e/timesfm-web` — Browser engine (`onnxruntime-web`: WASM/WebGPU/WebGL); re-exports all core APIs; `./benchmarks` subpath.
+- `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`forecast`/`info`, CSV I/O).
 
 ## Key Features
 - Zero-shot forecasting — no training required
 - Point forecasts + 10 quantile bands (mean, q10–q90)
 - Variable-length inputs — different series lengths in one batch
 - Automatic NaN handling — leading NaN stripped, internal NaN interpolated
-- Covariate support — dynamic/static numerical & categorical exogenous variables (XReg)
+- Covariate support — dynamic/static numerical & categorical exogenous variables (XReg Ridge + OneHot, explicit horizon validation)
 - Hierarchical reconciliation — bottom-up, OLS, WLS, MinT
-- Joint multivariate forecasting — residual copula/Ridge VAR dependence layer (`@agentix-e/timesfm-multivariate`) and optional native Chronos-2 ONNX backend (`@agentix-e/timesfm-chronos2`)
-- Proper multivariate scoring — Energy Score, Variogram Score, joint sample quantiles and event probabilities
+- Joint multivariate forecasting — residual copula/Ridge VAR dependence layer with determinism, serialization, aggregate quantiles, event probabilities and proper scoring (Energy Score, Variogram Score, coverage), plus optional native Chronos-2 ONNX backend with joint attention and known-future covariates
+- Benchmark protocol adapters — fev-bench, GIFT-Eval (15-column result CSV) and ProbTS loaders, metrics, strictly causal episode runner and bootstrap suite summaries
+- Chronos-2 model downloader — streaming download, SHA-256 + byte verification, atomic cache reuse, retries, retry-safe partial files
 - Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
 - Browser inference — WASM, WebGPU, WebGL backends
 - Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY) with password file
@@ -62,3 +70,6 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Original Google Research: https://github.com/google-research/timesfm
 - HuggingFace Model: https://huggingface.co/google/timesfm-2.5-200m-pytorch
 - ONNX Runtime: https://onnxruntime.ai/
+- fev-bench: https://github.com/autogluon/fev
+- GIFT-Eval: https://github.com/SalesforceAIResearch/gift-eval
+- ProbTS: https://github.com/microsoft/ProbTS

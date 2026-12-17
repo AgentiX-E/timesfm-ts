@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-core
 
-> Core inference engine for TimesFM — zero-shot time series forecasting powered by ONNX Runtime.
+> Core inference engine and runtime-agnostic capabilities for TimesFM — zero-shot forecasting, XReg covariates, hierarchical reconciliation, joint multivariate dependence forecasting, and benchmark protocol adapters.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-core)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-core.html)
@@ -9,7 +9,16 @@
 
 ## Overview
 
-`@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required.
+`@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages:
+
+| Capability       | Import path                              | Key exports                                                                                                  |
+| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Core forecasting | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                      |
+| XReg covariates  | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                    |
+| Hierarchical     | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                         |
+| Multivariate     | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                      |
+| Benchmarks       | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics |
+| Root re-export   | `@agentix-e/timesfm-core`                | All of the above                                                                                             |
 
 ### Architecture
 
@@ -43,7 +52,7 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [
 ]);
 
 console.log(pointForecast); // Shape: [1, 24]
-console.log(quantileForecast); // Shape: [1, 24, 10]
+console.log(quantileForecast); // Shape: [1, 10, 24] -> [series][quantile][horizon]
 
 await model.dispose();
 ```
@@ -62,6 +71,103 @@ Key exports:
 - `decode` — Autoregressive decode loop
 - `mae`, `rmse`, `mape`, `smape`, `mase`, `r2Score` — Evaluation metrics
 - Utility exports: `cleanSeries`, `stripLeadingNaNs`, `linearInterpolateNaNs`, `computeStats`, `revin`, `revinBatch`
+- XReg: `forecastWithCovariates`, `OneHotEncoder` (or call `model.forecastWithCovariates(params)`)
+- Hierarchical: `reconcileForecast`, `reconcileBaseForecasts`, `computeProjectionMatrix`, `buildSummingMatrix`
+- Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
+- Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
+
+## XReg Covariates
+
+```typescript
+import { TimesFMModel, forecastWithCovariates } from '@agentix-e/timesfm-core';
+
+const result = await forecastWithCovariates(model, {
+  inputs: [sales],
+  horizon: 24,
+  dynamicNumericalCovariates: { temperature: [temperature] },
+  staticCategoricalCovariates: { storeType: ['flagship'] },
+  xregMode: 'xreg + timesfm', // or 'timesfm + xreg'
+  ridge: 0.1,
+});
+```
+
+`forecastWithCovariates` is executed by the built-in Ridge + OneHot engine (no optional peer package). Providing `horizon` explicitly validates that dynamic covariates have length `context + horizon`.
+
+## Hierarchical Reconciliation
+
+```typescript
+import { reconcileForecast } from '@agentix-e/timesfm-core';
+
+const result = await reconcileForecast(model, {
+  hierarchy: {
+    nodes: [
+      { id: 'total', parentId: null },
+      { id: 'west', parentId: 'total' },
+      { id: 'east', parentId: 'total' },
+      { id: 's1', parentId: 'west' },
+      { id: 's2', parentId: 'east' },
+    ],
+  },
+  inputs: { total, west, east, s1, s2 },
+  horizon: 12,
+  reconcile: { strategy: 'mint' }, // 'bu' | 'ols' | 'wls' | 'mint'
+});
+```
+
+## Multivariate Joint Forecasting
+
+```typescript
+import {
+  calibrateDependence,
+  forecastJoint,
+  aggregateSampleQuantiles,
+  evaluateJointForecast,
+} from '@agentix-e/timesfm-core';
+
+const dependence = await calibrateDependence((inputs, horizon) => model.forecast(horizon, inputs), {
+  inputs: [salesDE, salesFR],
+  horizon: 24,
+  origins: 8,
+  minContext: 64,
+});
+const joint = await forecastJoint(
+  {
+    forecast: (h, inputs) => model.forecast(h, inputs),
+    forecastWithCovariates: (params) => model.forecastWithCovariates(params),
+  },
+  { inputs: [salesDE, salesFR], horizon: 24, dependence, samples: 200, seed: 42 },
+);
+const sumQuantiles = aggregateSampleQuantiles(joint.samples, [0.5, 0.5]);
+const scores = evaluateJointForecast(joint.samples, joint.pointForecast, observations);
+```
+
+## Benchmark Protocol Adapters
+
+```typescript
+import {
+  loadFevEpisodes,
+  loadGiftEvalEpisodes,
+  loadProbtsEpisodes,
+  evaluateEpisode,
+  evaluateSuite,
+  fevMetrics,
+  giftEvalMetrics,
+  probtsCombinedMetrics,
+  formatGiftEvalCsv,
+} from '@agentix-e/timesfm-core';
+
+const episodes = loadGiftEvalEpisodes(records, { horizon: 12, frequency: 'H' });
+const result = await evaluateEpisode(episodes[0]!, {
+  forecast: (inputs, h) => model.forecast(h, inputs),
+});
+const suite = await evaluateSuite(episodes, forecaster, {
+  samples: 200,
+  seed: 42,
+  bootstrap: { resamples: 1000, confidence: 0.95 },
+});
+```
+
+All adapters emit strictly causal `CanonicalEpisode` windows; protocol metrics follow the upstream fev-bench, GIFT-Eval (official 15-column CSV) and ProbTS (`-Sum` variants) definitions.
 
 ## Model Download
 
