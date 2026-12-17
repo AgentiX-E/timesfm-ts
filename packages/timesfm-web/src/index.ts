@@ -2,12 +2,19 @@
  * @agentix-e/timesfm-web
  *
  * Browser-compatible TimesFM time-series forecasting using onnxruntime-web.
+ * All engine-agnostic APIs from `@agentix-e/timesfm-core` (model API, metrics,
+ * XReg covariates, hierarchical reconciliation, multivariate dependence
+ * forecasting) are re-exported here, so one install covers a browser app.
  *
  * ## Quick Start
  *
  * ```typescript
- * import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core';
- * import { TimesFMWebInferenceEngine, loadModelFromUrl } from '@agentix-e/timesfm-web';
+ * import {
+ *   TimesFMModel,
+ *   createForecastConfig,
+ *   TimesFMWebInferenceEngine,
+ *   loadModelFromUrl,
+ * } from '@agentix-e/timesfm-web';
  *
  * // 1. Download the model
  * const { buffer } = await loadModelFromUrl('/models/timesfm-2.5.onnx');
@@ -30,6 +37,7 @@
  * @module timesfm-web
  */
 
+export * from '@agentix-e/timesfm-core';
 export { TimesFMWebInferenceEngine } from './web-engine';
 export type { WebEngineLogger } from './web-engine';
 export { loadModelFromUrl, checkModelAvailability } from './model-loader';

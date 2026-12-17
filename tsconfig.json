@@ -8,22 +8,10 @@
       "path": "packages/timesfm-node"
     },
     {
-      "path": "packages/timesfm-xreg"
-    },
-    {
-      "path": "packages/timesfm-cli"
-    },
-    {
       "path": "packages/timesfm-web"
     },
     {
-      "path": "packages/timesfm-hierarchical"
-    },
-    {
-      "path": "packages/timesfm-multivariate"
-    },
-    {
-      "path": "packages/timesfm-chronos2"
+      "path": "packages/timesfm-cli"
     }
   ]
 }

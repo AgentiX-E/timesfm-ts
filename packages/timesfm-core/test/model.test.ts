@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { TimesFMModel, __test_setXregImport, __test_setNodeImport } from '../src/model';
+import { TimesFMModel, __test_setNodeImport } from '../src/model';
 import { createForecastConfig } from '../src/config';
 import { getTestModelPath } from './helpers';
 import {
@@ -428,35 +428,8 @@ describe('TimesFMModel — realistic data patterns', () => {
     }
   });
 
-  it('forecastWithCovariates throws when xreg import fails', async () => {
+  it('forecastWithCovariates delegates to the built-in XReg engine', async () => {
     model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
-    // Use the test seam to simulate the @agentix-e/timesfm-xreg optional
-    // peer dependency not being installed. The real production code uses
-    // dynamic import() + try/catch; this tests the catch path genuinely
-    // by providing an import function that always throws.
-    __test_setXregImport(() => {
-      throw new Error('Cannot find module');
-    });
-
-    try {
-      await expect(
-        model.forecastWithCovariates({
-          inputs: [new Float32Array(Array.from({ length: 40 }, (_, i) => i + 1))],
-          dynamicNumericalCovariates: {
-            trend: [new Float32Array(Array.from({ length: 48 }, (_, i) => i * 0.1))],
-          },
-          xregMode: 'xreg + timesfm',
-        }),
-      ).rejects.toThrow(/requires @agentix-e\/timesfm-xreg/);
-    } finally {
-      __test_setXregImport(null);
-    }
-  });
-
-  it('forecastWithCovariates dynamically imports xreg', async () => {
-    model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
-    // In the monorepo, @agentix-e/timesfm-xreg is available as a workspace package.
-    // The dynamic import should succeed and produce finite output.
     const params = {
       inputs: [new Float32Array(Array.from({ length: 40 }, (_, i) => i + 1))],
       dynamicNumericalCovariates: {
@@ -466,10 +439,7 @@ describe('TimesFMModel — realistic data patterns', () => {
     };
     const result = await model.forecastWithCovariates(params);
     expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
-
-    // Second call exercises the cached-module fast path.
-    const cachedResult = await model.forecastWithCovariates(params);
-    expect(Number.isFinite(cachedResult.pointForecast[0][0])).toBe(true);
+    expect(result.xregOutputs).toHaveLength(1);
   });
 
   // -------------------------------------------------------------------

@@ -1,14 +1,35 @@
 {
   "name": "@agentix-e/timesfm-core",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "Core inference engine for TimesFM — zero-shot time series forecasting",
+  "description": "Core inference engine and backend-agnostic capabilities for TimesFM — zero-shot, XReg covariates, hierarchical reconciliation, and multivariate dependence forecasting",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "default": "./dist/index.js"
+    },
+    "./xreg": {
+      "types": "./dist/xreg/index.d.ts",
+      "import": "./dist/xreg/index.js",
+      "default": "./dist/xreg/index.js"
+    },
+    "./hierarchical": {
+      "types": "./dist/hierarchical/index.d.ts",
+      "import": "./dist/hierarchical/index.js",
+      "default": "./dist/hierarchical/index.js"
+    },
+    "./multivariate": {
+      "types": "./dist/multivariate/index.d.ts",
+      "import": "./dist/multivariate/index.js",
+      "default": "./dist/multivariate/index.js"
+    },
+    "./benchmarks": {
+      "types": "./dist/benchmarks/index.d.ts",
+      "import": "./dist/benchmarks/index.js",
+      "default": "./dist/benchmarks/index.js"
     }
   },
   "files": [
@@ -21,7 +42,9 @@
     "test": "vitest run",
     "prepublishOnly": "rm -rf dist && tsc -b"
   },
-  "dependencies": {},
+  "dependencies": {
+    "ml-matrix": "^6.12.0"
+  },
   "devDependencies": {
     "@types/nock": "^11.1.0",
     "nock": "^14.0.16",
@@ -43,7 +66,12 @@
     "pretrained-model",
     "google-research",
     "nodejs",
-    "npm-package"
+    "npm-package",
+    "covariates",
+    "xreg",
+    "hierarchical",
+    "reconciliation",
+    "multivariate"
   ],
   "license": "Apache-2.0",
   "repository": {

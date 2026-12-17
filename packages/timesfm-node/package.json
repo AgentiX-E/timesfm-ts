@@ -1,8 +1,8 @@
 {
   "name": "@agentix-e/timesfm-node",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "Node.js ONNX Runtime inference engine for TimesFM — zero-shot time series forecasting",
+  "description": "Node.js inference engine for TimesFM and Chronos-2 — complete Node toolkit including XReg, hierarchical and multivariate forecasting",
   "keywords": [
     "timesfm",
     "time-series",
@@ -18,15 +18,24 @@
     "pretrained-model",
     "google-research",
     "nodejs",
-    "npm-package"
+    "npm-package",
+    "chronos-2",
+    "multivariate",
+    "covariates"
   ],
   "license": "Apache-2.0",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "default": "./dist/index.js"
+    },
+    "./benchmarks": {
+      "types": "./dist/benchmarks.d.ts",
+      "import": "./dist/benchmarks.js",
+      "default": "./dist/benchmarks.js"
     }
   },
   "repository": {

@@ -1,7 +1,7 @@
 {
   "name": "@agentix-e/timesfm-web",
-  "version": "1.0.0",
-  "description": "TimesFM time-series forecasting for the browser — WebAssembly inference via onnxruntime-web",
+  "version": "2.0.0",
+  "description": "TimesFM time-series forecasting for the browser — WebAssembly inference with the complete backend-agnostic API surface",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -10,6 +10,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./benchmarks": {
+      "types": "./dist/benchmarks.d.ts",
+      "import": "./dist/benchmarks.js",
+      "default": "./dist/benchmarks.js"
     }
   },
   "files": [

@@ -1,11 +1,47 @@
 /**
  * @agentix-e/timesfm-node
  *
- * Node.js ONNX Runtime inference engine for TimesFM.
- * Provides `TimesFMNodeEngine` — a production-grade `IInferenceEngine`
- * implementation backed by `onnxruntime-node`.
+ * Complete Node.js forecasting toolkit:
+ *   - All engine-agnostic model APIs, metrics, XReg covariates, hierarchical
+ *     reconciliation and multivariate dependence forecasting re-exported from
+ *     `@agentix-e/timesfm-core`
+ *   - `TimesFMNodeEngine` — TimesFM 2.5 inference backed by `onnxruntime-node`
+ *   - Chronos-2 ONNX backend — native multivariate and covariate-informed
+ *     forecasting (`Chronos2Forecaster`, `createChronos2Forecaster`)
+ *
+ * Install this single package to run TimesFM and Chronos-2 in Node.js.
  *
  * @module timesfm-node
  */
 
+export * from '@agentix-e/timesfm-core';
 export { TimesFMNodeEngine, createDefaultEngine } from './node-engine';
+export {
+  CHRONOS2_DEFAULT_MAX_CONTEXT,
+  CHRONOS2_DEFAULT_MAX_HORIZON,
+  CHRONOS2_NATIVE_QUANTILE_LEVELS,
+  CHRONOS2_OUTPUT_PATCH_SIZE,
+  CHRONOS2_STANDARD_QUANTILE_LEVELS,
+  Chronos2Forecaster,
+  createChronos2Forecaster,
+  loadChronos2Session,
+  wrapOrtSession,
+} from './chronos2';
+export type {
+  Chronos2Covariate,
+  Chronos2ForecastOutput,
+  Chronos2ForecastParams,
+  Chronos2Options,
+  OnnxSessionLike,
+  OnnxTensorData,
+  OnnxTensorLike,
+  OrtRuntimeLike,
+} from './chronos2';
+export {
+  CHRONOS2_DEFAULT_MODEL_BYTES,
+  CHRONOS2_DEFAULT_MODEL_SHA256,
+  CHRONOS2_DEFAULT_MODEL_URL,
+  defaultChronos2ModelPath,
+  downloadChronos2Model,
+} from './chronos2-downloader';
+export type { Chronos2DownloadOptions } from './chronos2-downloader';

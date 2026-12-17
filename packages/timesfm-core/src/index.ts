@@ -145,3 +145,72 @@ export { mae, rmse, mape, smape, mase, r2Score, picCoverage, piWidth } from './h
 
 // ---- Quantile Helpers ----
 export { getQuantile, getPredictionInterval } from './helpers/quantile';
+
+// ---- Exogenous covariates (XReg) ----
+export { forecastWithCovariates, OneHotEncoder } from './xreg';
+export type { Category, OneHotEncoderState, XRegMode } from './xreg';
+
+// ---- Hierarchical reconciliation ----
+export {
+  buildSummingMatrix,
+  computeProjectionMatrix,
+  reconcileBaseForecasts,
+  reconcileForecast,
+} from './hierarchical';
+export type {
+  BaseForecasts,
+  HierarchicalForecastOutput,
+  HierarchicalForecastParams,
+  HierarchyDefinition,
+  HierarchyNode,
+  ReconciledResult,
+  ReconciliationResult,
+  ReconciliationStrategy,
+  ReconcileOptions,
+  SummingMatrixResult,
+} from './hierarchical';
+
+// ---- Multivariate joint forecasting ----
+export {
+  aggregateSampleQuantiles,
+  calibrateDependence,
+  deserializeDependenceModel,
+  energyScore,
+  evaluateJointForecast,
+  eventProbability,
+  fitDependenceModel,
+  forecastJoint,
+  generateJointSamples,
+  intervalCoverage,
+  inverseMarginalQuantile,
+  maeForecast,
+  serializeDependenceModel,
+  validateDependenceModel,
+  validateMarginalOutput,
+  variogramScore,
+  DEFAULT_SAMPLES,
+  DEFAULT_SEED,
+  MARGINAL_QUANTILE_LEVELS,
+  MAX_NORMAL_SCORE,
+} from './multivariate';
+export type {
+  AggregateQuantileOutput,
+  CalibrationOptions,
+  CopulaType,
+  DependenceDiagnostics,
+  DependenceFitOptions,
+  DependenceModel,
+  ForecastJointParams,
+  JointEvaluation,
+  JointForecastOutput,
+  JointSampleResult,
+  MarginalForecastModel,
+  MarginalForecaster,
+  ResidualTensor,
+  SampleOptions,
+  TemporalModel,
+} from './multivariate';
+
+// ---- Benchmark adapters and evaluation protocols (fev-bench, GIFT-Eval, ProbTS) ----
+
+export * from './benchmarks/index';

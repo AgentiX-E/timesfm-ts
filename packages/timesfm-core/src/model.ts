@@ -52,38 +52,14 @@ import { resolveModelConfig } from './model-descriptor';
 import { computeZScoreStats } from './utils/stats';
 import { allNonNegative } from './utils/tensor-utils';
 import { cleanSeries } from './utils/nan-handler';
+import { forecastWithCovariates as forecastWithCovariatesImpl } from './xreg/xreg-engine';
 
-// Cached dynamic import for optional @agentix-e/timesfm-xreg peer dependency.
+// Cached dynamic import for the optional @agentix-e/timesfm-node peer dependency.
 //
-// Uses a Promise-based singleton pattern to handle concurrent calls safely:
-//   • First call initializes the promise (only one import() in flight)
-//   • Subsequent calls wait on the same promise
-//   • On failure, the promise is reset so the next call retries
-//   • After success, _xregModule is set so subsequent calls resolve instantly
-//
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports
-type XRegModule = typeof import('@agentix-e/timesfm-xreg');
-let _xregModule: XRegModule | null = null;
-let _xregModulePromise: Promise<XRegModule> | null = null;
+// Uses a Promise-based singleton pattern so that concurrent first-time calls
+// share one import() and failures are retried on subsequent calls.
 const defaultImport = (spec: string): Promise<unknown> => import(spec);
-let _xregImportFn: (spec: string) => Promise<unknown> = defaultImport;
 let _nodeImportFn: (spec: string) => Promise<unknown> = defaultImport;
-
-/**
- * Override the import function used to load @agentix-e/timesfm-xreg.
- *
- * **Test-only seam** — NOT part of the public API. Exported only so tests
- * can exercise the dynamic-import failure path without vitest mocking.
- *
- * Reset with `null` to restore default behaviour.
- *
- * @internal
- */
-export function __test_setXregImport(fn: ((spec: string) => Promise<unknown>) | null): void {
-  _xregImportFn = fn ?? defaultImport;
-  _xregModule = null; // Invalidate cache so next call uses the new fn
-  _xregModulePromise = null; // Invalidate pending promise
-}
 
 /**
  * Override the import function used to load @agentix-e/timesfm-node.
@@ -468,50 +444,11 @@ export class TimesFMModel implements ITimesFMModel {
   }
 
   /**
-   * Forecast with exogenous covariates via {@link @agentix-e/timesfm-xreg}.
-   *
-   * Internally caches the dynamic import of the optional peer dependency
-   * so that repeated calls avoid re-resolution overhead.
-   *
-   * Concurrent safety: uses a Promise-based singleton pattern so that
-   * multiple concurrent first-time calls share a single import() and
-   * import failures are retried on subsequent calls.
+   * Forecast with exogenous covariates via the built-in XReg engine
+   * ({@link forecastWithCovariates}).
    */
   async forecastWithCovariates(params: CovariateForecastParams): Promise<CovariateForecastOutput> {
-    // Fast path: module is already loaded (after first successful import).
-    if (_xregModule) {
-      return await _xregModule.forecastWithCovariates(this, params);
-    }
-
-    // Init path: start (or join) a single inflight import promise.
-    //
-    // Wrap in a helper that handles both async (rejected promise) and
-    // sync (thrown error) failures from the import function — the
-    // test seam __test_setXregImport may provide a function that throws
-    // synchronously.
-    if (!_xregModulePromise) {
-      const startImport = async (): Promise<XRegModule> => {
-        try {
-          const mod = (await _xregImportFn('@agentix-e/timesfm-xreg')) as XRegModule;
-          _xregModule = mod;
-          return mod;
-        } catch {
-          _xregModulePromise = null;
-          throw new Error(
-            'forecastWithCovariates requires @agentix-e/timesfm-xreg.\n' +
-              'Install it: npm install @agentix-e/timesfm-xreg',
-          );
-        }
-      };
-      _xregModulePromise = startImport();
-    }
-
-    // _xregModulePromise is guaranteed non-null after the init block above.
-    // The Promise<XRegModule> | null type on the module-level var prevents
-    // TypeScript from narrowing — we use a type assertion here because the
-    // runtime guarantee is structurally enforced by the code above.
-    const promise = _xregModulePromise as Promise<XRegModule>;
-    return (await promise).forecastWithCovariates(this, params);
+    return forecastWithCovariatesImpl(this, params);
   }
 
   async dispose(): Promise<void> {

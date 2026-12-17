@@ -22,18 +22,22 @@ import { resolve } from 'path';
 export default defineConfig({
   resolve: {
     alias: {
+      '@agentix-e/timesfm-core/benchmarks': resolve(
+        __dirname,
+        'packages/timesfm-core/src/benchmarks/index.ts',
+      ),
+      '@agentix-e/timesfm-core/xreg': resolve(__dirname, 'packages/timesfm-core/src/xreg/index.ts'),
+      '@agentix-e/timesfm-core/hierarchical': resolve(
+        __dirname,
+        'packages/timesfm-core/src/hierarchical/index.ts',
+      ),
+      '@agentix-e/timesfm-core/multivariate': resolve(
+        __dirname,
+        'packages/timesfm-core/src/multivariate/index.ts',
+      ),
       '@agentix-e/timesfm-core': resolve(__dirname, 'packages/timesfm-core/src/index.ts'),
-      '@agentix-e/timesfm-xreg': resolve(__dirname, 'packages/timesfm-xreg/src/index.ts'),
+      '@agentix-e/timesfm-node': resolve(__dirname, 'packages/timesfm-node/src/index.ts'),
       '@agentix-e/timesfm-web': resolve(__dirname, 'packages/timesfm-web/src/index.ts'),
-      '@agentix-e/timesfm-hierarchical': resolve(
-        __dirname,
-        'packages/timesfm-hierarchical/src/index.ts',
-      ),
-      '@agentix-e/timesfm-multivariate': resolve(
-        __dirname,
-        'packages/timesfm-multivariate/src/index.ts',
-      ),
-      '@agentix-e/timesfm-chronos2': resolve(__dirname, 'packages/timesfm-chronos2/src/index.ts'),
     },
   },
   test: {
@@ -51,6 +55,7 @@ export default defineConfig({
       '**/golden-output.test.ts',
       '**/multivariate-integration.test.ts',
       '**/chronos2-integration.test.ts',
+      '**/benchmarks-integration.test.ts',
     ],
     testTimeout: 15000,
     hookTimeout: 15000,
@@ -69,12 +74,9 @@ export default defineConfig({
       reporter: ['text', 'text-summary', 'json-summary', 'lcov', 'html'],
       include: [
         'packages/timesfm-core/src/**/*.ts',
-        'packages/timesfm-xreg/src/**/*.ts',
-        'packages/timesfm-cli/src/**/*.ts',
+        'packages/timesfm-node/src/**/*.ts',
         'packages/timesfm-web/src/**/*.ts',
-        'packages/timesfm-hierarchical/src/**/*.ts',
-        'packages/timesfm-multivariate/src/**/*.ts',
-        'packages/timesfm-chronos2/src/**/*.ts',
+        'packages/timesfm-cli/src/**/*.ts',
       ],
       exclude: [
         'packages/*/src/index.ts', // barrel re-exports — no runtime logic
@@ -83,10 +85,14 @@ export default defineConfig({
         'packages/timesfm-node/src/node-engine.ts', // requires real ONNX model (integration tier)
         'packages/timesfm-core/src/types/', // .d.ts type declarations only
         'packages/timesfm-core/src/types.ts', // type aliases/interfaces only
-        'packages/timesfm-hierarchical/src/types.ts', // type aliases only
-        'packages/timesfm-multivariate/src/types.ts', // type aliases only
-        'packages/timesfm-xreg/src/xreg-engine.ts', // requires real TimesFM model (integration tier)
-        'packages/timesfm-hierarchical/src/hierarchical.ts', // requires real TimesFM model (integration tier)
+        'packages/timesfm-core/src/*/index.ts', // nested barrel re-exports only
+        'packages/timesfm-core/src/hierarchical/types.ts', // type aliases only
+        'packages/timesfm-core/src/multivariate/types.ts', // type aliases only
+        'packages/timesfm-core/src/benchmarks/types.ts', // type aliases only
+        'packages/timesfm-node/src/benchmarks.ts', // subpath barrel re-export
+        'packages/timesfm-web/src/benchmarks.ts', // subpath barrel re-export
+        'packages/timesfm-core/src/xreg/xreg-engine.ts', // requires real TimesFM model (integration tier)
+        'packages/timesfm-core/src/hierarchical/hierarchical.ts', // requires real TimesFM model (integration tier)
       ],
       thresholds: {
         lines: 95,

@@ -28,8 +28,12 @@ const ALLOWED_EXCLUSIONS = {
   'packages/timesfm-cli/src/cli.ts': 'Commander/stdio entry point — covered by CLI flows',
   'packages/timesfm-core/src/types/': 'TypeScript .d.ts declarations only',
   'packages/timesfm-core/src/types.ts': 'Type aliases/interfaces only',
-  'packages/timesfm-hierarchical/src/types.ts': 'Type aliases only',
-  'packages/timesfm-multivariate/src/types.ts': 'Type aliases only',
+  'packages/timesfm-core/src/*/index.ts': 'Nested barrel re-exports only — no runtime logic',
+  'packages/timesfm-core/src/hierarchical/types.ts': 'Type aliases only',
+  'packages/timesfm-core/src/multivariate/types.ts': 'Type aliases only',
+  'packages/timesfm-core/src/benchmarks/types.ts': 'Type aliases only',
+  'packages/timesfm-node/src/benchmarks.ts': 'Subpath barrel re-export only',
+  'packages/timesfm-web/src/benchmarks.ts': 'Subpath barrel re-export only',
 };
 
 /** Extract the `exclude` array entries from the coverage block of a vitest config. */

@@ -1,16 +1,14 @@
 {
   "name": "timesfm-ts",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM — a decoder-only foundation model for zero-shot time-series forecasting",
   "scripts": {
-    "build": "tsc -b packages/timesfm-core packages/timesfm-node packages/timesfm-xreg packages/timesfm-cli packages/timesfm-web packages/timesfm-hierarchical packages/timesfm-multivariate packages/timesfm-chronos2",
+    "build": "tsc -b packages/timesfm-core packages/timesfm-node packages/timesfm-web packages/timesfm-cli",
     "build:core": "tsc -b packages/timesfm-core",
     "build:node": "tsc -b packages/timesfm-node",
-    "build:xreg": "tsc -b packages/timesfm-xreg",
     "build:cli": "tsc -b packages/timesfm-cli",
     "build:web": "tsc -b packages/timesfm-web",
-    "build:hierarchical": "tsc -b packages/timesfm-hierarchical",
     "pretest": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -40,9 +38,8 @@
     "publish:all": "pnpm -r --filter './packages/*' publish --access public",
     "release": "node scripts/pipeline.js && gh release create v$(node -p \"require('./package.json').version\") models/timesfm-2.5.onnx --title \"TimesFM 2.5 200M ONNX\" --notes \"Pre-exported TimesFM 2.5 200M ONNX model for timesfm-ts.\"",
     "prepare": "husky",
-    "build:multivariate": "tsc -b packages/timesfm-multivariate",
-    "build:chronos2": "tsc -b packages/timesfm-chronos2",
-    "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts"
+    "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts",
+    "download:chronos2-model": "tsx scripts/download-chronos2-model.mts"
   },
   "devDependencies": {
     "@agentix-e/timesfm-node": "workspace:*",

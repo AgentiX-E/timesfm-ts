@@ -15,13 +15,15 @@
  * non-zero when any acceptance check fails.
  *
  * Usage:
- *   node scripts/multivariate-benchmark.mjs
- *   node scripts/multivariate-benchmark.mjs --json report.json --md report.md
+ *   pnpm benchmark:multivariate
+ *   pnpm exec tsx scripts/multivariate-benchmark.mts --json report.json --md report.md
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import * as mv from '../packages/timesfm-multivariate/src/index.ts';
+import * as mv from '../packages/timesfm-core/src/multivariate/index.ts';
+import { normCdf, normInv, tCdf } from '../packages/timesfm-core/src/multivariate/stats.ts';
+import { SeededRandom } from '../packages/timesfm-core/src/multivariate/random.ts';
 
 const args = process.argv.slice(2);
 function getArg(flag) {
@@ -32,7 +34,7 @@ const jsonPath = getArg('--json');
 const mdPath = getArg('--md');
 
 const QUANTILE_LEVELS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
-const STD_QUANTILES = QUANTILE_LEVELS.map((level) => mv.normInv(level));
+const STD_QUANTILES = QUANTILE_LEVELS.map((level) => normInv(level));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -116,7 +118,7 @@ function runGaussianCopulaScenario() {
     [0.35, 0.25, 1],
   ];
   const lower = cholesky(trueCorrelation);
-  const rng = new mv.SeededRandom(101);
+  const rng = new SeededRandom(101);
   const nOrigins = 320;
   const horizon = 3;
   const residuals = [];
@@ -184,7 +186,7 @@ function runStudentTCopulaScenario() {
     [0.7, 1],
   ];
   const lower = cholesky(trueCorrelation);
-  const rng = new mv.SeededRandom(202);
+  const rng = new SeededRandom(202);
   const nOrigins = 420;
   const horizon = 2;
   const residuals = [];
@@ -195,8 +197,8 @@ function runStudentTCopulaScenario() {
       const scale = Math.sqrt(trueDf / rng.chiSquare(trueDf));
       const row = z.map((value) => {
         const t = value * scale;
-        const u = mv.tCdf(t, trueDf);
-        return clipNormalScore(mv.normInv(Math.min(1 - 1e-12, Math.max(1e-12, u))));
+        const u = tCdf(t, trueDf);
+        return clipNormalScore(normInv(Math.min(1 - 1e-12, Math.max(1e-12, u))));
       });
       trajectory.push(row);
     }
@@ -255,7 +257,7 @@ function runVarScenario() {
     [0.5, 1],
   ];
   const lower = cholesky(innovationCorrelation);
-  const rng = new mv.SeededRandom(303);
+  const rng = new SeededRandom(303);
   const nOrigins = 600;
   let previous = [0, 0];
   const residuals = [];
@@ -330,7 +332,7 @@ function runJointScoringScenario() {
   ];
   const trueHorizonRho = 0.5;
   const lower = cholesky(trueCorrelation);
-  const rng = new mv.SeededRandom(404);
+  const rng = new SeededRandom(404);
 
   const drawTrajectory = () => {
     const trajectory = [];
@@ -344,8 +346,8 @@ function runJointScoringScenario() {
             ? base[i]
             : trueHorizonRho * previous[i] + Math.sqrt(1 - trueHorizonRho ** 2) * base[i];
         previous[i] = z;
-        const u = mv.normCdf(z);
-        row[i] = clipNormalScore(mv.normInv(Math.min(1 - 1e-12, Math.max(1e-12, u))));
+        const u = normCdf(z);
+        row[i] = clipNormalScore(normInv(Math.min(1 - 1e-12, Math.max(1e-12, u))));
       }
       trajectory.push(row);
     }
@@ -475,7 +477,7 @@ const allPassed = scenarios.every((scenario) => scenario.passed);
 
 const report = {
   generated_at: new Date().toISOString(),
-  suite: 'timesfm-multivariate synthetic dependence benchmark',
+  suite: 'timesfm-core multivariate synthetic dependence benchmark',
   scenarios,
   summary: {
     total: scenarios.length,
