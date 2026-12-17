@@ -1,0 +1,56 @@
+{
+  "name": "@agentix-e/timesfm-multivariate",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Joint multivariate forecasting for TimesFM — residual copula and VAR dependence layer",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "prepublishOnly": "rm -rf dist && tsc -b"
+  },
+  "dependencies": {
+    "@agentix-e/timesfm-core": "workspace:*",
+    "ml-matrix": "^6.12.0"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.10"
+  },
+  "keywords": [
+    "timesfm",
+    "time-series",
+    "forecasting",
+    "multivariate",
+    "copula",
+    "var",
+    "joint-forecast",
+    "foundation-model",
+    "onnx",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AgentiX-E/timesfm-ts"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
