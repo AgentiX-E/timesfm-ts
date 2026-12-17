@@ -1,0 +1,53 @@
+/**
+ * Benchmark dataset adapters and protocol scoring for fev-bench, GIFT-Eval
+ * and ProbTS.  Available both from the root entry point and as the
+ * `@agentix-e/timesfm-core/benchmarks` subpath.
+ *
+ * @module timesfm-core/benchmarks
+ */
+
+export {
+  formatGiftEvalCsv,
+  giftEvalResultRow,
+  GIFT_EVAL_METRIC_COLUMNS,
+  GIFT_EVAL_RESULT_COLUMNS,
+  bootstrapCI,
+  absSeasonalError,
+  fevMetrics,
+  giftEvalMetrics,
+  masePerVariate,
+  probtsCombinedMetrics,
+  quantileLoss,
+  safeMean,
+  seasonalityFromFreq,
+  STANDARD_QUANTILE_LEVELS,
+} from './metrics';
+export {
+  loadFevEpisodes,
+  loadGiftEvalEpisodes,
+  loadProbtsEpisodes,
+  parseExportRecords,
+  resolveCutoffs,
+  validateEpisode,
+} from './loaders';
+export { evaluateEpisode, evaluateSuite, SUMMARY_EXTRACTORS } from './runner';
+export type {
+  BenchmarkFormat,
+  BootstrapInterval,
+  CanonicalEpisode,
+  EpisodeCovariate,
+  EpisodeProtocolResult,
+  FevMetrics,
+  FevTaskConfig,
+  GiftEvalConfig,
+  GiftEvalMetrics,
+  ProtocolCalibrationOptions,
+  ProtocolForecaster,
+  ProtocolRunnerOptions,
+  ProbtsCombinedMetrics,
+  ProbtsConfig,
+  QuantileForecastValues,
+  SuiteEvaluationResult,
+  SuiteMetricSummary,
+  WindowConfig,
+} from './types';
