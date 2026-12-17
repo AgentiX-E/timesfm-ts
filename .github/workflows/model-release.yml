@@ -22,7 +22,7 @@ jobs:
       should_release: ${{ steps.detect.outputs.should_release }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: pip install requests
@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install dependencies
@@ -98,13 +98,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'pnpm'
@@ -119,7 +119,7 @@ jobs:
           unzip -o timesfm-onnx-2.5.zip
           ls -lh timesfm-2.5.onnx
       - name: Install & build
-        run: pnpm config set approve-builds true 2>/dev/null || true; pnpm install --frozen-lockfile && pnpm build
+        run: pnpm install --frozen-lockfile && pnpm build
       - name: Run integration tests
         run: pnpm test
         env:

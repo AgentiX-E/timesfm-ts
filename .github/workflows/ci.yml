@@ -33,16 +33,16 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm config set approve-builds true 2>/dev/null || true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
@@ -75,18 +75,27 @@ jobs:
       - name: Accuracy Gate
         run: node scripts/ci-benchmark-check.js --verbose
 
-      - name: Commit updated baseline (scheduled runs)
+      - name: Open baseline update PR (scheduled runs)
         if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if git diff --quiet benchmarks/baseline.json; then
             echo "No baseline changes."
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add benchmarks/baseline.json
-            git commit -m "chore: update performance baseline [skip ci]"
-            git push origin HEAD:master
+            exit 0
           fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/baseline.json
+          git commit -m "chore: update performance baseline [skip ci]"
+          # master is protected: publish the update on a fresh branch and open a PR.
+          BRANCH="chore/benchmark-baseline-${GITHUB_RUN_NUMBER}"
+          git push origin "HEAD:refs/heads/${BRANCH}"
+          gh pr create \
+            --base master \
+            --head "${BRANCH}" \
+            --title "chore: update performance baseline" \
+            --body "Automated weekly benchmark baseline refresh from run ${GITHUB_RUN_ID}."
 
       - name: Upload benchmark artifact
         uses: actions/upload-artifact@v7
@@ -105,14 +114,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm config set approve-builds true 2>/dev/null || true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
@@ -175,16 +183,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'pnpm'
 
-      - run: pnpm config set approve-builds true 2>/dev/null || true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
@@ -231,9 +238,8 @@ jobs:
           fi
 
       # ── Build coverage dashboard + root landing page ────
-      - name: Verify excluded-file test coverage
+      - name: Verify coverage exclusion allowlist
         run: node scripts/ci-coverage-excluded-check.js --verbose
-        continue-on-error: true
 
       - name: Prepare pages
         run: node scripts/prepare-pages.js
@@ -243,19 +249,19 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: docs
 
       - name: Deploy to GitHub Pages
         id: deploy1
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         continue-on-error: true
 
       - name: Retry deploy (transient error)
         id: deploy2
         if: steps.deploy1.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Collect page URL
         id: deployment

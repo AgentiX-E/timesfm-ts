@@ -26,16 +26,24 @@ function main() {
 
   if (!fs.existsSync(reportPath)) {
     console.error(
-      `[benchmark-check] No benchmark report at ${reportPath} — skipping accuracy gate.`,
+      `[benchmark-check] FAIL: no benchmark report at ${reportPath} — refusing to skip accuracy gate.`,
     );
-    process.exit(0);
+    process.exit(1);
   }
 
-  const report = JSON.parse(fs.readFileSync(reportPath, 'utf-8'));
+  let report;
+  try {
+    report = JSON.parse(fs.readFileSync(reportPath, 'utf-8'));
+  } catch (err) {
+    console.error(`[benchmark-check] FAIL: could not parse ${reportPath}: ${err.message}`);
+    process.exit(1);
+  }
 
-  if (!report.accuracy) {
-    console.log('[benchmark-check] No accuracy data — skipping gate.');
-    process.exit(0);
+  if (!report || !report.accuracy) {
+    console.error(
+      '[benchmark-check] FAIL: report has no accuracy section — refusing to skip gate.',
+    );
+    process.exit(1);
   }
 
   const {
@@ -45,9 +53,24 @@ function main() {
     improvement_vs_naive_pct: improvementPct,
   } = report.accuracy;
 
+  if (
+    typeof scaledMae !== 'number' ||
+    !Number.isFinite(scaledMae) ||
+    typeof modelMae !== 'number' ||
+    !Number.isFinite(modelMae) ||
+    typeof naiveMae !== 'number' ||
+    !Number.isFinite(naiveMae)
+  ) {
+    console.error(
+      '[benchmark-check] FAIL: accuracy metrics must be finite numbers ' +
+        `(scaled_mae=${scaledMae}, model_mae=${modelMae}, naive_mae=${naiveMae}).`,
+    );
+    process.exit(1);
+  }
+
   if (scaledMae >= 1.0) {
     console.error(`FAIL: TimesFM scaled MAE (${scaledMae}) is not better than naive baseline.`);
-    console.error(`  Model MAE: ${modelMae ?? 'N/A'} vs Naive MAE: ${naiveMae ?? 'N/A'}`);
+    console.error(`  Model MAE: ${modelMae} vs Naive MAE: ${naiveMae}`);
     process.exit(1);
   }
 
@@ -57,8 +80,8 @@ function main() {
   }
 
   if (VERBOSE) {
-    console.log(`  Model MAE: ${modelMae ?? 'N/A'}`);
-    console.log(`  Naive MAE: ${naiveMae ?? 'N/A'}`);
+    console.log(`  Model MAE: ${modelMae}`);
+    console.log(`  Naive MAE: ${naiveMae}`);
   }
 }
 
