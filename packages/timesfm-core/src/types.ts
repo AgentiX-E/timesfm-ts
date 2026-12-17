@@ -493,6 +493,11 @@ export type XRegMode = 'xreg + timesfm' | 'timesfm + xreg';
 
 export interface CovariateForecastParams {
   inputs: Float32Array[];
+  /**
+   * Forecast horizon. When omitted, the horizon is inferred from dynamic
+   * covariates or falls back to the compiled `maxHorizon`.
+   */
+  horizon?: number;
   dynamicNumericalCovariates?: Record<string, Float32Array[]>;
   dynamicCategoricalCovariates?: Record<string, Category[][]>;
   staticNumericalCovariates?: Record<string, number[]>;

@@ -78,6 +78,11 @@ export type XRegMode = 'xreg + timesfm' | 'timesfm + xreg';
 
 export interface CovariateForecastParams {
   inputs: Float32Array[];
+  /**
+   * Forecast horizon. When omitted, the horizon is inferred from dynamic
+   * covariates or falls back to the compiled `maxHorizon`.
+   */
+  horizon?: number;
   dynamicNumericalCovariates?: Record<string, Float32Array[]>;
   dynamicCategoricalCovariates?: Record<string, Category[][]>;
   staticNumericalCovariates?: Record<string, number[]>;
@@ -357,6 +362,18 @@ export async function forecastWithCovariates(
   if (numSeries === 0) {
     throw new CovariateError('At least one input series is required.');
   }
+  const requestedHorizon = params.horizon;
+  if (
+    requestedHorizon !== undefined &&
+    (!Number.isInteger(requestedHorizon) || requestedHorizon < 1)
+  ) {
+    throw new CovariateError(`horizon must be a positive integer, got ${requestedHorizon}.`);
+  }
+  if (requestedHorizon !== undefined && requestedHorizon > fc.maxHorizon) {
+    throw new CovariateError(
+      `Requested horizon ${requestedHorizon} exceeds maxHorizon in the forecast config: ${fc.maxHorizon}.`,
+    );
+  }
 
   // ---- Validate covariate outer lengths ----
   const covSets: Array<{
@@ -483,15 +500,29 @@ export async function forecastWithCovariates(
             `the input series length ${inputLens[s]}.`,
         );
       }
-      testLen = firstLen - inputLens[s]!;
-      if (testLen > fc.maxHorizon) {
-        throw new CovariateError(
-          `Forecast horizon length inferred from the dynamic covariates is longer than ` +
-            `maxHorizon in the forecast config: ${testLen} > ${fc.maxHorizon}.`,
-        );
+      if (requestedHorizon !== undefined) {
+        const expectedLen = inputLens[s]! + requestedHorizon;
+        for (const [name, covs] of Object.entries(dynamicDict)) {
+          if (covs[s]!.length !== expectedLen) {
+            throw new CovariateError(
+              `Dynamic covariate "${name}" for series ${s} has length ${covs[s]!.length}, ` +
+                `expected input length ${inputLens[s]} + horizon ${requestedHorizon} = ${expectedLen}.`,
+            );
+          }
+        }
+        testLen = requestedHorizon;
+      } else {
+        testLen = firstLen - inputLens[s]!;
+        if (testLen > fc.maxHorizon) {
+          throw new CovariateError(
+            `Forecast horizon length inferred from the dynamic covariates is longer than ` +
+              `maxHorizon in the forecast config: ${testLen} > ${fc.maxHorizon}.`,
+          );
+        }
+        // Explicit horizon requests validate the horizon limit up front.
       }
     } else {
-      testLen = fc.maxHorizon;
+      testLen = requestedHorizon ?? fc.maxHorizon;
     }
     testLens.push(testLen);
   }

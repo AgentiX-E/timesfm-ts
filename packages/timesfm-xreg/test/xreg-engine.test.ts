@@ -682,4 +682,55 @@ describe('forecastWithCovariates', () => {
       spy.mockRestore();
     }
   });
+  // ── Explicit horizon control ─────────────────────────────────────────────
+
+  it('honors an explicit horizon without dynamic covariates', async () => {
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(Array.from({ length: 60 }, (_, i) => i + 1))],
+      staticNumericalCovariates: { level: [1] },
+      horizon: 8,
+      xregMode: 'xreg + timesfm',
+    });
+    expect(result.pointForecast[0]!.length).toBe(8);
+    expect(result.xregOutputs[0]!.length).toBe(8);
+    for (const value of result.pointForecast[0]!) expect(Number.isFinite(value)).toBe(true);
+  });
+
+  it('honors an explicit horizon with matching dynamic covariates', async () => {
+    const contextLen = 50;
+    const horizon = 5;
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(Array.from({ length: contextLen }, (_, i) => i + 1))],
+      dynamicNumericalCovariates: {
+        price: [new Float32Array(Array.from({ length: contextLen + horizon }, (_, i) => i % 5))],
+      },
+      horizon,
+      xregMode: 'xreg + timesfm',
+    });
+    expect(result.pointForecast[0]!.length).toBe(horizon);
+    expect(result.xregOutputs[0]!.length).toBe(horizon);
+  });
+
+  it('validates explicit horizon bounds and dynamic covariate lengths', async () => {
+    const inputs = [new Float32Array(50).fill(1)];
+    await expect(forecastWithCovariates(model, { inputs, horizon: 0 })).rejects.toThrow(
+      /horizon must be a positive integer/,
+    );
+    await expect(forecastWithCovariates(model, { inputs, horizon: 2.5 })).rejects.toThrow(
+      /horizon must be a positive integer/,
+    );
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        horizon: model.forecastConfig!.maxHorizon + 1,
+      }),
+    ).rejects.toThrow(/exceeds maxHorizon/);
+    await expect(
+      forecastWithCovariates(model, {
+        inputs,
+        dynamicNumericalCovariates: { price: [new Float32Array(57).fill(1)] },
+        horizon: 5,
+      }),
+    ).rejects.toThrow(/expected input length 50 \+ horizon 5 = 55/);
+  });
 });

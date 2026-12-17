@@ -43,9 +43,13 @@ const result = await model.forecastWithCovariates({
     temperature: [new Float32Array(/* future temperature values */)],
   },
   staticNumericalCovariates: {
-    value: [new Float32Array([42])],
+    value: [42],
   },
   xregMode: 'xreg + timesfm',
+  // Optional: explicit horizon. When set, every dynamic covariate must have
+  // length inputLength + horizon; when omitted the horizon is inferred from
+  // dynamic covariates or falls back to the compiled maxHorizon.
+  horizon: 24,
 });
 ```
 
