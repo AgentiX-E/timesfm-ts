@@ -171,24 +171,52 @@ All adapters emit strictly causal `CanonicalEpisode` windows; protocol metrics f
 
 ## Model Download
 
+`@agentix-e/timesfm-core` ships the shared download engine used by both the
+TimesFM 2.5 downloader (`downloadModel`) and the Chronos-2 downloader in
+`@agentix-e/timesfm-node` (`downloadChronos2Model`). It provides proxy
+resolution, streaming with retries, SHA-256 + byte verification, cross-platform
+zip extraction and an integrity sidecar that avoids re-hashing large cached
+models on every run.
+
 ```typescript
 import { downloadModel } from '@agentix-e/timesfm-core';
 
-// Default: ~/.cache/timesfm-ts/timesfm-2.5.onnx
+// Default: GitHub Release asset → ~/.cache/timesfm-ts/timesfm-2.5.onnx
 const path = await downloadModel();
 
+// Explicit download source (also configurable via TIMESFM_DOWNLOAD_SOURCE)
+const mirrored = await downloadModel({
+  source: 'custom',
+  url: 'https://mirror.internal/timesfm-onnx-2.5.zip',
+});
+
 // With proxy (corporate network)
-const path = await downloadModel({
+const proxied = await downloadModel({
   proxy: { url: 'http://proxy.company.com:8080', username: 'user', password: 'pass' },
   onProgress: (received, total, speed) => console.log(`${received}/${total} MB @ ${speed} MB/s`),
 });
 ```
 
-Proxy can also be configured via environment variables:
+### Download sources
+
+| Source        | Behaviour                                                               |
+| ------------- | ----------------------------------------------------------------------- |
+| `github`      | GitHub Release zip (`timesfm-latest` / `timesfm-latest-int8`) — default |
+| `custom`      | Explicit `url` mirror; requires `url`                                   |
+| `auto`        | Alias for `github`                                                      |
+| `huggingface` | Rejected: TimesFM ONNX graphs are published as GitHub Releases          |
+
+Pass `source` programmatically, via `--source` on the CLI, or with the
+`TIMESFM_DOWNLOAD_SOURCE` environment variable (option wins over environment).
+The Chronos-2 downloader supports `auto` (GitHub Release with Hugging Face
+fallback), `github`, `huggingface` and `custom`, with the matching
+`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE` environment variable.
+
+Proxy can also be configured via environment variables (shared by both models):
 
 - `TIMESFM_PROXY_URL` / `TIMESFM_PROXY_USERNAME` / `TIMESFM_PROXY_PASSWORD`
 - `TIMESFM_PROXY_PASSWORD_FILE` — read password from a file (Docker/K8s secrets)
-- Standard `HTTPS_PROXY` / `HTTP_PROXY`
+- Standard `HTTPS_PROXY` / `HTTP_PROXY` (with `NO_PROXY` exclusions)
 
 ## License
 

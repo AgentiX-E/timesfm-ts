@@ -41,7 +41,13 @@ export {
   CHRONOS2_DEFAULT_MODEL_BYTES,
   CHRONOS2_DEFAULT_MODEL_SHA256,
   CHRONOS2_DEFAULT_MODEL_URL,
+  CHRONOS2_DESCRIPTOR_FILENAME,
+  CHRONOS2_GITHUB_RELEASE_URL,
+  CHRONOS2_HUGGINGFACE_URL,
+  CHRONOS2_ONNX_FILENAME,
+  CHRONOS2_RELEASE_ASSET,
+  CHRONOS2_RELEASE_TAG,
   defaultChronos2ModelPath,
   downloadChronos2Model,
 } from './chronos2-downloader';
-export type { Chronos2DownloadOptions } from './chronos2-downloader';
+export type { Chronos2DownloadOptions, Chronos2DownloadSource } from './chronos2-downloader';

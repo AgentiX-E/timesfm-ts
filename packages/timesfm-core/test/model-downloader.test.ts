@@ -1372,20 +1372,24 @@ describe('model-downloader — final branch coverage', () => {
     }
   });
 
-  it('handles responses without content-length', async () => {
+  it('handles responses without content-length and reports the fallback total', async () => {
     const onnxContent = randomBytes(64 * 1024);
     const zipBuffer = createTestZip(onnxContent);
     const server = await startChunkServer(zipBuffer, { contentLength: false });
     const tmpDir = createTempDir();
     const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    const totals: number[] = [];
     try {
       await downloadModel({
         dest,
         force: true,
         url: server.url,
         logger: () => {},
+        onProgress: (_received, total) => totals.push(total),
       });
       expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
+      expect(totals.length).toBeGreaterThan(0);
+      expect(totals.every((total) => total === 885)).toBe(true);
     } finally {
       await server.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1671,6 +1675,131 @@ describe('model-downloader — final branch coverage', () => {
     } finally {
       if (originalPath === undefined) delete process.env.PATH;
       else process.env.PATH = originalPath;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Source selection and integrity sidecar cache behaviour
+// ---------------------------------------------------------------------------
+
+describe('model-downloader — source selection and sidecar cache', () => {
+  const githubPath = '/AgentiX-E/timesfm-ts/releases/download/timesfm-latest/timesfm-onnx-2.5.zip';
+
+  it('validates source options before touching the network', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      await expect(
+        downloadModel({ dest, force: true, source: 'custom', logger: () => {} }),
+      ).rejects.toThrow('requires a URL');
+      await expect(
+        downloadModel({ dest, force: true, source: 'huggingface', logger: () => {} }),
+      ).rejects.toThrow('not published on Hugging Face');
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          source: 'ftp' as unknown as 'github',
+          logger: () => {},
+        }),
+      ).rejects.toThrow('Unknown TimesFM download source');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads TIMESFM_DOWNLOAD_SOURCE when source is omitted', async () => {
+    const previous = process.env.TIMESFM_DOWNLOAD_SOURCE;
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      process.env.TIMESFM_DOWNLOAD_SOURCE = 'custom';
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'requires a URL',
+      );
+      process.env.TIMESFM_DOWNLOAD_SOURCE = 'unknown';
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        'Unknown TimesFM download source',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.TIMESFM_DOWNLOAD_SOURCE;
+      else process.env.TIMESFM_DOWNLOAD_SOURCE = previous;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts auto as an alias and logs the custom source label', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          source: 'auto' as unknown as 'github',
+          logger: () => {},
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(nock.isDone()).toBe(true);
+
+      const logs: string[] = [];
+      nock('https://mirror.internal').get('/timesfm.zip').reply(404);
+      await expect(
+        downloadModel({
+          dest,
+          force: true,
+          source: 'custom',
+          url: 'https://mirror.internal/timesfm.zip',
+          logger: (m) => logs.push(m),
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(logs.some((line) => line.includes('(custom)'))).toBe(true);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('downloads when the cached file is smaller than the minimum size', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    fs.writeFileSync(dest, Buffer.from('too small'));
+    nock('https://github.com').get(githubPath).reply(404);
+    try {
+      await expect(downloadModel({ dest, logger: () => {} })).rejects.toThrow(DownloadError);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('treats a matching integrity sidecar as valid and a stale one as invalid', async () => {
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      const fd = fs.openSync(dest, 'w');
+      fs.ftruncateSync(fd, 800 * 1024 * 1024);
+      fs.closeSync(fd);
+      const stat = fs.statSync(dest);
+      const sidecarPath = `${dest}.integrity.json`;
+      fs.writeFileSync(
+        sidecarPath,
+        JSON.stringify({ sha256: 'a'.repeat(64), size: stat.size, mtimeMs: stat.mtimeMs }),
+      );
+      expect(await downloadModel({ dest, logger: () => {} })).toBe(dest);
+
+      // Stale sidecar (size/mtime mismatch) invalidates the cache and triggers a download.
+      fs.writeFileSync(
+        sidecarPath,
+        JSON.stringify({ sha256: 'a'.repeat(64), size: 1, mtimeMs: 1 }),
+      );
+      nock('https://github.com').get(githubPath).reply(404);
+      await expect(downloadModel({ dest, logger: () => {} })).rejects.toThrow(DownloadError);
+    } finally {
+      nock.cleanAll();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

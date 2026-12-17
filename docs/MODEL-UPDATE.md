@@ -47,7 +47,26 @@ npx timesfm setup
        + model-descriptor.json for SHA-256 verification
 ```
 
-The `model-latest` tag is a rolling pointer that always points to the most recently validated model release. Users always get the latest model without upgrading their npm package.
+The `timesfm-latest` tag is a rolling pointer that always points to the most recently validated TimesFM model release; `timesfm-2.5-<rev>` preserves a permanent tag per revision.
+
+### Chronos-2 Model Channel
+
+```
+.github/workflows/chronos2-model-release.yml (workflow_dispatch)
+    │
+    ├─ check: HF revision of OpenSTEF/chronos-2-onnx vs models/chronos-2-descriptor.json
+    ├─ package: download pinned revision → verify SHA-256 + bytes → zip
+    │           chronos-2-onnx.zip (chronos-2.onnx + chronos-2-descriptor.json)
+    ├─ validate: run Chronos-2 integration tests against the packaged graph
+    └─ release: chronos2-<rev> + rolling chronos2-latest asset
+```
+
+`downloadChronos2Model()` defaults to `source: 'auto'`, which downloads
+`chronos2-latest/chronos-2-onnx.zip` and falls back to the upstream Hugging Face
+ONNX file on transport errors. Other sources (`github`, `huggingface`, `custom`
+with an explicit URL) can be selected via the API, `--source` on the CLI, or
+`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. TimesFM uses the same selector through
+`TIMESFM_DOWNLOAD_SOURCE` (`github` / `custom`).
 
 ---
 
@@ -117,12 +136,14 @@ If a future TimesFM model version has a different architecture, updating `export
 
 ## Troubleshooting
 
-| Issue                                | Solution                                                                                   |
-| ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| Nightly check not detecting changes  | Verify `models/model-descriptor.json` is committed with the current HF revision            |
-| Model release fails                  | Check the workflow run logs; force re-run with `force: true`                               |
-| `downloadModel()` fails              | Verify `model-latest` release exists and contains both `.onnx` and `model-descriptor.json` |
-| `downloadModel()` fails behind proxy | Set `HTTPS_PROXY` or `TIMESFM_PROXY_URL` environment variables (see README Proxy section)  |
-| `downloadModel()` fails with 407     | Proxy authentication required — set `TIMESFM_PROXY_USERNAME` and `TIMESFM_PROXY_PASSWORD`  |
-| Engine rejects model                 | Descriptor schema > `ENGINE_SUPPORTED_SCHEMA` — upgrade `@agentix-e/timesfm-core`          |
-| Local tests need model               | Export locally: `python3 scripts/export-onnx.py` or `pnpm run pipeline:export`             |
+| Issue                                    | Solution                                                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nightly check not detecting changes      | Verify `models/model-descriptor.json` is committed with the current HF revision                                                                   |
+| Model release fails                      | Check the workflow run logs; force re-run with `force: true`                                                                                      |
+| `downloadModel()` fails                  | Verify `timesfm-latest` release contains `timesfm-onnx-2.5.zip` (ONNX + `model-descriptor.json`); try `source: 'custom'` with a mirror URL        |
+| `downloadModel()` fails behind proxy     | Set `HTTPS_PROXY` or `TIMESFM_PROXY_URL` environment variables (shared by TimesFM and Chronos-2 downloaders)                                      |
+| `downloadModel()` fails with 407         | Proxy authentication required — set `TIMESFM_PROXY_USERNAME` and `TIMESFM_PROXY_PASSWORD`                                                         |
+| `downloadChronos2Model()` fails          | Check `chronos2-latest` release or use `--source huggingface`; `auto` falls back on transport errors                                              |
+| `downloadChronos2Model()` checksum error | Do not retry blindly — verify the pinned SHA-256 in `models/chronos-2-descriptor.json` and `chronos2-downloader.ts`; use `--force` to re-download |
+| Engine rejects model                     | Descriptor schema > `ENGINE_SUPPORTED_SCHEMA` — upgrade `@agentix-e/timesfm-core`                                                                 |
+| Local tests need model                   | Export locally: `python3 scripts/export-onnx.py` or `pnpm run pipeline:export`                                                                    |

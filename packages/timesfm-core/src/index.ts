@@ -32,7 +32,26 @@ export {
   isModelCached,
   getCachedModelPath,
 } from './model-downloader';
-export type { DownloadOptions, ProxyConfig } from './model-downloader';
+export type { DownloadOptions, ProxyConfig, TimesFMDownloadSource } from './model-downloader';
+
+// ---- Shared download engine (TimesFM + Chronos-2) ----
+export {
+  downloadFile,
+  extractZip,
+  integritySidecarPath,
+  readIntegrityRecordSync,
+  recordVerifiedFile,
+  resolveProxyConfig,
+  sha256File,
+  verifyFileIntegrity,
+} from './downloader';
+export type {
+  DownloadFileOptions,
+  DownloadFileResult,
+  DownloadMessageBuilders,
+  DownloadSource,
+  IntegrityRecord,
+} from './downloader';
 
 // ---- Configuration ----
 export {

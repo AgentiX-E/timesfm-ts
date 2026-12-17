@@ -117,11 +117,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: models/chronos-2.onnx
-          key: timesfm-chronos2-${{ hashFiles('packages/timesfm-node/src/chronos2-downloader.ts') }}-v1
+          key: timesfm-chronos2-${{ hashFiles('models/chronos-2-descriptor.json') }}-v2
 
       - name: Download Chronos-2 ONNX model
         if: steps.cache-chronos2.outputs.cache-hit != 'true'
-        run: pnpm exec tsx scripts/download-chronos2-model.mts --output models/chronos-2.onnx
+        run: pnpm exec tsx scripts/download-chronos2-model.mts --source auto --output models/chronos-2.onnx
         timeout-minutes: 15
 
       - name: Run tests with coverage

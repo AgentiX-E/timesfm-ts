@@ -2,30 +2,33 @@
  * TimesFM Model Downloader
  *
  * Downloads the pre-exported TimesFM 2.5 200M ONNX model from:
- *   1. GitHub Releases (primary) — timesfm-latest/timesfm-onnx-2.5.zip
- *   2. HuggingFace → export on the fly (requires Python + PyTorch)
+ *   1. GitHub Releases (default, `source: 'github'`) —
+ *      timesfm-latest/timesfm-onnx-2.5.zip (plus `timesfm-latest-int8`)
+ *   2. A custom mirror (`source: 'custom'` with an explicit `url`)
  *
  * The npm packages are code-only (~100 KB).  The 885 MB model is stored
  * as a GitHub Release asset under the timesfm-latest channel and fetched
  * on first use.  The model is packaged as a zip containing the ONNX file
  * and model-descriptor.json for integrity verification.
  *
- * Features:
- *   - Streaming zip download + extraction (no 885 MB heap buffer)
- *   - SHA-256 integrity verification (from model-descriptor.json in zip)
- *   - Progress callback
- *   - Automatic cache management
- *   - Proxy support via environment variables or options parameter
- *   - Cross-platform zip extraction (unzip / 7z / PowerShell Expand-Archive)
+ * The transport (proxy handling, streaming, retries, progress throttling,
+ * atomic cleanup, SHA-256 and zip extraction) is shared with the Chronos-2
+ * downloader through `downloader.ts`.
  *
  * Usage:
- *   // Auto-download to default path
+ *   // Auto-download to default path (GitHub Releases)
  *   const modelPath = await downloadModel();
  *
  *   // Specify destination with progress
  *   const modelPath = await downloadModel({
  *     dest: './my-model.onnx',
  *     onProgress: (received, total) => console.log(`${received}/${total} MB`),
+ *   });
+ *
+ *   // Corporate mirror
+ *   const modelPath = await downloadModel({
+ *     source: 'custom',
+ *     url: 'https://mirror.internal/timesfm-onnx-2.5.zip',
  *   });
  *
  *   // With proxy (corporate network)
@@ -41,24 +44,37 @@
  *   //   TIMESFM_PROXY_PASSWORD_FILE=/run/secrets/proxy-password
  *   //   (or standard HTTP_PROXY / HTTPS_PROXY / http_proxy / https_proxy)
  *
+ *   // Download source via environment variable:
+ *   //   TIMESFM_DOWNLOAD_SOURCE=github|custom
+ *
  *   // From CLI: npx timesfm setup
- *   //   timesfm setup --proxy-url http://proxy:8080
- *   //   TIMESFM_PROXY_PASSWORD=pass timesfm setup --proxy-url http://proxy:8080 --proxy-username user
+ *   //   timesfm setup --source github
+ *   //   timesfm setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { createWriteStream } from 'node:fs';
-import { finished } from 'node:stream/promises';
-import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { DownloadError, ChecksumMismatchError, ProxyAuthError } from './errors';
+import { ChecksumMismatchError, DownloadError, ProxyAuthError } from './errors';
+import {
+  downloadFile,
+  extractZip,
+  readIntegrityRecordSync,
+  recordVerifiedFile,
+  resolveProxyConfig,
+  sha256File,
+  type DownloadMessageBuilders,
+  type ProxyConfig,
+} from './downloader';
+
+export { sha256File };
+export type { ProxyConfig };
 
 // ─── Configuration ──────────────────────────────────────────────────────────
 
 const REPO = 'AgentiX-E/timesfm-ts';
 const DESCRIPTOR_FILENAME = 'model-descriptor.json';
+const DOWNLOAD_SOURCE_ENV = 'TIMESFM_DOWNLOAD_SOURCE';
 
 /** Precision-specific download profile. */
 interface PrecisionProfile {
@@ -94,6 +110,9 @@ const PRECISION_PROFILES: Readonly<Record<string, PrecisionProfile>> = Object.fr
 /** Default precision for download when none specified. */
 const DOWNLOAD_DEFAULT_PRECISION = 'fp32';
 
+/** Supported download sources for the TimesFM ONNX model. */
+export type TimesFMDownloadSource = 'github' | 'custom';
+
 function precisionProfile(precision: string = DOWNLOAD_DEFAULT_PRECISION): PrecisionProfile {
   return PRECISION_PROFILES[precision] ?? PRECISION_PROFILES[DOWNLOAD_DEFAULT_PRECISION]!;
 }
@@ -127,33 +146,6 @@ export function getCachedModelPath(): string | null {
   return null;
 }
 
-// ─── Proxy Configuration ────────────────────────────────────────────────────
-
-/**
- * Proxy configuration for downloading models through corporate firewalls.
- *
- * Resolution priority:
- *   1. Explicit `DownloadOptions.proxy` parameter
- *   2. `TIMESFM_PROXY_URL` environment variable (+ optional `TIMESFM_PROXY_USERNAME` / `TIMESFM_PROXY_PASSWORD`)
- *   3. Standard `HTTPS_PROXY` / `https_proxy` / `HTTP_PROXY` / `http_proxy` environment variables
- */
-export interface ProxyConfig {
-  /** Proxy URL (e.g., http://proxy.company.com:8080 or socks5://proxy:1080) */
-  url: string;
-  /** Username for proxy authentication */
-  username?: string;
-  /**
-   * Password for proxy authentication.
-   *
-   * **Security:** This field is a plain string property and will be
-   * serialized by `JSON.stringify()` or structured logging.  Prefer
-   * environment variables (`TIMESFM_PROXY_PASSWORD`) or file-based
-   * secrets (`TIMESFM_PROXY_PASSWORD_FILE`) over programmatic
-   * construction of ProxyConfig objects containing passwords.
-   */
-  password?: string;
-}
-
 // ─── Download Options ───────────────────────────────────────────────────────
 
 export interface DownloadOptions {
@@ -171,200 +163,95 @@ export interface DownloadOptions {
   proxy?: ProxyConfig;
   /** Precision variant to download. Default 'fp32'. 'int8' for quantized models. */
   precision?: string;
+  /**
+   * Download source. `'github'` (default) fetches the pre-exported release
+   * asset; `'custom'` requires `url`.  Overrides `TIMESFM_DOWNLOAD_SOURCE`.
+   */
+  source?: TimesFMDownloadSource;
 }
 
-// ─── Proxy Resolution ───────────────────────────────────────────────────────
+// ─── Source resolution ──────────────────────────────────────────────────────
 
-/**
- * Resolve proxy configuration with cascading priority.
- *
- * Priority: options.proxy → TIMESFM_PROXY_* env vars → standard *_proxy env vars
- *
- * TIMESFM_PROXY_PASSWORD_FILE can be used instead of TIMESFM_PROXY_PASSWORD
- * for secret management in Docker/Kubernetes environments. The file is read
- * synchronously — its contents are trimmed and used as the password.
- */
-function resolveProxyConfig(options?: DownloadOptions): ProxyConfig | null {
-  // 1. Explicit proxy parameter
-  if (options?.proxy?.url) {
-    return options.proxy;
-  }
-
-  // 2. TIMESFM-specific environment variables
-  const timesfmProxyUrl = process.env.TIMESFM_PROXY_URL;
-  if (timesfmProxyUrl) {
-    // Support TIMESFM_PROXY_PASSWORD_FILE for Docker/Kubernetes secrets
-    let password = process.env.TIMESFM_PROXY_PASSWORD || undefined;
-    if (!password) {
-      const passwordFile = process.env.TIMESFM_PROXY_PASSWORD_FILE;
-      if (passwordFile) {
-        try {
-          password = fs.readFileSync(passwordFile, 'utf-8').trim();
-        } catch {
-          // File not found or unreadable — leave password undefined
-        }
-      }
+function resolveTimesFmSource(options: DownloadOptions): TimesFMDownloadSource {
+  const raw = (options.source ?? process.env[DOWNLOAD_SOURCE_ENV] ?? 'github').toLowerCase();
+  if (raw === 'github' || raw === 'auto') return 'github';
+  if (raw === 'custom') {
+    if (!options.url) {
+      throw new DownloadError(
+        'Download source "custom" requires a URL (set DownloadOptions.url or --url).',
+        0,
+      );
     }
-    return {
-      url: timesfmProxyUrl,
-      username: process.env.TIMESFM_PROXY_USERNAME || undefined,
-      password,
-    };
+    return 'custom';
   }
-
-  // 3. Standard environment variables (HTTPS_PROXY first since we use HTTPS)
-  //    Skip if NO_PROXY / no_proxy matches the target host.
-  const noProxy = (process.env.NO_PROXY || process.env.no_proxy || '').toLowerCase();
-
-  const standardUrl =
-    process.env.HTTPS_PROXY ||
-    process.env.https_proxy ||
-    process.env.HTTP_PROXY ||
-    process.env.http_proxy;
-
-  // If NO_PROXY is set, check whether the target host is excluded.
-  // NO_PROXY supports wildcards (*), domain suffixes (.example.com), and
-  // exact hostnames — matching standard cURL/wget behaviour.
-  if (standardUrl && noProxy) {
-    const noProxyPatterns = noProxy
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean);
-    // Extract the target host from the actual download URL (supports custom URLs).
-    const targetHost = (() => {
-      try {
-        const url = options?.url ?? releaseUrl(DOWNLOAD_DEFAULT_PRECISION);
-        return new URL(url).hostname.toLowerCase();
-      } catch {
-        return 'github.com';
-      }
-    })();
-    const isExcluded = noProxyPatterns.some((p) => {
-      if (p === '*') return true;
-      if (p.startsWith('.') && targetHost.endsWith(p)) return true;
-      return p === targetHost;
-    });
-    if (!isExcluded) {
-      return { url: standardUrl };
-    }
-    return null;
+  if (raw === 'huggingface') {
+    throw new DownloadError(
+      'TimesFM ONNX models are not published on Hugging Face; use source "github" or "custom" with an explicit URL.',
+      0,
+    );
   }
-
-  if (standardUrl) {
-    return { url: standardUrl };
-  }
-
-  return null;
+  throw new DownloadError(
+    `Unknown TimesFM download source "${raw}". Supported sources: github, custom.`,
+    0,
+  );
 }
 
-/**
- * Fallback: apply proxy configuration via environment variables.
- *
- * Used when undici ProxyAgent is not available (older Node.js or
- * bundled environments where `import('undici')` fails).
- *
- * Returns a restore function that undoes the mutation — callers MUST
- * invoke it after the download completes to avoid leaking proxy
- * settings into subsequent fetch() calls within the same process.
- *
- * ⚠️ This is a legacy fallback path. Node.js ≥ 20 bundles undici
- * internally and should always use the ProxyAgent dispatcher path.
- * The env-based path is retained for environments where dynamic
- * import of undici fails (e.g., some bundlers, very old Node.js).
- *
- * @returns A zero-argument function that restores the original proxy
- *          environment variables.
- */
-function applyProxyEnv(proxy: ProxyConfig): () => void {
-  const saved: Record<string, string | undefined> = {
-    HTTPS_PROXY: process.env.HTTPS_PROXY,
-    https_proxy: process.env.https_proxy,
+// ─── Error message builders ─────────────────────────────────────────────────
+
+function buildDownloadMessages(dest: string): DownloadMessageBuilders {
+  return {
+    networkError: ({ url, proxy, message }) => {
+      if (proxy && /proxy|ECONNREFUSED|ENOTFOUND|tunnel|407/i.test(message)) {
+        return new DownloadError(
+          `Failed to connect through proxy (${proxy.url}): ${message}\n` +
+            `Verify proxy configuration and connectivity.` +
+            (proxy.username ? `\nAuthenticating as: ${proxy.username}` : ''),
+          0,
+        );
+      }
+      return new DownloadError(
+        `Failed to download model: ${message}\n` +
+          `URL: ${url}\n` +
+          `If the model is not available, export it locally:\n` +
+          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
+          `  python scripts/export-onnx.py --output ${dest}`,
+        0,
+      );
+    },
+    httpError: ({ url, proxy, response }) => {
+      if (response.status === 407) {
+        const proxyHint = proxy
+          ? `\nProxy: ${proxy.url}` + (proxy.username ? ` (user: ${proxy.username})` : '')
+          : '';
+        return new ProxyAuthError(
+          `Proxy authentication required (HTTP 407).${proxyHint}\n` +
+            `Set proxy credentials via environment variables:\n` +
+            `  TIMESFM_PROXY_URL=http://proxy:8080\n` +
+            `  TIMESFM_PROXY_USERNAME=user\n` +
+            `  TIMESFM_PROXY_PASSWORD=pass\n` +
+            `Or pass them as DownloadOptions.proxy.`,
+          response.status,
+        );
+      }
+      const proxyHint = proxy
+        ? `\nProxy was configured (${proxy.url}). Verify proxy credentials and connectivity.`
+        : '';
+      return new DownloadError(
+        `Failed to download model (HTTP ${response.status}): ${url}\n` +
+          `If the model is not available as a GitHub Release, export it locally:\n` +
+          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
+          `  python scripts/export-onnx.py --output ${dest}` +
+          proxyHint,
+        response.status,
+      );
+    },
+    noBody: () => new DownloadError('No response body — cannot download model', 0),
+    incomplete: ({ expected, received }) =>
+      new DownloadError(
+        `Download incomplete: expected ${expected} bytes, got ${received} bytes.`,
+        0,
+      ),
   };
-
-  let proxyUrl = proxy.url;
-  if (proxy.username || proxy.password) {
-    try {
-      const parsed = new URL(proxy.url);
-      parsed.username = proxy.username || '';
-      parsed.password = proxy.password || '';
-      proxyUrl = parsed.toString();
-    } catch {
-      // If URL parsing fails, use the raw URL
-    }
-  }
-  process.env.HTTPS_PROXY = proxyUrl;
-  process.env.https_proxy = proxyUrl;
-
-  return () => {
-    if (saved.HTTPS_PROXY !== undefined) {
-      process.env.HTTPS_PROXY = saved.HTTPS_PROXY;
-    } else {
-      delete process.env.HTTPS_PROXY;
-    }
-    if (saved.https_proxy !== undefined) {
-      process.env.https_proxy = saved.https_proxy;
-    } else {
-      delete process.env.https_proxy;
-    }
-  };
-}
-
-/**
- * Apply proxy configuration to fetch options using Node.js undici dispatcher.
- *
- * Node.js ≥ 20's built-in fetch() uses undici internally.  We pass proxy
- * configuration via the `dispatcher` option instead of mutating global
- * environment variables, avoiding race conditions from concurrent downloads
- * and side effects on other fetch() calls in the same process.
- */
-async function applyProxyToFetch(proxy: ProxyConfig | null): Promise<{
-  fetchOptions: Pick<RequestInit, 'dispatcher'>;
-  restoreEnv?: () => void;
-  /** Dispose the ProxyAgent connection pool when download is complete. */
-  dispose?: () => Promise<void>;
-}> {
-  if (!proxy) return { fetchOptions: {} };
-
-  try {
-    // Node.js ≥ 20 bundles undici internally. Use dynamic import for ESM compatibility.
-    const undici = await import('undici');
-    const ProxyAgent = undici.ProxyAgent;
-
-    let proxyUrl = proxy.url;
-    if (proxy.username || proxy.password) {
-      try {
-        const parsed = new URL(proxy.url);
-        parsed.username = proxy.username || '';
-        parsed.password = proxy.password || '';
-        proxyUrl = parsed.toString();
-      } catch {
-        // If URL parsing fails, use the raw URL
-      }
-    }
-
-    const dispatcher = new ProxyAgent({
-      uri: proxyUrl,
-      keepAliveTimeout: 10_000,
-      keepAliveMaxTimeout: 30_000,
-    });
-
-    return {
-      fetchOptions: { dispatcher: dispatcher as RequestInit['dispatcher'] },
-      dispose: async () => {
-        try {
-          await (dispatcher as { close?: () => Promise<void> }).close?.();
-        } catch {
-          // Best-effort cleanup
-        }
-      },
-    };
-  } catch {
-    // Fallback: undici ProxyAgent not available (e.g., bundled environment).
-    // Use environment variables — Node ≥ 20 undici respects HTTPS_PROXY.
-    // Returns a restore function so the caller can undo the env mutation after download.
-    const restoreEnv = applyProxyEnv(proxy);
-    return { fetchOptions: {}, restoreEnv };
-  }
 }
 
 // ─── Core download function ─────────────────────────────────────────────────
@@ -386,6 +273,7 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   const dest = path.resolve(options.dest ?? defaultModelPath(prec));
   const force = options.force ?? false;
   const log = options.logger ?? ((msg: string) => console.error(msg));
+  const source = resolveTimesFmSource(options);
 
   // Already have a valid cached model?
   if (!force && isModelCachedAtPath(dest, profile.minCachedSize)) {
@@ -402,328 +290,73 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   log(
     `Downloading TimesFM 2.5 200M model (${(profile.expectedZipSize / 1024 / 1024).toFixed(0)} MB)...`,
   );
-  log(`  From: ${url}`);
+  log(`  From: ${url} (${source})`);
   log(`  To:   ${dest}`);
 
-  // Resolve proxy configuration
-  const proxyConfig = resolveProxyConfig(options);
+  const startTime = Date.now();
+  const MB = 1024 * 1024;
 
-  // Apply proxy to fetch via undici dispatcher (preferred) or env vars (fallback)
-  const {
-    fetchOptions: proxyFetchOpts,
-    restoreEnv,
-    dispose,
-  } = await applyProxyToFetch(proxyConfig);
-
-  // Ensure proxy resources and environment mutations are always released,
-  // including HTTP error responses and aborted downloads.
-  try {
-    // Stream download zip
-    const fetchOptions: RequestInit = {
-      redirect: 'follow',
-      headers: { Accept: 'application/octet-stream' },
-      ...proxyFetchOpts,
-    };
-
-    let response: Response;
-    try {
-      response = await fetch(url, fetchOptions);
-    } catch (err) {
-      const baseMessage = err instanceof Error ? err.message : String(err);
-      const cause = err instanceof Error ? err.cause : undefined;
-      const message = cause instanceof Error ? `${baseMessage}: ${cause.message}` : baseMessage;
-      if (proxyConfig && /proxy|ECONNREFUSED|ENOTFOUND|tunnel|407/i.test(message)) {
-        throw new DownloadError(
-          `Failed to connect through proxy (${proxyConfig.url}): ${message}\n` +
-            `Verify proxy configuration and connectivity.` +
-            (proxyConfig.username ? `\nAuthenticating as: ${proxyConfig.username}` : ''),
-          0,
-        );
-      }
-      throw new DownloadError(
-        `Failed to download model: ${message}\n` +
-          `URL: ${url}\n` +
-          `If the model is not available, export it locally:\n` +
-          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
-          `  python scripts/export-onnx.py --output ${dest}`,
-        0,
-      );
-    }
-
-    if (!response.ok) {
-      // Detect proxy authentication failures (HTTP 407) and throw the specific error type
-      if (response.status === 407) {
-        const proxyHint = proxyConfig
-          ? `\nProxy: ${proxyConfig.url}` +
-            (proxyConfig.username ? ` (user: ${proxyConfig.username})` : '')
-          : '';
-        throw new ProxyAuthError(
-          `Proxy authentication required (HTTP 407).${proxyHint}\n` +
-            `Set proxy credentials via environment variables:\n` +
-            `  TIMESFM_PROXY_URL=http://proxy:8080\n` +
-            `  TIMESFM_PROXY_USERNAME=user\n` +
-            `  TIMESFM_PROXY_PASSWORD=pass\n` +
-            `Or pass them as DownloadOptions.proxy.`,
-          response.status,
-        );
-      }
-      const proxyHint = proxyConfig
-        ? `\nProxy was configured (${proxyConfig.url}). Verify proxy credentials and connectivity.`
-        : '';
-      throw new DownloadError(
-        `Failed to download model (HTTP ${response.status}): ${url}\n` +
-          `If the model is not available as a GitHub Release, export it locally:\n` +
-          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
-          `  python scripts/export-onnx.py --output ${dest}` +
-          proxyHint,
-        response.status,
-      );
-    }
-
-    const total = parseInt(response.headers.get('content-length') || '0', 10);
-    const totalMB = total > 0 ? total / 1024 / 1024 : profile.expectedZipSize / 1024 / 1024;
-    const totalBytes = total > 0 ? total : profile.expectedZipSize;
-
-    const reader = response.body?.getReader();
-    if (!reader) throw new DownloadError('No response body — cannot download model', 0);
-
-    const fileStream = createWriteStream(tmpZip);
-    let received = 0;
-    const startTime = Date.now();
-    let lastLogBucket = -1;
-    let lastProgressAt = 0; // throttle onProgress to at most once per 200ms
-    let zipSize = 0;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          received += value.length;
-
-          // Write to stream with backpressure handling.
-          // Register a single error handler on the stream (not per-chunk)
-          // to avoid listener accumulation that would cause memory leaks
-          // and MaxListenersExceededWarning over large downloads.
-          const writeOk = fileStream.write(value);
-          if (!writeOk) {
-            await new Promise<void>((resolve, reject) => {
-              fileStream.once('drain', () => {
-                fileStream.removeAllListeners('error');
-                resolve();
-              });
-              fileStream.once('error', (err) => {
-                fileStream.removeAllListeners('drain');
-                reject(err);
-              });
-            });
-          }
-
-          const receivedMB = received / 1024 / 1024;
-          const elapsed = (Date.now() - startTime) / 1000;
-          const speed = receivedMB / Math.max(elapsed, 1e-3);
-
-          if (options.onProgress) {
-            // Throttle: call at most once per 200ms.  Each chunk is ~64KB and
-            // an 885 MB download produces ~14,000 chunks — calling onProgress
-            // on every chunk would flood the event loop with 10,000+ callbacks.
-            const now = Date.now();
-            if (now - lastProgressAt >= 200) {
-              lastProgressAt = now;
-              options.onProgress(receivedMB, totalMB, speed);
-            }
-          }
-
-          const logBucket = Math.floor(receivedMB / 50);
-          if (logBucket !== lastLogBucket) {
-            lastLogBucket = logBucket;
-            const pct = total > 0 ? ((received / totalBytes) * 100).toFixed(0) : '?';
-            log(
-              `  ${receivedMB.toFixed(0)} / ${totalMB.toFixed(0)} MB (${pct}%) @ ${speed.toFixed(1)} MB/s`,
-            );
-          }
-        }
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        fileStream.end(() => resolve());
-        fileStream.once('error', reject);
-      });
-
-      // Final progress callback — always fires at 100% regardless of throttle
-      if (options.onProgress) {
-        const finalMB = received / 1024 / 1024;
-        const finalElapsed = (Date.now() - startTime) / 1000;
-        options.onProgress(finalMB, totalMB, finalMB / Math.max(finalElapsed, 1e-3));
-      }
-
-      // Verify zip size
-      zipSize = fs.statSync(tmpZip).size;
-      if (total > 0 && zipSize !== total) {
-        throw new DownloadError(
-          `Download incomplete: expected ${total} bytes, got ${zipSize} bytes.`,
-          0,
-        );
-      }
-
-      // Extract zip → cacheDir (gives timesfm-2.5.onnx + model-descriptor.json)
-      log('  Extracting...');
-      await extractZip(tmpZip, cacheDir);
-    } catch (err) {
-      fileStream.on('error', () => {
-        /* ignore stream errors during cleanup */
-      });
-      fileStream.destroy();
-      await finished(fileStream).catch(() => {
-        /* expected ERR_STREAM_PREMATURE_CLOSE after destroy */
-      });
-      fs.rmSync(tmpZip, { force: true });
-      throw err;
-    }
-
-    // Read descriptor for SHA verification
-    let expectedSha256: string | null = null;
-    const descriptorPath = path.join(cacheDir, DESCRIPTOR_FILENAME);
-    try {
-      const desc = JSON.parse(fs.readFileSync(descriptorPath, 'utf-8'));
-      expectedSha256 = desc?.onnx?.sha256 ?? null;
-    } catch {
-      // Descriptor missing — skip checksum verification
-    }
-
-    // Verify SHA-256 of extracted ONNX (async streaming for large files)
-    if (expectedSha256) {
-      const actualSha256 = await sha256File(dest);
-      if (actualSha256 !== expectedSha256) {
-        cleanupPartial(cacheDir, profile);
-        throw new ChecksumMismatchError(
-          `Checksum mismatch!\n  Expected: ${expectedSha256}\n  Got:      ${actualSha256}`,
-        );
-      }
-    }
-
-    // Clean up zip
-    fs.rmSync(tmpZip, { force: true });
-
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    log(
-      `  Downloaded & extracted ${(zipSize / 1024 / 1024).toFixed(0)} MB in ${elapsed}s → ${dest}`,
-    );
-    return dest;
-  } finally {
-    restoreEnv?.();
-    await dispose?.();
-  }
-}
-
-// ─── Cross-platform Zip Extraction ──────────────────────────────────────────
-
-/**
- * Extract a zip file to a target directory.
- *
- * Tries multiple extraction backends in platform-aware order:
- *   - Windows: PowerShell Expand-Archive → 7z → unzip
- *   - Unix (Linux / macOS / BSD): unzip → 7z
- *
- * If all backends fail, a descriptive error with platform-specific
- * installation instructions is thrown.
- */
-async function extractZip(zipPath: string, outDir: string): Promise<void> {
-  // Platform-aware backend ordering: try the native backend first to
-  // avoid wasted spawn attempts on incompatible platforms.
-  const platform = process.platform;
-  let backends: Array<() => Promise<void>>;
-
-  if (platform === 'win32') {
-    backends = [
-      () => {
-        const escapedZip = zipPath.replace(/'/g, "''");
-        const escapedDir = outDir.replace(/'/g, "''");
-        const psCmd = `Expand-Archive -Path '${escapedZip}' -DestinationPath '${escapedDir}' -Force`;
-        return spawnExtractor('powershell', ['-NoProfile', '-Command', psCmd]);
-      },
-      () => spawnExtractor('7z', ['x', `-o${outDir}`, '-y', zipPath]),
-      () => spawnExtractor('unzip', ['-o', zipPath, '-d', outDir]),
-    ];
-  } else {
-    backends = [
-      () => spawnExtractor('unzip', ['-o', zipPath, '-d', outDir]),
-      () => spawnExtractor('7z', ['x', `-o${outDir}`, '-y', zipPath]),
-    ];
-  }
-
-  const errors: string[] = [];
-
-  for (const backend of backends) {
-    try {
-      await backend();
-      return; // success — done
-    } catch (err) {
-      errors.push((err as Error).message);
-    }
-  }
-
-  // All backends failed — provide helpful error
-  const installHint =
-    platform === 'win32'
-      ? 'Install 7-Zip: winget install 7zip.7zip'
-      : platform === 'darwin'
-        ? 'Install unzip: brew install unzip'
-        : 'Install unzip: apt-get install unzip  or  yum install unzip';
-
-  throw new DownloadError(
-    `Failed to extract model zip. Tried ${backends.length} backend(s) — all failed:\n` +
-      errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n') +
-      `\n\nPlatform-specific fix: ${installHint}` +
-      `\n\nAlternatively, extract manually:\n` +
-      `  unzip ${zipPath} -d ${outDir}`,
-    0,
-  );
-}
-
-/** Spawn a subprocess for extraction, reject on non-zero exit. */
-function spawnExtractor(command: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      timeout: 120_000, // 2 min timeout for large zip extraction
-    });
-    let stderr = '';
-    proc.stderr?.on('data', (d: Buffer) => {
-      stderr += d.toString();
-    });
-    proc.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'ENOENT') {
-        reject(new Error(`"${command}" not found on PATH`));
-      } else {
-        reject(new Error(`${command}: ${err.message}`));
-      }
-    });
-    proc.on('close', (code: number) => {
-      if (code === 0) resolve();
-      else reject(new Error(`${command} exited with code ${code}: ${stderr.slice(0, 200)}`));
-    });
+  const { receivedBytes } = await downloadFile({
+    url,
+    tempPath: tmpZip,
+    messages: buildDownloadMessages(dest),
+    label: 'TimesFM model',
+    proxy: resolveProxyConfig({ proxy: options.proxy, url }),
+    headers: { Accept: 'application/octet-stream' },
+    verifyContentLength: true,
+    fallbackTotalBytes: profile.expectedZipSize,
+    maxAttempts: 1,
+    logEveryBytes: 50 * MB,
+    onProgress: options.onProgress
+      ? (received, total, speed) =>
+          options.onProgress!(received / MB, (total ?? profile.expectedZipSize) / MB, speed / MB)
+      : undefined,
+    formatProgressLog: (received, total, speed) => {
+      const receivedMB = received / MB;
+      const totalMB = total / MB;
+      const pct = ((received / total) * 100).toFixed(0);
+      return `  ${receivedMB.toFixed(0)} / ${totalMB.toFixed(0)} MB (${pct}%) @ ${(speed / MB).toFixed(1)} MB/s`;
+    },
+    log,
   });
-}
 
-// ─── SHA-256 ────────────────────────────────────────────────────────────────
+  // Extract zip → cacheDir (gives timesfm-2.5.onnx + model-descriptor.json)
+  log('  Extracting...');
+  try {
+    await extractZip(tmpZip, cacheDir);
+  } catch (err) {
+    fs.rmSync(tmpZip, { force: true });
+    throw err;
+  }
 
-/**
- * Compute SHA-256 of a file using a streaming pipeline.
- *
- * Streams in 64 KiB chunks so hashing a 885 MB ONNX model never blocks the
- * event loop or allocates a full-file buffer in memory.
- *
- * Exported for unit testing; not part of the package's public API.
- *
- * @internal
- */
-export async function sha256File(filePath: string): Promise<string> {
-  const { createReadStream } = await import('node:fs');
-  const { pipeline } = await import('node:stream/promises');
-  const hasher = createHash('sha256');
-  await pipeline(createReadStream(filePath, { highWaterMark: 64 * 1024 }), hasher);
-  return hasher.digest('hex');
+  // Read descriptor for SHA verification
+  let expectedSha256: string | null = null;
+  const descriptorPath = path.join(cacheDir, DESCRIPTOR_FILENAME);
+  try {
+    const desc = JSON.parse(fs.readFileSync(descriptorPath, 'utf-8'));
+    expectedSha256 = desc?.onnx?.sha256 ?? null;
+  } catch {
+    // Descriptor missing — skip checksum verification
+  }
+
+  // Verify SHA-256 of extracted ONNX (async streaming for large files)
+  if (expectedSha256) {
+    const actualSha256 = await sha256File(dest);
+    if (actualSha256 !== expectedSha256) {
+      cleanupPartial(cacheDir, profile);
+      throw new ChecksumMismatchError(
+        `Checksum mismatch!\n  Expected: ${expectedSha256}\n  Got:      ${actualSha256}`,
+      );
+    }
+    recordVerifiedFile(dest, actualSha256);
+  }
+
+  // Clean up zip
+  fs.rmSync(tmpZip, { force: true });
+
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+  log(`  Downloaded & extracted ${(receivedBytes / MB).toFixed(0)} MB in ${elapsed}s → ${dest}`);
+  return dest;
 }
 
 /** Clean up partial extraction artifacts. */
@@ -738,11 +371,18 @@ function cleanupPartial(cacheDir: string, profile: PrecisionProfile): void {
 /**
  * Check if a valid model exists at the given path.
  * Uses the expected model size (885 MB ± tolerance) rather than
- * a loose 100 MB heuristic.
+ * a loose 100 MB heuristic.  When an integrity sidecar exists, it must
+ * describe the current file size and mtime (detects post-download edits).
  */
 function isModelCachedAtPath(p: string, minSize: number): boolean {
   try {
-    return fs.statSync(p).size >= minSize;
+    const stat = fs.statSync(p);
+    if (stat.size < minSize) return false;
+    const sidecar = readIntegrityRecordSync(p);
+    if (sidecar && (sidecar.size !== stat.size || sidecar.mtimeMs !== stat.mtimeMs)) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }

@@ -60,12 +60,12 @@ const model = await TimesFMModel.fromPretrained({
 
 ## Exports
 
-| Export                                                                                         | Description                                                              |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `TimesFMNodeEngine`, `createDefaultEngine`                                                     | `IInferenceEngine` implementation backed by `onnxruntime-node`           |
-| `Chronos2Forecaster`, `createChronos2Forecaster`, `loadChronos2Session`, `wrapOrtSession`      | Native multivariate Chronos-2 ONNX backend                               |
-| `downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_DEFAULT_MODEL_URL/SHA256/BYTES` | Streaming verified downloader, SHA-256 + byte checks, atomic cache reuse |
-| `*` from `@agentix-e/timesfm-core`                                                             | Full core API (model, XReg, hierarchical, multivariate, benchmarks)      |
+| Export                                                                                                                                                                              | Description                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `TimesFMNodeEngine`, `createDefaultEngine`                                                                                                                                          | `IInferenceEngine` implementation backed by `onnxruntime-node`                                                   |
+| `Chronos2Forecaster`, `createChronos2Forecaster`, `loadChronos2Session`, `wrapOrtSession`                                                                                           | Native multivariate Chronos-2 ONNX backend                                                                       |
+| `downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_DEFAULT_MODEL_URL`, `CHRONOS2_GITHUB_RELEASE_URL`, `CHRONOS2_HUGGINGFACE_URL`, `CHRONOS2_DEFAULT_MODEL_SHA256/BYTES` | Shared-engine verified downloader with source selection, release-zip extraction, proxy support and sidecar cache |
+| `*` from `@agentix-e/timesfm-core`                                                                                                                                                  | Full core API (model, XReg, hierarchical, multivariate, benchmarks)                                              |
 
 The `@agentix-e/timesfm-node/benchmarks` subpath re-exports the benchmark protocol
 adapters and runner.
@@ -100,10 +100,36 @@ pnpm download:chronos2-model                      # verify cached file or downlo
 pnpm download:chronos2-model --output ./models/chronos-2.onnx --force
 ```
 
-The downloader streams to a `.partial` file, verifies SHA-256
-(`753116fbb02e99278650fa685bd419529cda0e446961f836014f1ac9588b9627`) and byte length
-(`478,545,310`), atomically renames on success, retries transient HTTP/network errors,
-and re-downloads corrupted caches. CI caches the verified model across runs.
+The downloader uses the shared engine from `@agentix-e/timesfm-core` and supports
+explicit source selection:
+
+| Source        | Behaviour                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `auto`        | GitHub Release asset `chronos2-latest/chronos-2-onnx.zip`, falling back to Hugging Face on transport errors (default) |
+| `github`      | GitHub Release zip only                                                                                               |
+| `huggingface` | Raw ONNX from `OpenSTEF/chronos-2-onnx`                                                                               |
+| `custom`      | Explicit `url` (zip or raw ONNX; required)                                                                            |
+
+Select the source with `source`, `--source`, or `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`.
+Release zips contain `chronos-2.onnx` and `chronos-2-descriptor.json`; the
+extracted graph is verified against the descriptor and the pinned SHA-256
+(`753116fbb02e99278650fa685bd419529cda0e446961f836014f1ac9588b9627`) plus byte length
+(`478,545,310`). Downloads stream to a `.partial` file and are atomically
+renamed on success; transient HTTP/network errors retry while checksum
+mismatches fail fast. Cached files are verified via an integrity sidecar
+(`chronos-2.onnx.integrity.json`) to avoid re-hashing 478 MB on every call, and
+corrupted caches are re-downloaded. Corporate proxies use the shared cascade
+(`proxy` option → `TIMESFM_PROXY_*` → `HTTPS_PROXY` with `NO_PROXY`). CI caches
+the verified model across runs.
+
+From the main CLI:
+
+```bash
+npx timesfm chronos2 setup                         # auto (GitHub Release → HF fallback)
+npx timesfm chronos2 setup --source huggingface
+npx timesfm chronos2 setup --source custom --url https://mirror.internal/chronos-2-onnx.zip
+npx timesfm chronos2 setup --proxy-url http://proxy.company.com:8080
+```
 
 ## Execution Providers
 

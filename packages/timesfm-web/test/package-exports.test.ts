@@ -13,6 +13,8 @@ describe('@agentix-e/timesfm-web exports', () => {
     expect(typeof root.forecastJoint).toBe('function');
     expect(typeof root.giftEvalMetrics).toBe('function');
     expect(typeof root.evaluateSuite).toBe('function');
+    expect(typeof root.downloadFile).toBe('function');
+    expect(typeof root.resolveProxyConfig).toBe('function');
   });
 
   it('exposes the benchmarks subpath entry', () => {

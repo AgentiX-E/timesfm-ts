@@ -1,0 +1,225 @@
+name: Chronos-2 Model Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force re-release even if the current revision is already published'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hf_sha: ${{ steps.detect.outputs.hf_sha }}
+      hf_revision: ${{ steps.detect.outputs.hf_revision }}
+      should_release: ${{ steps.detect.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - name: Detect Chronos-2 revision
+        id: detect
+        env:
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import sys
+          import requests
+
+          info = requests.get(
+              'https://huggingface.co/api/models/OpenSTEF/chronos-2-onnx', timeout=20
+          ).json()
+          sha = info['sha']
+          with open('models/chronos-2-descriptor.json') as f:
+              descriptor = json.load(f)
+          revision = descriptor['model']['hf_revision']
+          matches = sha.startswith(revision)
+          force = os.environ.get('FORCE', 'false') == 'true'
+          should = False
+          if not matches:
+              print(
+                  f'::warning::OpenSTEF/chronos-2-onnx revision changed ({sha[:12]} != {revision}); '
+                  'update models/chronos-2-descriptor.json and CHRONOS2_DEFAULT_MODEL_SHA256 before releasing',
+                  file=sys.stderr,
+              )
+          else:
+              tag = f'chronos2-{revision}'
+              headers = {
+                  'Authorization': f"Bearer {os.environ['GH_TOKEN']}",
+                  'Accept': 'application/vnd.github+json',
+              }
+              resp = requests.get(
+                  f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{tag}",
+                  headers=headers,
+                  timeout=20,
+              )
+              exists = resp.status_code == 200
+              should = force or not exists
+              if exists and not force:
+                  print(f'Release {tag} already exists — skipping (use force=true to refresh)')
+          print(f'hf_sha={sha}')
+          print(f'hf_revision={revision}')
+          print(f'should_release={"true" if should else "false"}')
+          PY
+
+  package:
+    needs: check
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download pinned Chronos-2 ONNX export
+        env:
+          HF_SHA: ${{ needs.check.outputs.hf_sha }}
+        run: |
+          curl -fL --retry 5 --retry-delay 5 \
+            -o models/chronos-2.onnx \
+            "https://huggingface.co/OpenSTEF/chronos-2-onnx/resolve/${HF_SHA}/chronos-2.onnx"
+      - name: Verify checksum and size against pinned descriptor
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+
+          with open('models/chronos-2-descriptor.json') as f:
+              onnx = json.load(f)['onnx']
+          path = 'models/chronos-2.onnx'
+          size = os.path.getsize(path)
+          if size != onnx['size_bytes']:
+              sys.exit(f"size mismatch: expected {onnx['size_bytes']}, got {size}")
+          digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+          if digest != onnx['sha256']:
+              sys.exit(f"sha256 mismatch: expected {onnx['sha256']}, got {digest}")
+          print(f"Verified {size} bytes / sha256 {digest}")
+
+          source = open('packages/timesfm-node/src/chronos2-downloader.ts').read()
+          formatted_size = f"{onnx['size_bytes']:,}".replace(',', '_')
+          if onnx['sha256'] not in source or formatted_size not in source:
+              sys.exit('chronos2-downloader.ts pins are out of sync with models/chronos-2-descriptor.json')
+          PY
+      - name: Package release zip
+        id: package
+        run: |
+          mkdir -p release-assets
+          staging="$(mktemp -d)"
+          cp models/chronos-2.onnx "${staging}/chronos-2.onnx"
+          cp models/chronos-2-descriptor.json "${staging}/chronos-2-descriptor.json"
+          (cd "${staging}" && zip -q -9 chronos-2-onnx.zip chronos-2.onnx chronos-2-descriptor.json)
+          cp "${staging}/chronos-2-onnx.zip" release-assets/chronos-2-onnx.zip
+          rm -rf "${staging}"
+          ls -lh release-assets/chronos-2-onnx.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chronos2-model-zip
+          path: release-assets/chronos-2-onnx.zip
+          retention-days: 1
+
+  validate:
+    needs: [check, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - uses: actions/download-artifact@v8
+        with:
+          name: chronos2-model-zip
+          path: release-assets/
+      - name: Extract model zip
+        run: |
+          unzip -o release-assets/chronos-2-onnx.zip -d models/
+          ls -lh models/chronos-2.onnx models/chronos-2-descriptor.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Verify downloader accepts the packaged release
+        run: |
+          pnpm exec vitest run packages/timesfm-node/test/chronos2-integration.test.ts
+        env:
+          TIMESFM_CHRONOS2_MODEL: models/chronos-2.onnx
+
+  release:
+    needs: [check, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: chronos2-model-zip
+          path: release-assets/
+      - name: Create GitHub Release
+        run: |
+          HF_REVISION="${{ needs.check.outputs.hf_revision }}"
+          HF_SHA="${{ needs.check.outputs.hf_sha }}"
+          RELEASE_TAG="chronos2-${HF_REVISION}"
+          SIZE_BYTES="$(stat -c%s release-assets/chronos-2-onnx.zip)"
+          SHA256="$(sha256sum release-assets/chronos-2-onnx.zip | cut -d' ' -f1)"
+
+          gh release create "${RELEASE_TAG}" \
+            release-assets/chronos-2-onnx.zip \
+            --title "Chronos-2 ONNX Model (rev ${HF_REVISION})" \
+            --notes "Pre-exported Chronos-2 ONNX model packaged for timesfm-ts.
+
+          **Source:** \`OpenSTEF/chronos-2-onnx\` @ \`${HF_SHA}\`
+          **Zip size:** ${SIZE_BYTES} bytes
+          **Zip SHA-256:** \`${SHA256}\`
+
+          ### Asset
+          - \`chronos-2-onnx.zip\` — Contains \`chronos-2.onnx\` + \`chronos-2-descriptor.json\`
+
+          ### Usage
+          \`\`\`bash
+          npx @agentix-e/timesfm-cli chronos2 setup
+          \`\`\`"
+
+          if gh release view chronos2-latest &>/dev/null; then
+            gh release upload chronos2-latest release-assets/chronos-2-onnx.zip --clobber
+            gh api \
+              --method PATCH \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/releases/tags/chronos2-latest" \
+              -f tag_name='chronos2-latest' \
+              -f name='Chronos-2 ONNX — Latest' \
+              -f body="Rolling pointer to the latest validated Chronos-2 ONNX package.
+
+          **Current revision:** \`${HF_REVISION}\`
+          **Model tag:** \`${RELEASE_TAG}\`
+
+          Auto-downloaded by \`downloadChronos2Model()\` / \`timesfm chronos2 setup\`." \
+              -f prerelease=false
+          else
+            gh release create chronos2-latest \
+              release-assets/chronos-2-onnx.zip \
+              --title "Chronos-2 ONNX — Latest" \
+              --notes "Rolling pointer to the latest validated Chronos-2 ONNX package.
+
+          **Current revision:** \`${HF_REVISION}\`
+          **Model tag:** \`${RELEASE_TAG}\`
+
+          Auto-downloaded by \`downloadChronos2Model()\` / \`timesfm chronos2 setup\`." \
+              --latest=false
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

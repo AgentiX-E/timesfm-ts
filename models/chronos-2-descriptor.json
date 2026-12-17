@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "model": {
+    "family": "chronos-2",
+    "source": "OpenSTEF/chronos-2-onnx",
+    "hf_revision": "aaef5a553dbb",
+    "exported_at": "2026-12-18T00:00:00Z"
+  },
+  "onnx": {
+    "file": "chronos-2.onnx",
+    "input_names": [
+      "context",
+      "group_ids",
+      "attention_mask",
+      "future_covariates",
+      "future_covariates_mask"
+    ],
+    "output_name": "quantile_preds",
+    "native_quantiles": [
+      0.01,
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.35,
+      0.4,
+      0.45,
+      0.5,
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8,
+      0.85,
+      0.9,
+      0.95,
+      0.99
+    ],
+    "context_length": 5760,
+    "output_patch_size": 16,
+    "max_horizon_patches": 84,
+    "precision": "fp32",
+    "sha256": "753116fbb02e99278650fa685bd419529cda0e446961f836014f1ac9588b9627",
+    "size_bytes": 478545310
+  }
+}

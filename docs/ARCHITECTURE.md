@@ -149,15 +149,20 @@ ONNX-free, enabling:
 For implementing custom inference backends (React Native, Deno Deploy, etc.),
 see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
-### 6. Model Downloader
+### 6. Model Downloader (shared engine + TimesFM adapter)
 
-**File**: `packages/timesfm-core/src/model-downloader.ts`
+**Files**: `packages/timesfm-core/src/downloader.ts` (shared engine),
+`packages/timesfm-core/src/model-downloader.ts` (TimesFM 2.5 adapter),
+`packages/timesfm-node/src/chronos2-downloader.ts` (Chronos-2 adapter)
 
-- **Streaming download**: Uses Node.js `fetch` reader → file `writeStream` (no 885 MB heap buffer)
-- **Proxy support**: Environment variables (`TIMESFM_PROXY_URL/USERNAME/PASSWORD`, `HTTPS_PROXY`) or programmatic `DownloadOptions.proxy` with username/password. Uses undici `ProxyAgent` for clean proxy handling without global environment mutations
-- **SHA-256 integrity**: Hashes the extracted ONNX file after download for verification
-- **Cache management**: Platform-aware cache directory (`XDG_CACHE_HOME`)
-- **Cross-platform extraction**: Tries `unzip`, `7z`, and PowerShell `Expand-Archive` backends
+Both models use one transport engine:
+
+- **Streaming download**: Node.js `fetch` reader → file `writeStream` (no 885 MB heap buffer); supports pluggable model-specific error builders, retry budgets and progress throttling
+- **Proxy support**: 3-tier cascade (`proxy` option → `TIMESFM_PROXY_*` including `PASSWORD_FILE` → `HTTPS_PROXY`/`HTTP_PROXY` with `NO_PROXY` exclusions). Uses undici `ProxyAgent` when available, with an env-var fallback that restores state after the call
+- **Integrity**: SHA-256 (streamed during download or over the extracted ONNX) + optional exact byte length; integrity sidecar (`*.integrity.json`) caches verified checksum + size + mtime so 478–928 MB models are not re-hashed on every invocation
+- **Cache management**: Platform-aware cache directory (`XDG_CACHE_HOME` → `~/.cache/timesfm-ts`), atomic `.partial` writes and rename for raw downloads
+- **Cross-platform extraction**: Tries `unzip`, `7z`, and PowerShell `Expand-Archive` backends for release zips
+- **Source selection**: `github` / `huggingface` / `custom` / `auto` via option, CLI flag or environment variable (`TIMESFM_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`)
 - **Error hierarchy**: `ProxyAuthError` (HTTP 407), `DownloadError`, `ChecksumMismatchError`
 
 ### 7. XReg Engine
@@ -253,12 +258,19 @@ to the 16-step output patch size. The forecaster validates the graph contract,
 interpolates standard q10..q90 from the 21 native quantiles, integrates the
 mean, enforces monotone quantiles and wraps session errors in `InferenceError`.
 
-`chronos2-downloader.ts` streams the external graph to a `.partial` file while
-computing SHA-256, verifies checksum and exact byte count, atomically renames
-on success, reuses verified cached files, re-downloads corrupted caches, and
-retries transient HTTP/network failures (checksum mismatches fail fast).
-`scripts/download-chronos2-model.mts` (`pnpm download:chronos2-model`) exposes
-the same flow on the command line, and CI caches the verified file.
+`chronos2-downloader.ts` builds on the shared engine in
+`packages/timesfm-core/src/downloader.ts`. The default `auto` source fetches the
+verified GitHub Release asset `chronos2-latest/chronos-2-onnx.zip` and falls back
+to the upstream `OpenSTEF/chronos-2-onnx` ONNX file on transport errors; `github`,
+`huggingface` and `custom` (explicit URL) are also selectable via option, CLI flag
+or `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. Release zips contain `chronos-2.onnx` and
+`chronos-2-descriptor.json`; the extracted graph is verified against the
+descriptor and the pinned SHA-256 + byte count (checksum mismatches fail fast),
+then atomically renamed into place. Verified caches are tracked with an integrity
+sidecar and re-downloaded when tampered with. `scripts/download-chronos2-model.mts`
+(`pnpm download:chronos2-model`) and `timesfm chronos2 setup` expose the same flow
+on the command line; `.github/workflows/chronos2-model-release.yml` packages and
+publishes the release asset, and CI caches the verified file.
 
 ---
 

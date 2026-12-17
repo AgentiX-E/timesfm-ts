@@ -30,9 +30,9 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 
 ## Package Layout (4 packages)
 - `@agentix-e/timesfm-core` — pure TypeScript core: model, IInferenceEngine abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark protocol adapters. Subpaths: `./xreg`, `./hierarchical`, `./multivariate`, `./benchmarks`; all also re-exported from the root entry.
-- `@agentix-e/timesfm-node` — Node.js ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader (`downloadChronos2Model`, `defaultChronos2ModelPath`); re-exports all core APIs; `./benchmarks` subpath.
+- `@agentix-e/timesfm-node` — Node.js ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader (`downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_GITHUB_RELEASE_URL`/`CHRONOS2_HUGGINGFACE_URL`, source selection); re-exports all core APIs; `./benchmarks` subpath.
 - `@agentix-e/timesfm-web` — Browser engine (`onnxruntime-web`: WASM/WebGPU/WebGL); re-exports all core APIs; `./benchmarks` subpath.
-- `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`forecast`/`info`, CSV I/O).
+- `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`chronos2 setup`/`forecast`/`info`, CSV I/O).
 
 ## Key Features
 - Zero-shot forecasting — no training required
@@ -43,11 +43,11 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Hierarchical reconciliation — bottom-up, OLS, WLS, MinT
 - Joint multivariate forecasting — residual copula/Ridge VAR dependence layer with determinism, serialization, aggregate quantiles, event probabilities and proper scoring (Energy Score, Variogram Score, coverage), plus optional native Chronos-2 ONNX backend with joint attention and known-future covariates
 - Benchmark protocol adapters — fev-bench, GIFT-Eval (15-column result CSV) and ProbTS loaders, metrics, strictly causal episode runner and bootstrap suite summaries
-- Chronos-2 model downloader — streaming download, SHA-256 + byte verification, atomic cache reuse, retries, retry-safe partial files
+- Unified download engine (`@agentix-e/timesfm-core`) — TimesFM and Chronos-2 downloaders share proxy cascade, streaming, retries, progress, SHA-256 + byte verification, release-zip extraction and integrity sidecar cache; select sources via `source` option, `--source` CLI flag or `TIMESFM_DOWNLOAD_SOURCE` / `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. Chronos-2 defaults to `auto`: GitHub Release zip (`chronos2-latest/chronos-2-onnx.zip`) with Hugging Face fallback; `github`, `huggingface` and `custom` (URL) also supported. TimesFM supports `github` (default) and `custom` (URL).
 - Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
 - Browser inference — WASM, WebGPU, WebGL backends
-- Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY) with password file
-- CLI tool — timesfm setup/forecast/info with CSV I/O
+- Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY with NO_PROXY) shared by both model downloaders, with password file
+- CLI tool — timesfm setup/chronos2 setup/forecast/info with CSV I/O
 - OIDC npm provenance — verifiable build attestations
 
 ## Documentation

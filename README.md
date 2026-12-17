@@ -49,7 +49,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 
 Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
 
-> **Layered strategy**: npm packages contain only code (~150 KB), models (885 MB zip / ~928 MB ONNX) are downloaded on-demand via GitHub Releases.
+> **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback) and downloaded on demand through one shared download engine.
 
 ## Quick Start
 
@@ -156,16 +156,45 @@ const result = await forecaster.forecast({
 await forecaster.dispose();
 ```
 
-To download the Chronos-2 ONNX graph with streaming SHA-256 verification and atomic cache reuse:
+The Chronos-2 graph is distributed like TimesFM — as a verified GitHub Release
+asset (`chronos2-latest/chronos-2-onnx.zip`, containing `chronos-2.onnx` plus
+`chronos-2-descriptor.json`) — with the upstream Hugging Face ONNX export
+available as an alternative source. Both downloaders share the same engine
+(`@agentix-e/timesfm-core`): streaming downloads, proxy support, retries,
+progress, SHA-256 + byte verification, atomic writes and an integrity sidecar
+cache.
+
+Choose the source via option, environment variable or CLI flag:
+
+| Source        | TimesFM 2.5 (`source` / `TIMESFM_DOWNLOAD_SOURCE`) | Chronos-2 (`source` / `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`) |
+| ------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `github`      | GitHub Release zip (default)                       | GitHub Release zip (`auto` primary)                       |
+| `huggingface` | not published — use `github` or `custom`           | raw ONNX from `OpenSTEF/chronos-2-onnx`                   |
+| `custom`      | explicit `url` mirror (required)                   | explicit `url` (zip or raw ONNX, required)                |
+| `auto`        | alias for `github`                                 | GitHub Release with Hugging Face fallback (default)       |
 
 ```bash
-pnpm download:chronos2-model          # ~/.cache/timesfm-ts/chronos-2.onnx
-pnpm download:chronos2-model --force  # re-download and verify again
+npx timesfm chronos2 setup                                  # default: auto (GitHub → HF fallback)
+npx timesfm chronos2 setup --source huggingface             # upstream ONNX file
+npx timesfm chronos2 setup --source custom --url https://mirror.internal/chronos-2-onnx.zip
+pnpm download:chronos2-model --source auto --output ./models/chronos-2.onnx
+pnpm download:chronos2-model --force                        # re-download and verify again
 ```
 
 ```typescript
 import { downloadChronos2Model, defaultChronos2ModelPath } from '@agentix-e/timesfm-node';
-const modelPath = await downloadChronos2Model({ outputPath: defaultChronos2ModelPath() });
+const modelPath = await downloadChronos2Model({
+  outputPath: defaultChronos2ModelPath(), // ~/.cache/timesfm-ts/chronos-2.onnx
+  source: 'auto', // 'github' | 'huggingface' | 'custom'
+  onProgress: (received, total) => console.log(`${received}/${total}`),
+});
+```
+
+The TimesFM downloader exposes the same selector:
+
+```bash
+npx timesfm setup                                          # GitHub Release (default)
+TIMESFM_DOWNLOAD_SOURCE=custom npx timesfm setup --url https://mirror.internal/timesfm-onnx-2.5.zip
 ```
 
 See [docs/adr/0001-multivariate-forecasting.md](docs/adr/0001-multivariate-forecasting.md),
@@ -271,6 +300,8 @@ timesfm-ts/
 │   │   │   ├── config.ts           # Configuration management
 │   │   │   ├── preprocessor.ts     # Data preprocessing
 │   │   │   ├── postprocessor.ts    # Output postprocessing
+│   │   │   ├── downloader.ts       # Shared download engine (proxy, retries, hashing, zip)
+│   │   │   ├── model-downloader.ts # TimesFM downloader + source selection + cache
 │   │   │   ├── inference/decode-loop.ts
 │   │   │   ├── utils/              # NaN handling, RevIN, stats, tensor ops
 │   │   │   ├── xreg/               # XReg engine + OneHotEncoder (subpath ./xreg)
@@ -300,7 +331,7 @@ timesfm-ts/
 ├── docs/                           # Guides, architecture, ADRs
 ├── scripts/                        # Pipeline, export, benchmark, download scripts
 ├── .github/workflows/              # CI/CD automation
-└── models/                         # ONNX models (gitignored)
+└── models/                         # Model descriptors + local ONNX models (onnx gitignored)
 ```
 
 ## Development
@@ -322,7 +353,8 @@ pnpm run benchmark
 pnpm run benchmark:multivariate
 
 # Download & verify the optional Chronos-2 ONNX graph
-pnpm run download:chronos2-model
+# (source selector: auto | github | huggingface | custom)
+pnpm run download:chronos2-model -- --source auto
 
 # Check HF latest version
 pnpm run check:latest
@@ -341,7 +373,7 @@ pnpm run check:latest
 ## Known Limitations
 
 - **Joint multivariate forecasting is a layer/backend, not part of TimesFM 2.5**: the base model forecasts each series independently. Use `forecastJoint` / `calibrateDependence` from `@agentix-e/timesfm-core` (also re-exported by `timesfm-node` and `timesfm-web`) for a residual dependence layer (no extra model download; couples marginals via copula/VAR) or supply an external Chronos-2 ONNX graph to `Chronos2Forecaster` in `@agentix-e/timesfm-node` for native cross-series attention and known-future covariates.
-- **Chronos-2 model weights are not bundled**: `downloadChronos2Model` / `pnpm download:chronos2-model` fetch the external graph from its official URL with streaming SHA-256 verification and atomic cache reuse.
+- **Chronos-2 model weights are not bundled**: `downloadChronos2Model` / `timesfm chronos2 setup` / `pnpm download:chronos2-model` fetch the external graph from the verified GitHub Release asset (`chronos2-latest/chronos-2-onnx.zip`) or the upstream Hugging Face export (`source: 'huggingface'`) with shared streaming SHA-256 + byte verification and sidecar-backed cache reuse.
 - **Model version**: Currently supports TimesFM 2.5 200M. Support for TimesFM 1.0 / 2.0 and other checkpoint variants is not yet available.
 - **No fine-tuning API**: The model runs in zero-shot mode. On-device fine-tuning or adapter-based adaptation is planned but not yet implemented.
 - **Browser memory**: The 885 MB model must fit in browser WASM memory (~4 GB limit). WebGPU improves throughput but requires Chrome 113+ / Edge 113+.
@@ -388,6 +420,14 @@ timesfm setup                              # Default: ~/.cache/timesfm-ts/
 timesfm setup -o ./models/my-model.onnx    # Custom path
 timesfm setup -f                           # Force re-download
 timesfm setup --precision int8             # Download INT8 quantized model
+timesfm setup --source github              # GitHub Release asset (default)
+timesfm setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
+
+# Optional Chronos-2 backend model (~478 MB, GitHub Release zip or raw ONNX)
+timesfm chronos2 setup                     # auto: GitHub Release → Hugging Face fallback
+timesfm chronos2 setup --source huggingface
+timesfm chronos2 setup --source custom --url ./local/chronos-2.onnx
+timesfm chronos2 setup -o ./models/chronos-2.onnx -f
 
 # Model info
 timesfm info                               # Show model metadata + system info

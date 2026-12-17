@@ -81,6 +81,13 @@ node scripts/pipeline.js
 
 > See [MODEL-UPDATE.md](MODEL-UPDATE.md) for details.
 
+> **Prebuilt downloads (no Python required)**: `npx timesfm setup` downloads the
+> verified TimesFM 2.5 zip from GitHub Releases; `npx timesfm chronos2 setup`
+> downloads the verified Chronos-2 release zip (with Hugging Face fallback).
+> Both accept `--source` (`github` / `huggingface` / `custom` / `auto` as
+> applicable) and `--url` for mirrors, or the `TIMESFM_DOWNLOAD_SOURCE` /
+> `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE` environment variables.
+
 ### 2.2 Manual Export
 
 ```bash
@@ -426,8 +433,12 @@ Requires an external Chronos-2 ONNX export (Apache-2.0 weights). Download and
 verify it with the built-in downloader:
 
 ```bash
+npx timesfm chronos2 setup                                       # auto: GitHub Release → HF fallback
+npx timesfm chronos2 setup --source huggingface                  # upstream Hugging Face ONNX
+npx timesfm chronos2 setup --source custom --url ./local/chronos-2.onnx
 pnpm download:chronos2-model --output ./models/chronos-2.onnx
-# or programmatically: downloadChronos2Model({ outputPath: './models/chronos-2.onnx' })
+# or programmatically:
+# downloadChronos2Model({ outputPath: './models/chronos-2.onnx', source: 'auto' })
 ```
 
 ```typescript
@@ -489,6 +500,23 @@ const suite = await evaluateSuite(episodes, forecaster, {
 ---
 
 ## 4. CLI Tools
+
+### Downloading Models
+
+```bash
+# TimesFM 2.5 (default source: GitHub Release zip)
+npx @agentix-e/timesfm-cli setup
+npx @agentix-e/timesfm-cli setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
+
+# Chronos-2 (default source: auto = GitHub Release zip → Hugging Face fallback)
+npx @agentix-e/timesfm-cli chronos2 setup
+npx @agentix-e/timesfm-cli chronos2 setup --source huggingface
+npx @agentix-e/timesfm-cli chronos2 setup --source custom --url ./local/chronos-2.onnx
+```
+
+Both commands honour the shared proxy flags (`--proxy-url`, `--proxy-username`,
+`--proxy-password`) and env vars, and the `TIMESFM_DOWNLOAD_SOURCE` /
+`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE` environment variables.
 
 ### Basic Usage
 

@@ -7,6 +7,15 @@
  *   # First time: download model
  *   timesfm setup
  *
+ *   # Choose a download source (config or CLI)
+ *   TIMESFM_DOWNLOAD_SOURCE=github timesfm setup
+ *   timesfm setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
+ *
+ *   # Optional native Chronos-2 backend model (~478 MB)
+ *   timesfm chronos2 setup
+ *   timesfm chronos2 setup --source huggingface
+ *   timesfm chronos2 setup --source custom --url ./local/chronos-2.onnx
+ *
  *   # With proxy (corporate network)
  *   timesfm setup --proxy-url http://proxy.company.com:8080
  *   timesfm setup --proxy-url http://proxy.company.com:8080 --proxy-username user
@@ -27,7 +36,8 @@ import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { csvForecast, type CSVForecastOptions } from './csv-forecast';
-import type { ProxyConfig, DownloadOptions } from '@agentix-e/timesfm-core';
+import type { ProxyConfig, DownloadOptions, TimesFMDownloadSource } from '@agentix-e/timesfm-core';
+import type { Chronos2DownloadSource } from '@agentix-e/timesfm-node';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
@@ -109,6 +119,11 @@ program
   .option('--proxy-username <user>', 'Proxy authentication username')
   .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
   .option('--precision <fp32|int8>', 'Model precision variant (default: fp32)')
+  .option(
+    '--source <github|custom>',
+    'Download source (env: TIMESFM_DOWNLOAD_SOURCE; default: github)',
+  )
+  .option('--url <url>', 'Custom source URL (required for --source custom, or mirror override)')
   .action(async (options: Record<string, unknown>) => {
     try {
       const core = await import('@agentix-e/timesfm-core');
@@ -135,6 +150,8 @@ program
       const dest = await core.downloadModel({
         force: options.force === true,
         dest: options.output as string | undefined,
+        url: options.url as string | undefined,
+        source: options.source as TimesFMDownloadSource | undefined,
         proxy: proxyConfig,
         precision: prec,
       });
@@ -144,6 +161,59 @@ program
         console.log(`Precision:   ${prec}`);
       }
       console.log(`   Run: timesfm forecast --horizon 24 your-data.csv`);
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+// ─── chronos2 — optional native multivariate backend ───────────────────────
+
+const chronos2 = program
+  .command('chronos2')
+  .description('Chronos-2 native multivariate backend utilities');
+
+chronos2
+  .command('setup')
+  .description('Download the Chronos-2 ONNX model (~478 MB)')
+  .option('-f, --force', 'Force re-download even if already cached')
+  .option('-o, --output <path>', 'Custom output path (default: ~/.cache/timesfm-ts/chronos-2.onnx)')
+  .option(
+    '--source <auto|github|huggingface|custom>',
+    'Download source (env: TIMESFM_CHRONOS2_DOWNLOAD_SOURCE; default: auto)',
+  )
+  .option('--url <url>', 'Custom source URL (zip or raw ONNX; required for --source custom)')
+  .option('--proxy-url <url>', 'Proxy URL for downloading through corporate firewall')
+  .option('--proxy-username <user>', 'Proxy authentication username')
+  .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
+  .action(async (options: Record<string, unknown>) => {
+    try {
+      const node = await import('@agentix-e/timesfm-node');
+
+      const proxyUrl = (options.proxyUrl as string) || process.env.TIMESFM_PROXY_URL || undefined;
+      const proxyUsername =
+        (options.proxyUsername as string) || process.env.TIMESFM_PROXY_USERNAME || undefined;
+      const proxyPassword =
+        (options.proxyPassword as string) || process.env.TIMESFM_PROXY_PASSWORD || undefined;
+      const proxyConfig = proxyUrl
+        ? { url: proxyUrl, username: proxyUsername, password: proxyPassword }
+        : undefined;
+
+      const dest = await node.downloadChronos2Model({
+        outputPath: options.output as string | undefined,
+        force: options.force === true,
+        source: options.source as Chronos2DownloadSource | undefined,
+        url: options.url as string | undefined,
+        proxy: proxyConfig,
+        onProgress: (received, total) => {
+          if (total === null || total <= 0) return;
+          const percent = Math.floor((received / total) * 100);
+          if (percent % 10 === 0) {
+            console.log(`  ${percent}% (${received}/${total} bytes)`);
+          }
+        },
+      });
+      console.log(`\nChronos-2 model ready: ${dest}`);
     } catch (err) {
       console.error('Error:', err instanceof Error ? err.message : String(err));
       process.exit(1);

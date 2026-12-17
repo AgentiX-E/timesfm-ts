@@ -16,6 +16,11 @@ describe('@agentix-e/timesfm-node exports', () => {
     expect(typeof root.Chronos2Forecaster).toBe('function');
     expect(typeof root.downloadChronos2Model).toBe('function');
     expect(typeof root.defaultChronos2ModelPath).toBe('function');
+    expect(root.CHRONOS2_GITHUB_RELEASE_URL).toContain('chronos2-latest');
+    expect(root.CHRONOS2_HUGGINGFACE_URL).toContain('huggingface.co');
+    expect(typeof root.downloadFile).toBe('function');
+    expect(typeof root.resolveProxyConfig).toBe('function');
+    expect(typeof root.verifyFileIntegrity).toBe('function');
     expect(typeof root.fevMetrics).toBe('function');
     expect(typeof root.evaluateEpisode).toBe('function');
   });
