@@ -51,7 +51,7 @@ const model = await TimesFMModel.fromPretrained({
 });
 
 // 4. Compile and forecast
-model.compile(createForecastConfig({ maxContext: 1024, maxHorizon: 256 }));
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
 const result = await model.forecast(24, [
   new Float32Array([
     /* historical values */

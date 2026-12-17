@@ -77,7 +77,7 @@ export interface RawModelOutput {
 
 The exported TimesFM 2.5 ONNX model expects:
 
-- **Input**: `inputs` — shape `[1, 16, 64]` (batch=1, patches=16, tokenizer_dim=64)
+- **Input**: `inputs` — shape `[1, P, 64]` where P is the runtime patch count (dynamic-sequence exports: exact count, 1..512; fixed-shape exports: `exportedPatches` = 16) and tokenizer_dim=64
 - **Outputs**: `input_emb`, `output_emb`, `output_ts`, `output_qs`
 
 > **Important**: Output names may vary between model versions. The built-in engines use `resolveOutputName()` to handle this. Your engine should do the same — see the name resolution logic in `node-engine.ts` or `web-engine.ts`.
@@ -103,7 +103,7 @@ The `inputs` and `masks` arrays passed to `forward()` are **flat** (not interlea
 2. ✅ Implement `forward()` — interleave values and masks, build input tensor, run inference, extract outputs
 3. ✅ Implement `dispose()` — release resources, null out session references
 4. ✅ Implement `isLoaded()` — return session readiness
-5. ✅ Handle padded patches — the exported model has a fixed 16-patch input. Your engine must pad shorter inputs (values=0, mask=1)
+5. ✅ Handle dynamic vs fixed shapes — when `config.dynamicSequence === true`, send the exact patch count and reject counts above `config.exportedPatches` or below 1; for fixed-shape exports pad shorter inputs to `config.exportedPatches` with zero values and mask=0 (trailing positions are causally masked; mask=1 would be counted as leading padding)
 6. ✅ Handle output name resolution — use canonical name fallback
 
 ## Example: Minimal Engine
@@ -143,9 +143,12 @@ export class MinimalEngine implements IInferenceEngine {
       const mask = masks[b]!;
       const numInputPatches = Math.floor(input.length / inputPatchLen);
 
-      // Interleave values and masks per patch
-      const flatTensor = new Float32Array(1 * exportedPatches * tokenizerLen);
-      for (let p = 0; p < exportedPatches; p++) {
+      // Interleave values and masks per patch.
+      // Dynamic exports use the exact patch count; fixed exports pad to exportedPatches.
+      const dynamic = this._config.dynamicSequence === true;
+      const runtimePatches = dynamic ? numInputPatches : exportedPatches;
+      const flatTensor = new Float32Array(1 * runtimePatches * tokenizerLen);
+      for (let p = 0; p < runtimePatches; p++) {
         const base = p * tokenizerLen;
         if (p < numInputPatches) {
           for (let i = 0; i < inputPatchLen; i++) {
@@ -153,16 +156,16 @@ export class MinimalEngine implements IInferenceEngine {
             flatTensor[base + inputPatchLen + i] = mask[p * inputPatchLen + i]!;
           }
         } else {
-          // Padding patch: values=0, mask=1
+          // Trailing unused position (fixed-shape padding): values=0, mask=0
           for (let i = 0; i < inputPatchLen; i++) {
             flatTensor[base + i] = 0;
-            flatTensor[base + inputPatchLen + i] = 1;
+            flatTensor[base + inputPatchLen + i] = 0;
           }
         }
       }
 
       // Run inference with your backend...
-      // const result = await yourRuntime.run('inputs', flatTensor, [1, exportedPatches, tokenizerLen]);
+      // const result = await yourRuntime.run('inputs', flatTensor, [1, runtimePatches, tokenizerLen]);
 
       // Extract outputs matching RawModelOutput shape
       // inputEmbs.push(result.input_emb);    // [exportedPatches * modelDims]
@@ -212,7 +215,7 @@ const result = await model.forecast(24, [inputData]);
 
 The first inference call after loading JIT-compiles the ONNX graph. This can add several seconds of latency. The built-in engines run a dummy warmup inference during `load()` (unless `skipWarmup: true` is passed).
 
-Implement warmup by running a single forward pass with dummy all-zero input of shape `[1, exportedPatches, tokenizerInputDims]`.
+Implement warmup by running a single forward pass with dummy all-zero input of shape `[1, 1, tokenizerInputDims]` for dynamic-sequence exports or `[1, exportedPatches, tokenizerInputDims]` for fixed-shape exports.
 
 ## Testing Your Engine
 

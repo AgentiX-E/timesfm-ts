@@ -42,7 +42,7 @@ const model = await TimesFMModel.fromPretrained({
 // 2. Compile (set forecast parameters)
 model.compile(
   createForecastConfig({
-    maxContext: 1024,
+    maxContext: 512,
     maxHorizon: 256,
   }),
 );
@@ -146,17 +146,18 @@ ONNX Runtime:
 
 ### 2.3 Model File Specifications
 
-| Property | Value                                                          |
-| -------- | -------------------------------------------------------------- |
-| Filename | `timesfm-2.5.onnx`                                             |
-| Size     | ~928 MB                                                        |
-| Format   | ONNX (opset 18)                                                |
-| Input    | `inputs: [batch, patches, 64]` (float32)                       |
-| Output 1 | `input_emb: [batch, patches, 1280]`                            |
-| Output 2 | `output_emb: [batch, patches, 1280]`                           |
-| Output 3 | `output_ts: [batch, patches, 1280]` (128 steps×10 quantiles)   |
-| Output 4 | `output_qs: [batch, patches, 10240]` (1024 steps×10 quantiles) |
-| Backend  | ONNX Runtime: CPU / CUDA / DirectML                            |
+| Property | Value                                                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| Filename | `timesfm-2.5.onnx`                                                                                                 |
+| Size     | ~928 MB                                                                                                            |
+| Format   | ONNX (opset 18)                                                                                                    |
+| Input    | `inputs: [1, P, 64]` (float32; dynamic P ≤ 512 patches)                                                            |
+| Output 1 | `input_emb: [1, P, 1280]`                                                                                          |
+| Output 2 | `output_emb: [1, P, 1280]`                                                                                         |
+| Output 3 | `output_ts: [1, P, 1280]` (128 steps×10 quantiles)                                                                 |
+| Output 4 | `output_qs: [1, P, 10240]` (1024 steps×10 quantiles)                                                               |
+| Backend  | ONNX Runtime: CPU / CUDA / DirectML                                                                                |
+| Shape    | Dynamic sequence dimension (`dynamic_sequence: true`, capacity 512 patches); fixed 16-patch exports also supported |
 
 ### 2.4 Hardware Requirements
 
@@ -199,7 +200,7 @@ import { createForecastConfig } from '@agentix-e/timesfm-core';
 
 model.compile(
   createForecastConfig({
-    maxContext: 1024,
+    maxContext: 512,
     maxHorizon: 256,
   }),
 );
@@ -246,7 +247,7 @@ async function main() {
   // Compile
   model.compile(
     createForecastConfig({
-      maxContext: 1024,
+      maxContext: 512,
       maxHorizon: 256,
       normalizeInputs: true,
       useContinuousQuantileHead: true,
@@ -362,6 +363,7 @@ const result = await forecastWithCovariates(model, {
   },
   xregMode: 'xreg + timesfm', // Or 'timesfm + xreg'
   ridge: 0.1, // Ridge regularization
+  normalizeXregTargetPerInput: true, // Default: per-series target z-scoring
 });
 ```
 
@@ -412,7 +414,7 @@ npx @agentix-e/timesfm-cli forecast \
 | `-v, --value-cols <names>`      | ❌       | Comma-separated value column names |
 | `-o, --output <path>`           | ❌       | Output file path                   |
 | `--output-format <fmt>`         | ❌       | Output format: csv or json         |
-| `--context <n>`                 | ❌       | Max context length (default: 1024) |
+| `--context <n>`                 | ❌       | Max context length (default: 512)  |
 | `--no-normalize`                | ❌       | Disable input normalization        |
 | `--no-flip-invariance`          | ❌       | Disable flip invariance            |
 | `--no-positive`                 | ❌       | Disable non-negative constraint    |
@@ -487,7 +489,7 @@ interface ForecastConfig {
 ```typescript
 // Production
 createForecastConfig({
-  maxContext: 1024,
+  maxContext: 512,
   maxHorizon: 256,
   normalizeInputs: true,
   perCoreBatchSize: 1,

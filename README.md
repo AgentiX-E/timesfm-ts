@@ -69,7 +69,7 @@ import { TimesFMModel, downloadModel, createForecastConfig } from '@agentix-e/ti
 const modelPath = await downloadModel();
 
 const model = await TimesFMModel.fromPretrained({ modelPath });
-model.compile(createForecastConfig({ maxContext: 1024, maxHorizon: 256 }));
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
 
 const { pointForecast, quantileForecast } = await model.forecast(24, [
   new Float32Array([1, 2, 3 /* ... */]),
@@ -92,7 +92,7 @@ pnpm run pipeline
 
 | Parameter                   | Type    | Default | Description                                                                  |
 | --------------------------- | ------- | ------- | ---------------------------------------------------------------------------- |
-| `maxContext`                | number  | 1024    | Maximum context window (rounded to 32x)                                      |
+| `maxContext`                | number  | 512     | Maximum context window (rounded to 32x; bounded by descriptor capacity)      |
 | `maxHorizon`                | number  | 256     | Maximum forecast horizon (rounded to 128x)                                   |
 | `normalizeInputs`           | boolean | true    | Z-score normalize inputs                                                     |
 | `useContinuousQuantileHead` | boolean | true    | Better prediction intervals                                                  |

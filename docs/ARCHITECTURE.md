@@ -115,7 +115,12 @@ Two-phase autoregressive decoding:
 1. **Prefill**: Single forward pass on full context → extract last output patch
 2. **AR Decode**: Autoregressively generate future patches, each feeding the last median prediction as the next input seed
 
-The ONNX model manages its own internal KV cache — no external cache module is needed.
+Each AR sub-patch (128 outputs → 4 sub-patches of 32 values) is normalized with
+the updated running statistics and appended to the full normalized token history.
+Every decode step feeds the full history to `engine.forward()` — mirroring the
+Python reference's KV-cache attention — so the ONNX graph stays stateless.
+Dynamic-sequence exports accept the exact patch count up to their capacity;
+fixed-shape exports use the trailing `exportedPatches` window.
 
 ### 4. Postprocessor Pipeline
 
@@ -125,13 +130,13 @@ Applies `ForecastConfig` flags in order:
 
 ```
 Step 1: Assemble forecast (last patch + AR outputs) → truncate to horizon
-Step 2: Flip invariance → (f(x) - f(-x)) / 2
+Step 2: Flip invariance → (f(x) - f(-x)) / 2 (forecast, spreads, and prefill/backcast)
 Step 3: Continuous quantile head calibration
-Step 4: Backcast extraction (if returnBackcast)
-Step 5: Quantile crossing fix → monotonic constraint
+Step 4: Backcast extraction — first inputPatchLen steps of every non-final prefill patch, median (decodeIndex) in 1-D per series
+Step 5: Combine [backcast | forecast] and fix quantile crossing → monotonic constraint
 Step 6: Input normalization reversal → x·σ + μ
 Step 7: Positive clamping → clamp ≥ 0 (only for all-non-negative inputs)
-Step 8: Split into point/quantile arrays
+Step 8: Split into point, quantile, and backcast arrays
 ```
 
 ### 5. Node.js Inference Engine
@@ -142,7 +147,7 @@ Implements `IInferenceEngine` via `onnxruntime-node`:
 
 - **Pluggable execution providers**: CPU / CUDA / DirectML
 - **Concurrent batch inference**: `Promise.all` for parallel ONNX session calls
-- **Fixed-shape handling**: Exported model has `[1, 16, 64]` input shape; pads variable inputs
+- **Dynamic & fixed-shape handling**: Dynamic-sequence exports (`dynamic_sequence: true`) receive the exact patch count up to capacity (`[1, P, 64]`, 512 patches in the current export); fixed-shape exports pad variable inputs to `exportedPatches` (16) with trailing zero-filled patches
 - **Proper resource cleanup**: Calls `session.release()` on dispose
 
 The `IInferenceEngine` interface in `@agentix-e/timesfm-core` keeps the core
@@ -177,6 +182,7 @@ Exogenous covariate support with Ridge regression:
 
 - **"xreg + timesfm"**: Fit covariates → forecast residuals with TimesFM → combine
 - **"timesfm + xreg"**: Forecast with TimesFM → fit covariates on residuals (using backcast) → combine
+- **Per-series target normalization**: Enabled by default (`normalizeXregTargetPerInput: true`)
 - **OneHotEncoder**: Pure-TypeScript scikit-learn compatible encoder
 
 ### 8. Web Inference Engine

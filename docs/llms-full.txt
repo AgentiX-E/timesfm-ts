@@ -8,7 +8,7 @@
 - **npm scope**: @agentix-e
 - **License**: Apache 2.0
 - **Version**: 1.0.0
-- **TypeScript**: 5.7
+- **TypeScript**: 6.0
 - **Node.js**: ≥22
 - **pnpm**: ≥10
 
@@ -18,7 +18,7 @@ timesfm-ts is a production-grade TypeScript/Node.js reimplementation of Google R
 The original Google TimesFM is a Python/PyTorch library published at ICML 2024. timesfm-ts is NOT a wrapper — it is a complete ground-up reimplementation in TypeScript, featuring:
 - Identical model architecture (20 transformer layers, 16 attention heads, 1280 model dims)
 - Identical preprocessing (RevIN normalization, NaN handling, patch splitting)
-- Identical decode loop (prefill phase + autoregressive decode with KV cache)
+- Identical decode loop (prefill phase + autoregressive decode; full token history fed on every step, mirroring the Python KV-cache reference without external state)
 - Identical postprocessing (flip invariance, continuous quantile head, quantile crossing fix)
 - Verified accuracy: golden output cross-validation against Python reference
 
@@ -38,7 +38,7 @@ The project follows a strict layered architecture with dependency injection:
 - Defines `IInferenceEngine` interface — pluggable backend abstraction
 - Implements the complete inference pipeline:
   - Preprocessor: NaN cleaning, series padding/truncation, patch splitting, RevIN normalization
-  - Decode loop: Prefill (full forward pass) + Autoregressive decode (step-by-step with KV cache)
+  - Decode loop: Prefill (full forward pass) + Autoregressive decode (full normalized token history fed each step; dynamic-sequence ONNX graph)
   - Postprocessor: Flip invariance enforcement, continuous quantile head calibration, quantile crossing fix, z-score reversal, positive clamping
 - Exports `TimesFMModel` class — the main public API
 - Model downloader with proxy support, SHA-256 verification, streaming zip extraction
@@ -50,7 +50,7 @@ The project follows a strict layered architecture with dependency injection:
 **timesfm-node**: Node.js ONNX Runtime engine (onnxruntime-node)
 - CPUExecutionProvider (default), CUDAExecutionProvider, DmlExecutionProvider
 - Concurrent batch inference via Promise.all (ONNX sessions are concurrent-safe)
-- Fixed-shape handling: pads variable inputs to match exported model shape [1, 16, 64]
+- Dynamic/fixed-shape handling: exact patch count [1, P, 64] for dynamic exports (≤512 patches); fixed-shape exports pad to exportedPatches (16)
 - Warmup inference for JIT compilation
 - skipWarmup option for precise cold-start benchmarking
 
@@ -112,15 +112,15 @@ timesfm-ts/
 - Output patch length: 128
 - Output quantile length: 1024
 - Context limit: 16,384 time steps
-- Exported patches: 16 (fixed ONNX shape)
+- Exported patch capacity: 512 patches dynamically (16 fixed-shape fallback)
 - Tokenizer: 64-dim (32 values + 32 mask) per patch
 - Quantiles: mean + q10, q20, q30, q40, q50, q60, q70, q80, q90
 - Decode index: 5 (median quantile)
 
 ### ONNX Model
 - File: timesfm-2.5.onnx (~928 MB)
-- Input: inputs [1, 16, 64] (batch=1, patches=16, tokenizer_dim=64)
-- Outputs: input_emb [1, 16, 1280], output_emb [1, 16, 1280], output_ts [1, 16, 1280], output_qs [1, 16, 10240]
+- Input: inputs [1, P, 64] (batch=1, dynamic patches P ≤ 512, tokenizer_dim=64)
+- Outputs: input_emb [1, P, 1280], output_emb [1, P, 1280], output_ts [1, P, 1280], output_qs [1, P, 10240]
 - Opset: 18
 - SHA-256: verified per model-descriptor.json
 - Distribution: GitHub Releases (timesfm-latest channel), auto-downloaded on first use
@@ -128,7 +128,7 @@ timesfm-ts/
 ### ForecastConfig Parameters
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| maxContext | number | 1024 | Max context window (rounded to 32x) |
+| maxContext | number | 512 | Max context window (rounded to 32x; descriptor capacity up to 16384) |
 | maxHorizon | number | 256 | Max forecast horizon (rounded to 128x) |
 | normalizeInputs | boolean | true | Z-score normalize inputs |
 | useContinuousQuantileHead | boolean | true | Better prediction intervals |
@@ -157,7 +157,7 @@ const model = await TimesFMModel.fromPretrained({
 
 // 2. Compile (chainable)
 model.compile(createForecastConfig({
-  maxContext: 1024,
+  maxContext: 512,
   maxHorizon: 256,
 }));
 

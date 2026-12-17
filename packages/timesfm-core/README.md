@@ -36,7 +36,7 @@ import { TimesFMModel, downloadModel, createForecastConfig } from '@agentix-e/ti
 const modelPath = await downloadModel();
 
 const model = await TimesFMModel.fromPretrained({ modelPath });
-model.compile(createForecastConfig({ maxContext: 1024, maxHorizon: 256 }));
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
 
 const { pointForecast, quantileForecast } = await model.forecast(24, [
   new Float32Array([1, 2, 3 /* ... */]),
