@@ -63,6 +63,8 @@ export default [
       'packages/timesfm-hierarchical/src/**/*.ts',
       'packages/timesfm-web/src/**/*.ts',
       'packages/timesfm-cli/src/**/*.ts',
+      'packages/timesfm-multivariate/src/**/*.ts',
+      'packages/timesfm-chronos2/src/**/*.ts',
     ],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',

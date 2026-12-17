@@ -78,6 +78,22 @@ The project follows a strict layered architecture with dependency injection:
 - Computes optimal projection matrix P for each strategy
 - Reconciles base forecasts to ensure coherence (child sum = parent)
 
+**timesfm-multivariate**: Joint multivariate dependence layer
+- Works over any marginal forecaster returning point + q10..q90 (TimesFM ± XReg)
+- Rolling-origin residual calibration: `calibrateDependence` → `DependenceModel` (JSON, version 1)
+- Gaussian / Student-t copula (OAS-shrunk correlation, profile-likelihood df) with AR(1) horizon factor
+- Ridge VAR(p) with BIC lag selection and companion-matrix spectral-radius stabilisation
+- Deterministic joint sampling (mulberry32, Box-Muller, Marsaglia-Tsang), marginal quantile mapping
+- Aggregate quantiles, event probabilities, Energy Score, Variogram Score, interval coverage
+- `forecastJoint()` integrates with `forecastWithCovariates()` using an explicit horizon
+
+**timesfm-chronos2**: Native multivariate ONNX backend (Chronos-2)
+- Dynamic ONNX graph: context/group_ids/attention_mask/future_covariates/future_covariates_mask → quantile_preds [B,21,H]
+- Joint group attention when rows share `group_ids`; `joint` flag or explicit `groupIds`
+- Known-future covariates via `Chronos2Covariate { history, future }`
+- Horizon padded to 16-step output patches; native quantiles 0.01..0.99 mapped to standard q10..q90
+- Requires external Chronos-2 ONNX model (Apache-2.0 weights); not bundled
+
 ### Layer 4: CLI Tool (timesfm-cli)
 - Commander-based CLI with commands: setup, forecast, info
 - CSV input/output with auto NaN interpolation (csv-parse, csv-stringify)
@@ -93,7 +109,9 @@ timesfm-ts/
 │   ├── timesfm-xreg/           # Covariate regression (3 source files)
 │   ├── timesfm-cli/            # CLI tool (2 source files)
 │   ├── timesfm-web/            # Browser/WASM engine (3 source files)
-│   └── timesfm-hierarchical/   # Hierarchical reconciliation (5 source files)
+│   ├── timesfm-hierarchical/   # Hierarchical reconciliation (5 source files)
+│   ├── timesfm-multivariate/   # Joint dependence layer (13 source files)
+│   └── timesfm-chronos2/       # Native Chronos-2 ONNX backend (2 source files)
 ├── scripts/                    # CI/CD scripts (pipeline, benchmark, export, etc.)
 ├── docs/                       # Documentation (arch, custom engine guide, etc.)
 ├── models/                     # ONNX models (gitignored, LFS-tracked)
@@ -191,19 +209,20 @@ await model.dispose();
 Implementation uses undici `ProxyAgent` dispatcher (Node.js ≥20 built-in) with env-var fallback. Custom `ProxyAuthError` (HTTP 407) with actionable error messages.
 
 ## Test Strategy
-- **Unit tests**: 17 files, no model needed, fast, runs on pre-commit
-- **Integration tests**: 7 files, requires 885 MB ONNX model, real inference
+- **Unit tests**: 31 files (660 tests), no model needed, fast, runs on pre-commit
+- **Integration tests**: real TimesFM 2.5 ONNX model (+ optional Chronos-2 ONNX model via TIMESFM_CHRONOS2_MODEL)
 - **Golden output validation**: Cross-validated against Python reference (generate-golden-outputs.py)
-- **Coverage**: 97%+ across all metrics, enforced by CI gate (≥95%)
-- **No mock models**: All integration tests use the real ONNX model
+- **Coverage**: ≥95% on lines/branches/functions/statements (unit tier currently ~100% lines)
+- **No mock models**: Integration tests use real ONNX models (unit tests for the Chronos-2 adapter use a session abstraction)
+- **Multivariate DGP benchmark**: deterministic synthetic suite (`pnpm benchmark:multivariate`) gating copula/VAR recovery and joint scoring
 - **Excluded-from-coverage files**: Documented with per-file rationale, verified by ci-coverage-excluded-check.js
 
 ## Known Limitations
-- Univariate only (each series forecast independently)
+- TimesFM 2.5 forecasts series independently; joint multivariate forecasting is provided as a residual dependence layer (`timesfm-multivariate`) or an optional external Chronos-2 ONNX backend (`timesfm-chronos2`), not inside TimesFM 2.5 itself
 - TimesFM 2.5 200M only (no 1.0/2.0 checkpoints)
 - No fine-tuning API (planned, not yet implemented)
 - Browser memory: 885 MB model must fit in WASM ~4GB limit
-- No multivariate (cross-series) forecasting
+- Chronos-2 ONNX weights are not bundled with npm packages
 
 ## Comparison with Google Research TimesFM
 | Feature | Google TimesFM (Python) | timesfm-ts (TypeScript) |
@@ -215,11 +234,12 @@ Implementation uses undici `ProxyAgent` dispatcher (Node.js ≥20 built-in) with
 | Proxy Support | None | 3-tier cascade + ProxyAuthError |
 | Covariates | Limited | Ridge + OneHot (two modes) |
 | Hierarchical | None | Bottom-up/OLS/WLS/MinT |
+| Multivariate joint | None | Residual copula/VAR layer + Chronos-2 backend |
 | CSV I/O | None | Streaming CSV forecast |
 | Progress/Abort | None | ProgressCallback + AbortSignal |
 | Test Coverage | Unknown | 97%+ (no mock models) |
 | CI/CD | None | Full pipeline + OIDC npm provenance |
-| npm Packages | N/A | 6 scoped packages |
+| npm Packages | N/A | 8 scoped packages |
 
 ## npm Packages
 | Package | Description |
@@ -230,6 +250,8 @@ Implementation uses undici `ProxyAgent` dispatcher (Node.js ≥20 built-in) with
 | @agentix-e/timesfm-cli | CLI tool (setup, forecast, info) |
 | @agentix-e/timesfm-web | Browser engine (WASM/WebGPU/WebGL) |
 | @agentix-e/timesfm-hierarchical | Hierarchical reconciliation (bottom-up, OLS, WLS, MinT) |
+| @agentix-e/timesfm-multivariate | Joint multivariate dependence layer (copula/VAR, joint sampling, scoring) |
+| @agentix-e/timesfm-chronos2 | Native Chronos-2 ONNX backend (joint attention, covariates) |
 
 ## Key URLs
 - GitHub: https://github.com/AgentiX-E/timesfm-ts

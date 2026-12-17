@@ -364,7 +364,73 @@ const result = await forecastWithCovariates(model, {
   xregMode: 'xreg + timesfm', // Or 'timesfm + xreg'
   ridge: 0.1, // Ridge regularization
   normalizeXregTargetPerInput: true, // Default: per-series target z-scoring
+  horizon: 24, // Optional explicit horizon (must match dynamic covariate lengths)
 });
+```
+
+### 3.6 Multivariate Joint Forecasting
+
+TimesFM 2.5 forecasts series independently. Joint multivariate forecasting is
+available through two opt-in packages.
+
+#### Residual dependence layer (`@agentix-e/timesfm-multivariate`)
+
+```typescript
+import {
+  calibrateDependence,
+  forecastJoint,
+  aggregateSampleQuantiles,
+  eventProbability,
+} from '@agentix-e/timesfm-multivariate';
+
+const dependence = await calibrateDependence((inputs, horizon) => model.forecast(horizon, inputs), {
+  inputs: [seriesA, seriesB],
+  horizon: 12,
+  origins: 8,
+  stride: 1,
+  minContext: 64,
+  fit: { temporalModel: 'auto', copula: 'auto', maxLag: 2 },
+});
+
+const joint = await forecastJoint(
+  {
+    forecast: (horizon, inputs) => model.forecast(horizon, inputs),
+    forecastWithCovariates: (params) => model.forecastWithCovariates(params),
+  },
+  {
+    inputs: [seriesA, seriesB],
+    horizon: 12,
+    dependence,
+    samples: 200,
+    seed: 42,
+  },
+);
+
+const aggregate = aggregateSampleQuantiles(joint.samples, [0.5, 0.5]);
+const pIncrease = eventProbability(
+  joint.samples,
+  (paths) => paths[0]![0]! > paths[0]![11]! && paths[1]![0]! > paths[1]![11]!,
+);
+```
+
+Covariates can be passed via `covariates` (forwarded to
+`forecastWithCovariates`) with the top-level `horizon` always applied.
+
+#### Native Chronos-2 backend (`@agentix-e/timesfm-chronos2`)
+
+Requires an external Chronos-2 ONNX export (Apache-2.0 weights):
+
+```typescript
+import { createChronos2Forecaster } from '@agentix-e/timesfm-chronos2';
+
+const forecaster = await createChronos2Forecaster('./models/chronos-2.onnx');
+const result = await forecaster.forecast({
+  targets: [seriesA, seriesB],
+  horizon: 24,
+  covariates: [{ name: 'driver', history: driverHistory, future: driverFuture }],
+});
+console.log(result.pointForecast, result.quantileForecast, result.nativeQuantiles);
+await forecaster.dispose();
 ```
 
 ---

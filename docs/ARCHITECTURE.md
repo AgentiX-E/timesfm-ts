@@ -66,6 +66,17 @@
 │  Hierarchical reconciliation: bottom-up, OLS, WLS, MinT     │
 │  Components: reconciliation, summing-matrix, orchestration  │
 └─────────────────────────────────────────────────────────────┘
+                           │ uses (optional)
+┌──────────────────────────▼──────────────────────────────────┐
+│           @agentix-e/timesfm-multivariate                     │
+│  Joint residual dependence layer over marginal forecasts     │
+│  Copula (Gaussian/t) + Ridge VAR(p) + deterministic sampling │
+└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│           @agentix-e/timesfm-chronos2                         │
+│  Optional native multivariate ONNX backend (Chronos-2)      │
+│  Joint group attention + known-future covariates             │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -212,6 +223,44 @@ Hierarchical time series reconciliation with multiple strategies:
 
 ---
 
+### 10. Multivariate Dependence Layer
+
+**Package**: `@agentix-e/timesfm-multivariate`
+
+TimesFM 2.5 is univariate. This package keeps TimesFM as the marginal
+forecaster and models the dependence of its residuals:
+
+1. `calibrateDependence()` runs a single batched forecast call over rolling
+   origins and builds a residual tensor `[origin][horizon][variate]`.
+2. `fitDependenceModel()` converts residuals to per-variate mid-rank uniform
+   pseudo-observations and normal scores, then fits either a Gaussian /
+   Student-t copula (OAS-shrunk correlation, profile-likelihood df) with an
+   AR(1) horizon factor, or a BIC-selected Ridge VAR(p) with companion-matrix
+   spectral-radius stabilisation.
+3. `serializeDependenceModel()` / `deserializeDependenceModel()` round-trip the
+   validated JSON model (`version: 1`).
+4. `forecastJoint()` runs marginal forecasts (optionally through XReg with an
+   explicit horizon), draws deterministic joint paths (`SeededRandom`,
+   Box-Muller, Marsaglia-Tsang) and maps them through
+   `inverseMarginalQuantile` over q10..q90.
+5. `aggregateSampleQuantiles()`, `eventProbability()` and
+   `evaluateJointForecast()` provide downstream aggregate/event outputs and
+   proper scoring rules (Energy Score, Variogram Score, interval coverage).
+
+### 11. Chronos-2 Backend
+
+**Package**: `@agentix-e/timesfm-chronos2`
+
+An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
+graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
+batch; rows with equal `group_ids` share group attention. Missing context and
+unknown future values are encoded as `NaN` with mask `0`. Horizons are padded
+to the 16-step output patch size. The forecaster validates the graph contract,
+interpolates standard q10..q90 from the 21 native quantiles, integrates the
+mean, enforces monotone quantiles and wraps session errors in `InferenceError`.
+
+---
+
 ## Data Flow
 
 ```
@@ -280,5 +329,7 @@ IInferenceEngine — pluggable backend (ONNX)
 | `@agentix-e/timesfm-cli`          | ~15 KB    | `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`, `@agentix-e/timesfm-xreg`, `commander`, `csv-parse`, `csv-stringify` |
 | `@agentix-e/timesfm-web`          | ~10 KB    | `@agentix-e/timesfm-core`, `onnxruntime-web` (peer)                                                                        |
 | `@agentix-e/timesfm-hierarchical` | ~30 KB    | `@agentix-e/timesfm-core`, `ml-matrix`                                                                                     |
+| `@agentix-e/timesfm-multivariate` | ~40 KB    | `@agentix-e/timesfm-core`, `ml-matrix`                                                                                     |
+| `@agentix-e/timesfm-chronos2`     | ~20 KB    | `@agentix-e/timesfm-core`, `onnxruntime-node` (optional runtime)                                                           |
 
 Model weights (885 MB) are downloaded separately from GitHub Releases.

@@ -18,3 +18,5 @@ benchmark-report.json
 benchmark-report.md
 # Audit / review reports — generated artifacts, not project docs
 AUDIT_REPORT.md
+multivariate-benchmark-report.json
+multivariate-benchmark-report.md

@@ -75,6 +75,12 @@ jobs:
       - name: Accuracy Gate
         run: node scripts/ci-benchmark-check.js --verbose
 
+      - name: Multivariate dependence benchmark
+        run: |
+          pnpm exec tsx scripts/multivariate-benchmark.mts \
+            --json multivariate-benchmark-report.json \
+            --md multivariate-benchmark-report.md
+
       - name: Open baseline update PR (scheduled runs)
         if: github.event_name == 'schedule'
         env:
@@ -105,6 +111,8 @@ jobs:
             benchmark-report.json
             benchmark-report.md
             benchmark-report.html
+            multivariate-benchmark-report.json
+            multivariate-benchmark-report.md
           retention-days: 7
 
   # ─── Web (WASM) Benchmark — parallel with Node benchmark ───────────────

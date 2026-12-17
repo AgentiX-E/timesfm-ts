@@ -1,5 +1,5 @@
 # timesfm-ts
-> Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. 6 npm packages under @agentix-e scope. Apache 2.0 license.
+> Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. 8 npm packages under @agentix-e scope. Apache 2.0 license.
 
 ## Quick Facts
 - Language: TypeScript 6.0 (strict mode)
@@ -8,7 +8,7 @@
 - Inference: ONNX Runtime (onnxruntime-node, onnxruntime-web)
 - Accuracy: Scaled MAE < 1.0 (better than naive baseline)
 - Coverage: ≥95% lines/branches/functions/statements (100% statements/lines on current suite)
-- Packages: timesfm-core, timesfm-node, timesfm-xreg, timesfm-cli, timesfm-web, timesfm-hierarchical
+- Packages: timesfm-core, timesfm-node, timesfm-xreg, timesfm-cli, timesfm-web, timesfm-hierarchical, timesfm-multivariate, timesfm-chronos2
 - License: Apache 2.0
 
 ## Install
@@ -34,6 +34,8 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Automatic NaN handling — leading NaN stripped, internal NaN interpolated
 - Covariate support — dynamic/static numerical & categorical exogenous variables (XReg)
 - Hierarchical reconciliation — bottom-up, OLS, WLS, MinT
+- Joint multivariate forecasting — residual copula/Ridge VAR dependence layer (`@agentix-e/timesfm-multivariate`) and optional native Chronos-2 ONNX backend (`@agentix-e/timesfm-chronos2`)
+- Proper multivariate scoring — Energy Score, Variogram Score, joint sample quantiles and event probabilities
 - Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
 - Browser inference — WASM, WebGPU, WebGL backends
 - Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY) with password file
@@ -48,6 +50,8 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Architecture: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/ARCHITECTURE.md
 - Custom Engine Guide: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/CUSTOM-ENGINE.md
 - Getting Started: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/GETTING-STARTED.md
+- Multivariate ADR: https://github.com/AgentiX-E/timesfm-ts/blob/master/docs/adr/0001-multivariate-forecasting.md
+- Multivariate evaluation protocol: https://github.com/AgentiX-E/timesfm-ts/blob/master/benchmarks/multivariate/README.md
 
 ## Source
 - GitHub: https://github.com/AgentiX-E/timesfm-ts

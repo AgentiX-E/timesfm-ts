@@ -29,6 +29,7 @@ const ALLOWED_EXCLUSIONS = {
   'packages/timesfm-core/src/types/': 'TypeScript .d.ts declarations only',
   'packages/timesfm-core/src/types.ts': 'Type aliases/interfaces only',
   'packages/timesfm-hierarchical/src/types.ts': 'Type aliases only',
+  'packages/timesfm-multivariate/src/types.ts': 'Type aliases only',
 };
 
 /** Extract the `exclude` array entries from the coverage block of a vitest config. */
