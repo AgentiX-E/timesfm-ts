@@ -22,13 +22,13 @@
     "@agentix-e/timesfm-node": "workspace:*",
     "@agentix-e/timesfm-xreg": "workspace:*",
     "commander": "^13.0.0",
-    "csv-parse": "^5.6.0",
+    "csv-parse": "^7.0.2",
     "csv-stringify": "^6.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.10"
   },
   "keywords": [
     "timesfm",

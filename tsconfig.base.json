@@ -18,7 +18,8 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "outDir": "${configDir}/dist",
-    "rootDir": "${configDir}/src"
+    "rootDir": "${configDir}/src",
+    "types": ["node"]
   },
   "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }
