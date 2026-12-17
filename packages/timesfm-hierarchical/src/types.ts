@@ -61,7 +61,7 @@ export interface ReconcileOptions {
    * from the per-node base forecast variances.
    */
   readonly residualCovariance?: readonly (readonly number[])[];
-  /** Ridge regularization added to Wᵦ diagonal to guarantee invertibility. Default 1e-6. */
+  /** Positive ridge regularization added to Wᵦ diagonal to guarantee invertibility. Default 1e-6. */
   readonly ridge?: number;
 }
 

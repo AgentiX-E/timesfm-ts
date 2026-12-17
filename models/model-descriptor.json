@@ -4,40 +4,41 @@
     "version": "2.5",
     "variant": "200m",
     "hf_revision": "1d952420fba8",
-    "exported_at": "2026-06-26T18:11:01Z"
+    "exported_at": "2026-12-17T14:49:25Z"
   },
   "onnx": {
     "input_name": "inputs",
     "input_shape": [
       1,
-      16,
+      512,
       64
     ],
     "outputs": {
       "input_emb": [
         1,
-        16,
+        512,
         1280
       ],
       "output_emb": [
         1,
-        16,
+        512,
         1280
       ],
       "output_ts": [
         1,
-        16,
+        512,
         1280
       ],
       "output_qs": [
         1,
-        16,
+        512,
         10240
       ]
     },
+    "dynamic_sequence": true,
     "opset": 18,
-    "sha256": "407de5668fa6e0d86471a2a40a260fa2e90c2337eccccfa3975673c3084ebed2",
-    "size_bytes": 928183299
+    "sha256": "782261a823789c6df587920370f15d8a29a1d0d9d443d110056cf8bb5cebe0ac",
+    "size_bytes": 928192313
   },
   "architecture": {
     "input_patch_len": 32,

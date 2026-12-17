@@ -25,8 +25,8 @@ import {
   type ForecastConfig,
 } from '../types';
 import { updateRunningStats, type RunningStats } from '../utils/stats';
-import { revinBatch, revinBatch4D } from '../utils/revin';
-import { concat, concatUint8 } from '../utils/tensor-utils';
+import { revinBatch4D } from '../utils/revin';
+import { concat } from '../utils/tensor-utils';
 
 // ---------------------------------------------------------------------------
 // Output types
@@ -85,17 +85,40 @@ export async function decode(
   signal?: AbortSignal,
 ): Promise<DecodeResult> {
   const batchSize = normedInputs.length;
-  const numInputPatches = Math.floor(fc.maxContext / mc.inputPatchLen);
+  const inputPatchLen = mc.inputPatchLen;
+  const dynamic = mc.dynamicSequence === true;
+  const numInputPatches = Math.floor(fc.maxContext / inputPatchLen);
+  const actualInputPatches = Math.floor((normedInputs[0]?.length ?? 0) / inputPatchLen);
+  if (dynamic && actualInputPatches < 1) {
+    throw new RangeError('decode: inputs must contain at least one patch for dynamic models.');
+  }
+  if (dynamic && actualInputPatches > mc.exportedPatches) {
+    throw new RangeError(
+      `decode: input has ${actualInputPatches} patches, exceeding the dynamic ONNX model ` +
+        `sequence capacity (${mc.exportedPatches} patches).`,
+    );
+  }
 
-  // Pad contextMu/contextSigma to match the exported model's patch count
+  // Number of sequence positions produced by the model for a prefill pass:
+  // fixed-shape graphs always emit `exportedPatches` positions; dynamic
+  // graphs emit exactly the number of input patches.
+  const modelPatches = dynamic ? actualInputPatches : mc.exportedPatches;
+
+  // Pad contextMu/contextSigma to match the model output sequence length.
+  // Layout is batch-major: index = b * modelPatches + p.
   const paddedContextMu: Float32Array[] = [];
   const paddedContextSigma: Float32Array[] = [];
 
   for (let b = 0; b < batchSize; b++) {
-    for (let p = 0; p < mc.exportedPatches; p++) {
-      if (p < numInputPatches) {
-        paddedContextMu.push(contextMu[b * numInputPatches + p]!);
-        paddedContextSigma.push(contextSigma[b * numInputPatches + p]!);
+    for (let p = 0; p < modelPatches; p++) {
+      if (p < actualInputPatches && p < numInputPatches) {
+        const statIdx = b * numInputPatches + p;
+        const muEntry = contextMu[statIdx];
+        const sigmaEntry = contextSigma[statIdx];
+        paddedContextMu.push(muEntry && muEntry.length > 0 ? muEntry : new Float32Array([0]));
+        paddedContextSigma.push(
+          sigmaEntry && sigmaEntry.length > 0 ? sigmaEntry : new Float32Array([1.0]),
+        );
       } else {
         paddedContextMu.push(new Float32Array([0]));
         paddedContextSigma.push(new Float32Array([1.0]));
@@ -114,41 +137,51 @@ export async function decode(
   const { outputTimeSeries, outputQuantileSpread } = rawOutput;
 
   // Denormalise prefill outputs
-  // outputTimeSeries is [batch][mc.exportedPatches * outputPatchLen * numQuantiles]
+  // outputTimeSeries is [batch][modelPatches * outputPatchLen * numQuantiles]
   const pfDenormed = revinBatch4D(
     outputTimeSeries,
     paddedContextMu,
     paddedContextSigma,
     true,
-    mc.exportedPatches,
+    modelPatches,
     mc.outputPatchLen,
     mc.numQuantiles,
   );
 
-  // Trim padding back to actual patches: keep only the first numInputPatches outputs
+  // Trim padding back to actual valid patches (fixed-shape graphs may emit
+  // more positions than the number of valid input patches).
+  const validPatchCount = Math.min(actualInputPatches, modelPatches);
+  const perPatch = mc.outputPatchLen * mc.numQuantiles;
   const pfTrimmed: Float32Array[] = [];
   for (let b = 0; b < batchSize; b++) {
-    const perPatch = mc.outputPatchLen * mc.numQuantiles;
-    const validLen = numInputPatches * perPatch;
+    const validLen = validPatchCount * perPatch;
     pfTrimmed.push(pfDenormed[b]!.slice(0, validLen));
   }
 
-  // Extract quantile spread from the last patch
+  // Extract quantile spread from the last *valid* input patch.
+  //
+  // Fixed-shape ONNX graphs always produce `exportedPatches` sequence
+  // positions, but when maxContext < exportedPatches * inputPatchLen the
+  // trailing positions are padding patches (masked inputs, zero stats).  The
+  // Python reference takes the last real input patch, which is index
+  // `actualInputPatches - 1` of the model output — not `modelPatches - 1`.
   const quantileSpreads: Float32Array[] = [];
+  const lastValidPatchIndex = Math.max(0, validPatchCount - 1);
   for (let b = 0; b < batchSize; b++) {
     const qsLen = mc.outputQuantileLen * mc.numQuantiles;
-    const perPatch = outputQuantileSpread[b]!.length / mc.exportedPatches;
-    const lastPatchQS = outputQuantileSpread[b]!.slice(outputQuantileSpread[b]!.length - perPatch);
-    // Denormalise — process per-patch blocks rather than per-element
-    const lastMu = paddedContextMu[(b + 1) * mc.exportedPatches - 1]![0]!;
-    const lastSigma = paddedContextSigma[(b + 1) * mc.exportedPatches - 1]![0]!;
-    const safeS = lastSigma! < 1e-6 ? 1.0 : lastSigma!;
+    const perPatchQS = outputQuantileSpread[b]!.length / modelPatches;
+    const blockStart = lastValidPatchIndex * perPatchQS;
+    const lastPatchQS = outputQuantileSpread[b]!.slice(blockStart, blockStart + perPatchQS);
+    const statIndex = b * modelPatches + lastValidPatchIndex;
+    const lastMu = paddedContextMu[statIndex]![0]!;
+    const lastSigma = paddedContextSigma[statIndex]![0]!;
+    const safeS = lastSigma < 1e-6 ? 1.0 : lastSigma;
     const denormed = new Float32Array(qsLen);
     for (let o = 0; o < mc.outputQuantileLen; o++) {
       const base = o * mc.numQuantiles;
       for (let q = 0; q < mc.numQuantiles; q++) {
         const idx = base + q;
-        denormed[idx] = idx < lastPatchQS.length ? lastPatchQS[idx]! * safeS + lastMu! : 0;
+        denormed[idx] = idx < lastPatchQS.length ? lastPatchQS[idx]! * safeS + lastMu : 0;
       }
     }
     quantileSpreads.push(denormed);
@@ -160,14 +193,12 @@ export async function decode(
     return { pfOutputs: pfTrimmed, quantileSpreads, arOutputs: null };
   }
 
-  // Extract last output patch's median as the seed for AR decode
-  // arOutputsByBatch[b] accumulates all AR step outputs for batch element b
+  // Extract last valid output patch's median as the seed for AR decode
   const arOutputsByBatch: Float32Array[][] = Array.from({ length: batchSize }, () => []);
 
   let arSeeds: Float32Array[] = [];
   for (let b = 0; b < batchSize; b++) {
-    const perPatch = mc.outputPatchLen * mc.numQuantiles;
-    const lastPatchStart = pfTrimmed[b]!.length - perPatch;
+    const lastPatchStart = (validPatchCount - 1) * perPatch;
     const seed = new Float32Array(mc.outputPatchLen);
     for (let o = 0; o < mc.outputPatchLen; o++) {
       const idx = lastPatchStart + o * mc.numQuantiles + mc.decodeIndex;
@@ -177,83 +208,103 @@ export async function decode(
   }
 
   const arStats = lastStats.map((s) => ({ ...s }));
+  const m = mc.outputPatchesPerInput;
 
+  // Full token history required for exact causal attention.  Mirrors the
+  // Python KV-cache path: every AR sub-patch is appended to the normalised
+  // context tokens so future queries attend to the entire history.
+  const historyValues: Float32Array[] = normedInputs.map((arr) => new Float32Array(arr));
+  const historyMasks: Uint8Array[] = patchedMasks.map((arr) => new Uint8Array(arr));
   for (let step = 0; step < numDecodeSteps; step++) {
     // Check for abort at each decode step boundary
     signal?.throwIfAborted();
 
-    // Split the AR seed (length outputPatchLen=128) into m sub-patches of length inputPatchLen=32
-    const m = mc.outputPatchesPerInput; // 4
-    const arPatches: Float32Array[] = [];
-    const arMasks: Uint8Array[] = [];
-    const stepMus: Float32Array[] = [];
-    const stepSigmas: Float32Array[] = [];
+    const lastSubMu = new Float32Array(batchSize);
+    const lastSubSigma = new Float32Array(batchSize);
 
+    // Split each AR seed (length outputPatchLen=128) into m sub-patches of
+    // length inputPatchLen=32, update running stats and append the
+    // per-sub-patch normalised tokens to the history.
     for (let b = 0; b < batchSize; b++) {
-      const patches: Float32Array[] = [];
-      const masks: Uint8Array[] = [];
-      let stats = { ...arStats[b]! };
-
+      let stats = arStats[b]!;
+      const seed = arSeeds[b]!;
       for (let sp = 0; sp < m; sp++) {
-        const offset = sp * mc.inputPatchLen;
-        const patch = arSeeds[b]!.slice(offset, offset + mc.inputPatchLen);
-        const mask = new Uint8Array(mc.inputPatchLen); // all zeros
+        const offset = sp * inputPatchLen;
+        const patch = seed.slice(offset, offset + inputPatchLen);
+        const zeroMask = new Uint8Array(inputPatchLen);
 
-        const [updated] = updateRunningStats(stats, patch, mask);
-        stats = updated!;
+        const [updated] = updateRunningStats(stats, patch, zeroMask);
+        stats = updated;
 
-        patches.push(patch);
-        masks.push(mask);
-        stepMus.push(new Float32Array([stats.mu]));
-        stepSigmas.push(new Float32Array([stats.sigma]));
+        const safeS = stats.sigma < 1e-6 ? 1.0 : stats.sigma;
+        const normPatch = new Float32Array(inputPatchLen);
+        for (let i = 0; i < inputPatchLen; i++) {
+          normPatch[i] = (patch[i]! - stats.mu) / safeS;
+        }
+
+        const prevValues = historyValues[b]!;
+        const nextValues = new Float32Array(prevValues.length + inputPatchLen);
+        nextValues.set(prevValues, 0);
+        nextValues.set(normPatch, prevValues.length);
+        historyValues[b] = nextValues;
+
+        const prevMasks = historyMasks[b]!;
+        const nextMasks = new Uint8Array(prevMasks.length + inputPatchLen);
+        nextMasks.set(prevMasks, 0);
+        historyMasks[b] = nextMasks;
+
+        lastSubMu[b] = stats.mu;
+        lastSubSigma[b] = stats.sigma;
       }
-
-      arPatches.push(concat(patches));
-      arMasks.push(concatUint8(masks));
       arStats[b] = stats;
     }
 
-    // RevIN normalize
-    const normedAr = revinBatch(
-      arPatches,
-      stepMus,
-      stepSigmas,
-      false, // forward
-      m,
-      mc.inputPatchLen,
-    );
+    const totalHistoryPatches = actualInputPatches + (step + 1) * m;
 
-    // Run model forward
-    const arRaw = await engine.forward(normedAr, arMasks);
+    let forwardInputs: Float32Array[];
+    let forwardMasks: Uint8Array[];
+    let lastOutputPatchIndex: number;
+    if (dynamic) {
+      if (totalHistoryPatches > mc.exportedPatches) {
+        throw new RangeError(
+          `decode: AR history has ${totalHistoryPatches} patches, exceeding the dynamic ` +
+            `ONNX model sequence capacity (${mc.exportedPatches} patches).`,
+        );
+      }
+      forwardInputs = historyValues;
+      forwardMasks = historyMasks;
+      lastOutputPatchIndex = totalHistoryPatches - 1;
+    } else {
+      // Fixed-shape graphs cannot exceed exportedPatches tokens.  Use the
+      // most recent window of tokens (exact whenever the full history fits).
+      const windowPatches = Math.min(totalHistoryPatches, mc.exportedPatches);
+      const windowLen = windowPatches * inputPatchLen;
+      forwardInputs = historyValues.map((arr) => arr.slice(arr.length - windowLen));
+      forwardMasks = historyMasks.map((arr) => arr.slice(arr.length - windowLen));
+      lastOutputPatchIndex = windowPatches - 1;
+    }
 
-    // Denormalise
-    const arDenormed = revinBatch4D(
-      arRaw.outputTimeSeries,
-      stepMus,
-      stepSigmas,
-      true,
-      m,
-      mc.outputPatchLen,
-      mc.numQuantiles,
-    );
+    // Run model forward on the history (dynamic) / recent window (fixed)
+    const arRaw = await engine.forward(forwardInputs, forwardMasks);
 
-    // Take the LAST output sub-patch's full quantile output as the forecast
-    // for this AR step, and its median as the seed for the next step.
-    //
-    // IMPORTANT: revinBatch4D allocates a full exportedPatches-sized result array,
-    // zero-filling positions beyond the actual m sub-patches.  We MUST index by
-    // (m - 1), NOT by array.length, to avoid reading from the zero-filled padding
-    // region.  This contract is part of revinBatch4D's documented behavior — if
-    // revinBatch4D's memory strategy changes, this code must be updated in lockstep.
+    // Extract the output patch for the last token (the last new sub-patch)
+    // and denormalise it with that sub-patch's running stats.
     const nextSeeds: Float32Array[] = [];
-    const perSubPatch = mc.outputPatchLen * mc.numQuantiles;
-    const lastSubPatchStart = (m - 1) * perSubPatch;
     for (let b = 0; b < batchSize; b++) {
-      // Extract median seed for the next AR decode step
+      const rawTS = arRaw.outputTimeSeries[b]!;
+      const start = lastOutputPatchIndex * perPatch;
+      const safeS = lastSubSigma[b]! < 1e-6 ? 1.0 : lastSubSigma[b]!;
+      const mu = lastSubMu[b]!;
+
+      const arStepForecast = new Float32Array(perPatch);
+      for (let k = 0; k < perPatch; k++) {
+        arStepForecast[k] = (rawTS[start + k] ?? 0) * safeS + mu;
+      }
+      arOutputsByBatch[b]!.push(arStepForecast);
+
       const seed = new Float32Array(mc.outputPatchLen);
       for (let o = 0; o < mc.outputPatchLen; o++) {
-        const idx = lastSubPatchStart + o * mc.numQuantiles + mc.decodeIndex;
-        let seedVal = arDenormed[b]![idx]!;
+        let seedVal = arStepForecast[o * mc.numQuantiles + mc.decodeIndex]!;
         if (!Number.isFinite(seedVal)) {
           // Replace NaN/Inf with zero — pathological inputs may produce
           // undefined values at extreme quantiles after RevIN reversal
@@ -262,22 +313,6 @@ export async function decode(
         seed[o] = seedVal;
       }
       nextSeeds.push(seed);
-
-      // Extract the full quantile forecast for this AR step
-      // (outputPatchLen time steps × numQuantiles quantiles).
-      // This preserves the same interleaved layout as the prefill output,
-      // allowing the postprocessor to apply flip invariance, continuous
-      // quantile head, and quantile crossing fix uniformly across all
-      // forecast steps — both prefill and autoregressive.
-      const arStepForecast = new Float32Array(mc.outputPatchLen * mc.numQuantiles);
-      for (let o = 0; o < mc.outputPatchLen; o++) {
-        const srcBase = lastSubPatchStart + o * mc.numQuantiles;
-        const dstBase = o * mc.numQuantiles;
-        for (let q = 0; q < mc.numQuantiles; q++) {
-          arStepForecast[dstBase + q] = arDenormed[b]![srcBase + q]!;
-        }
-      }
-      arOutputsByBatch[b]!.push(arStepForecast);
     }
 
     arSeeds = nextSeeds;

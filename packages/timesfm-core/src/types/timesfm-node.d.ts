@@ -10,12 +10,7 @@
  * never install onnxruntime-node.
  */
 declare module '@agentix-e/timesfm-node' {
-  import type {
-    IInferenceEngine,
-    ModelConfig,
-    ModelLoadOptions,
-    RawModelOutput,
-  } from '@agentix-e/timesfm-core';
+  import type { IInferenceEngine, ModelConfig, ModelLoadOptions, RawModelOutput } from '../index';
 
   /**
    * Create the default Node.js ONNX Runtime inference engine.

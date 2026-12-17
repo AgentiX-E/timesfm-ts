@@ -64,7 +64,9 @@ import { reconcileBaseForecasts } from './reconciliation';
  *   3. Call {@link TimesFMModel.forecast} once for all nodes (batched).
  *   4. Reconcile via the chosen strategy (MinT by default).
  *   5. Reconstruct per-node quantile forecasts from the reconciled
- *      point forecast (proportional adjustment from base quantiles).
+ *      point forecast by shifting the base quantile distribution
+ *      (additive adjustment: preserves ordering and handles negative
+ *      or near-zero base values without distorting spreads).
  *
  * @param model  A compiled TimesFMModel instance.
  * @param params Forecast parameters including hierarchy definition,
@@ -121,7 +123,13 @@ export async function reconcileForecast(
     recOptions,
   );
 
-  // 6. Reconstruct per-node quantile forecasts using proportional adjustment
+  // 6. Reconstruct per-node quantile forecasts by shifting each base
+  //    quantile forecast by the point reconciliation delta:
+  //      quantile_new[q][h] = baseQ[q][h] + (reconciled[h] - basePoint[h])
+  //    A constant shift preserves the quantile ordering (monotonicity) and is
+  //    well-defined for negative or near-zero base values. Because the model's
+  //    point forecast is the median quantile, the shifted median matches the
+  //    reconciled point forecast exactly.
   const reconciled: HierarchicalForecastOutput['reconciled'] = {};
 
   for (let i = 0; i < allNodeIds.length; i++) {
@@ -130,16 +138,12 @@ export async function reconcileForecast(
     const baseQuantile = rawOutput.quantileForecast[i]!;
     const reconcPoint = reconciledPoint[id]!;
 
-    // Proportional adjustment: quantile_new[h][q] = baseQ[h][q] * (reconciled[h] / base[h])
-    // with safe division and zero base → zero reconciled handling
     const adjustedQuantile: Float32Array[] = [];
     for (let q = 0; q < baseQuantile.length; q++) {
       const adjQ = new Float32Array(horizon);
+      const baseQ = baseQuantile[q]!;
       for (let h = 0; h < horizon; h++) {
-        const baseVal = basePoint[h]!;
-        const ratio =
-          Math.abs(baseVal) > 1e-10 ? Math.max(0.1, Math.min(10, reconcPoint[h]! / baseVal)) : 1;
-        adjQ[h] = baseQuantile[q]![h]! * ratio;
+        adjQ[h] = baseQ[h]! + (reconcPoint[h]! - basePoint[h]!);
       }
       adjustedQuantile.push(adjQ);
     }

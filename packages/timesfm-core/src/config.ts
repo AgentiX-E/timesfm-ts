@@ -60,6 +60,19 @@ export function validateAndNormalizeConfig(
     throw new ConfigValidationError(`perCoreBatchSize must be ≥ 1, got ${fc.perCoreBatchSize}.`);
   }
 
+  // --- ONNX graph sequence capacity ---
+  // For fixed-shape graphs a larger maxContext cannot be encoded: the engine
+  // would drop or misalign patches.  For dynamic-sequence graphs this is the
+  // maximum supported patch count; either way reject over-capacity configs.
+  const sequenceCapacity = mc.exportedPatches * mc.inputPatchLen;
+  if (maxContext > sequenceCapacity) {
+    throw new ConfigValidationError(
+      `maxContext (${maxContext}) exceeds the ONNX model sequence capacity ` +
+        `(${sequenceCapacity} = ${mc.exportedPatches} patches × ${mc.inputPatchLen} values). ` +
+        `Use maxContext ≤ ${sequenceCapacity} or export a model with a larger patch dimension.`,
+    );
+  }
+
   // --- Hard limits ---
   if (maxContext + maxHorizon > mc.contextLimit) {
     throw new ConfigValidationError(

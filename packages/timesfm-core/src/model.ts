@@ -13,7 +13,7 @@
  * });
  *
  * model.compile(createForecastConfig({
- *   maxContext: 1024,
+ *   maxContext: 512,
  *   maxHorizon: 256,
  * }));
  *
@@ -49,8 +49,9 @@ import { preprocess } from './preprocessor';
 import { decode } from './inference/decode-loop';
 import { postProcess } from './postprocessor';
 import { resolveModelConfig } from './model-descriptor';
-import { computeStats } from './utils/stats';
+import { computeZScoreStats } from './utils/stats';
 import { allNonNegative } from './utils/tensor-utils';
+import { cleanSeries } from './utils/nan-handler';
 
 // Cached dynamic import for optional @agentix-e/timesfm-xreg peer dependency.
 //
@@ -64,7 +65,9 @@ import { allNonNegative } from './utils/tensor-utils';
 type XRegModule = typeof import('@agentix-e/timesfm-xreg');
 let _xregModule: XRegModule | null = null;
 let _xregModulePromise: Promise<XRegModule> | null = null;
-let _xregImportFn: (spec: string) => Promise<unknown> = (spec: string) => import(spec);
+const defaultImport = (spec: string): Promise<unknown> => import(spec);
+let _xregImportFn: (spec: string) => Promise<unknown> = defaultImport;
+let _nodeImportFn: (spec: string) => Promise<unknown> = defaultImport;
 
 /**
  * Override the import function used to load @agentix-e/timesfm-xreg.
@@ -77,9 +80,23 @@ let _xregImportFn: (spec: string) => Promise<unknown> = (spec: string) => import
  * @internal
  */
 export function __test_setXregImport(fn: ((spec: string) => Promise<unknown>) | null): void {
-  _xregImportFn = fn ?? ((spec: string) => import(spec));
+  _xregImportFn = fn ?? defaultImport;
   _xregModule = null; // Invalidate cache so next call uses the new fn
   _xregModulePromise = null; // Invalidate pending promise
+}
+
+/**
+ * Override the import function used to load @agentix-e/timesfm-node.
+ *
+ * **Test-only seam** — NOT part of the public API. Exported only so tests
+ * can exercise the dynamic-import failure path without vitest mocking.
+ *
+ * Reset with `null` to restore default behaviour.
+ *
+ * @internal
+ */
+export function __test_setNodeImport(fn: ((spec: string) => Promise<unknown>) | null): void {
+  _nodeImportFn = fn ?? defaultImport;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,21 +176,21 @@ export class TimesFMModel implements ITimesFMModel {
     //   packages; the factory shape is validated at runtime).
     let engine: IInferenceEngine | undefined = options.engine;
     if (!engine) {
+      let nodeMod: {
+        createDefaultEngine: (
+          config: ModelConfig,
+          opts: Pick<ModelLoadOptions, 'executionProvider' | 'intraOpNumThreads'>,
+        ) => IInferenceEngine;
+      };
       try {
         // Dynamic import WITHOUT a type reference to avoid compile-time
         // dependency on @agentix-e/timesfm-node. The module shape is
         // validated at runtime via duck-typing.
-
-        const nodeMod = (await import('@agentix-e/timesfm-node')) as {
-          createDefaultEngine: (
-            config: ModelConfig,
-            opts: Pick<ModelLoadOptions, 'executionProvider' | 'intraOpNumThreads'>,
-          ) => IInferenceEngine;
-        };
-        engine = nodeMod.createDefaultEngine(mc, {
-          executionProvider: options.executionProvider,
-          intraOpNumThreads: options.intraOpNumThreads,
-        });
+        // Non-literal specifier prevents TypeScript from statically resolving
+        // the optional workspace package (which would create a circular
+        // declaration resolution during incremental `tsc -b` rebuilds).
+        const nodeEngineModule = '@agentix-e/timesfm-node';
+        nodeMod = (await _nodeImportFn(nodeEngineModule)) as typeof nodeMod;
       } catch (_e) {
         throw new Error(
           'No inference engine provided. Install @agentix-e/timesfm-node for the ' +
@@ -181,6 +198,12 @@ export class TimesFMModel implements ITimesFMModel {
             'implementation (e.g. TimesFMWebInferenceEngine for browser/WASM).',
         );
       }
+      // Engine construction errors propagate unchanged instead of being
+      // misreported as a missing package.
+      engine = nodeMod.createDefaultEngine(mc, {
+        executionProvider: options.executionProvider,
+        intraOpNumThreads: options.intraOpNumThreads,
+      });
     }
 
     // Narrow to non-undefined for the rest of the method
@@ -270,46 +293,37 @@ export class TimesFMModel implements ITimesFMModel {
       throw new HorizonExceededError(`Horizon ${horizon} exceeds maxHorizon ${fc.maxHorizon}.`);
     }
 
-    // Pad batch to globalBatchSize — synthetic zero-padding series
-    // are appended to align the input count to perCoreBatchSize.
-    // These are tracked separately so we can skip them in the decode
-    // pipeline and trim the output to numInputs, avoiding wasted ONNX
-    // inference on dummy data (~12% compute saving at typical batch sizes).
-    const paddedInputs = [...inputs];
-    const numInputs = inputs.length;
-    const remainder = numInputs % this._globalBatchSize;
-    let padCount = 0;
-    if (remainder !== 0) {
-      padCount = this._globalBatchSize - remainder;
-      for (let i = 0; i < padCount; i++) {
-        paddedInputs.push(new Float32Array([0, 0, 0]));
-      }
-    }
+    // Clean raw series before any statistics are computed.  The Python
+    // reference cleans (linear interpolation of NaN, leading-NaN strip)
+    // inside forecast() before compiled_decode() normalizes inputs; doing
+    // normalization first would turn NaN gaps into zeros at the normalized
+    // mean and silently bypass interpolation.
+    const cleanedInputs = inputs.map((series) => cleanSeries(series));
+    const numInputs = cleanedInputs.length;
 
     // Input z-score normalization
-    let normalizedInputs = paddedInputs;
+    let normalizedInputs: Float32Array[];
     const inputStats: { mu: number; sigma: number }[] = [];
-    /** Per-series flag: true if raw (pre-normalized) input is all ≥ 0. */
+    /** Per-series flag: true if the cleaned raw input is all ≥ 0. */
     const isPositiveFlags: boolean[] = [];
 
     if (fc.normalizeInputs) {
-      normalizedInputs = paddedInputs.map((arr) => {
-        const { mean: mu, std: sigma } = computeStats(arr);
+      normalizedInputs = cleanedInputs.map((arr) => {
+        const { mean: mu, std: sigma } = computeZScoreStats(arr);
         const safeSigma = sigma < 1e-6 ? 1 : sigma;
 
-        const isNonNeg = allNonNegative(arr);
         inputStats.push({ mu, sigma: safeSigma });
-        isPositiveFlags.push(isNonNeg);
+        isPositiveFlags.push(allNonNegative(arr));
 
         const result = new Float32Array(arr.length);
         for (let i = 0; i < arr.length; i++) {
-          result[i] = Number.isFinite(arr[i]!) ? (arr[i]! - mu) / safeSigma : 0;
+          result[i] = (arr[i]! - mu) / safeSigma;
         }
         return result;
       });
     } else {
-      // When not normalizing, still compute positivity flags
-      for (const arr of paddedInputs) {
+      normalizedInputs = cleanedInputs;
+      for (const arr of cleanedInputs) {
         inputStats.push({ mu: 0, sigma: 1 });
         isPositiveFlags.push(allNonNegative(arr));
       }
@@ -320,7 +334,7 @@ export class TimesFMModel implements ITimesFMModel {
     const allBackcasts: Float32Array[] = [];
 
     const batchSize = this._globalBatchSize;
-    const numBatches = Math.ceil(normalizedInputs.length / batchSize);
+    const numBatches = Math.ceil(numInputs / batchSize);
 
     for (let bi = 0; bi < numBatches; bi++) {
       // Abort check at batch boundary
@@ -447,9 +461,9 @@ export class TimesFMModel implements ITimesFMModel {
     }
 
     return {
-      pointForecast: allPointForecasts.slice(0, numInputs),
-      quantileForecast: allQuantileForecasts.slice(0, numInputs),
-      backcast: allBackcasts.length > 0 ? allBackcasts.slice(0, numInputs) : undefined,
+      pointForecast: allPointForecasts,
+      quantileForecast: allQuantileForecasts,
+      backcast: allBackcasts.length > 0 ? allBackcasts : undefined,
     };
   }
 

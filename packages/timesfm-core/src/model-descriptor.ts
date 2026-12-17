@@ -29,11 +29,18 @@ export const PRECISION_DEFAULT: ModelPrecision = 'fp32';
 /** ONNX graph shape information extracted from the exported model. */
 export interface OnnxDescriptor {
   readonly input_name: string;
+  /** Shape at maximum capacity. When `dynamic_sequence` is true, dimension 1 is the maximum patch count. */
   readonly input_shape: readonly number[];
   readonly outputs: Record<string, readonly number[]>;
   readonly opset: number;
   readonly sha256: string;
   readonly size_bytes: number;
+  /**
+   * Whether the ONNX graph accepts a dynamic patch-sequence dimension
+   * (dimension 1 ranges from 1 to `input_shape[1]`).  Optional for backward
+   * compatibility — older fixed-shape exports omit this field (false).
+   */
+  readonly dynamic_sequence?: boolean;
   /**
    * Weight precision of the exported ONNX graph.
    * Optional for backward compatibility with schema-1 descriptors
@@ -100,19 +107,23 @@ export function descriptorToModelConfig(desc: ModelDescriptor): ModelConfig {
   // The mean is at index 0, and quantile indices start at 1.  For the canonical
   // [0.1, 0.2, ..., 0.9] quantile set, this resolves to index 5 (q50).
   // Dynamically computing it supports models with non-standard quantile levels.
-  let decodeIndex = 5; // canonical default
-  let bestDist = Infinity;
-  for (let q = 0; q < quantiles.length; q++) {
-    const dist = Math.abs(quantiles[q]! - 0.5);
-    if (dist < bestDist) {
-      bestDist = dist;
-      decodeIndex = q + 1; // +1 because index 0 is the mean
+  let decodeIndex = 0; // fallback: mean-only output when no quantiles are declared
+  if (quantiles.length > 0) {
+    let bestDist = Infinity;
+    decodeIndex = 1; // first quantile slot (index 0 is the mean)
+    for (let q = 0; q < quantiles.length; q++) {
+      const dist = Math.abs(quantiles[q]! - 0.5);
+      if (dist < bestDist) {
+        bestDist = dist;
+        decodeIndex = q + 1; // +1 because index 0 is the mean
+      }
     }
   }
 
   return Object.freeze({
     contextLimit: arc.context_limit,
     exportedPatches: onx.input_shape[1]!,
+    dynamicSequence: onx.dynamic_sequence === true,
     inputPatchLen: arc.input_patch_len,
     outputPatchLen: arc.output_patch_len,
     outputQuantileLen: arc.output_quantile_len,
@@ -194,6 +205,10 @@ function validateDescriptor(desc: ModelDescriptor): boolean {
   }
   if (!desc.architecture || !desc.onnx) return false;
   if (!desc.onnx.input_shape || desc.onnx.input_shape.length < 3) return false;
+  if (typeof desc.onnx.input_shape[1] !== 'number' || desc.onnx.input_shape[1] < 1) return false;
+  if (desc.onnx.dynamic_sequence !== undefined && typeof desc.onnx.dynamic_sequence !== 'boolean') {
+    return false;
+  }
   return true;
 }
 

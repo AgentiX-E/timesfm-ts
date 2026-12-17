@@ -10,7 +10,7 @@
 import * as fs from 'node:fs';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
-import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core';
+import { TimesFMModel, createForecastConfig, stripTrailingNaNs } from '@agentix-e/timesfm-core';
 
 // ---------------------------------------------------------------------------
 // Logger interface
@@ -28,13 +28,13 @@ export interface CSVForecastLogger {
   error(msg: string): void;
 }
 
+function defaultLog(msg: string): void {
+  console.error(msg);
+}
+
 const defaultLogger: CSVForecastLogger = {
-  info(msg: string) {
-    console.error(msg);
-  },
-  error(msg: string) {
-    console.error(msg);
-  },
+  info: defaultLog,
+  error: defaultLog,
 };
 
 // ---------------------------------------------------------------------------
@@ -68,15 +68,25 @@ interface ParsedCSV {
 // CSV parsing
 // ---------------------------------------------------------------------------
 
-export function parseCSVData(filePath: string, dateCol: string, valueCols?: string[]): ParsedCSV {
-  const stat = fs.statSync(filePath);
-  if (stat.size > 100 * 1024 * 1024) {
+/** Size above which parseCSVData warns about synchronous reads (> 100 MiB). */
+const LARGE_CSV_WARNING_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Emit a warning when a CSV file exceeds the safe synchronous-read size.
+ */
+export function warnIfLargeCSV(sizeBytes: number): void {
+  if (sizeBytes > LARGE_CSV_WARNING_BYTES) {
     console.warn(
-      `Warning: CSV file is ${(stat.size / 1024 / 1024).toFixed(0)} MB — ` +
+      `Warning: CSV file is ${(sizeBytes / 1024 / 1024).toFixed(0)} MB — ` +
         `reading large files synchronously may block the event loop. ` +
         `Consider splitting the file into smaller chunks.`,
     );
   }
+}
+
+export function parseCSVData(filePath: string, dateCol: string, valueCols?: string[]): ParsedCSV {
+  const stat = fs.statSync(filePath);
+  warnIfLargeCSV(stat.size);
   const raw = fs.readFileSync(filePath, 'utf-8');
   const records: Record<string, string>[] = parse(raw, {
     columns: true,
@@ -116,9 +126,7 @@ export function parseCSVData(filePath: string, dateCol: string, valueCols?: stri
  * to @agentix-e/timesfm-core's stripTrailingNaNs for consistency.
  */
 export function removeTrailingNaN(arr: Float32Array): Float32Array {
-  let end = arr.length;
-  while (end > 0 && Number.isNaN(arr[end - 1])) end--;
-  return arr.slice(0, end);
+  return stripTrailingNaNs(arr);
 }
 
 // ---------------------------------------------------------------------------

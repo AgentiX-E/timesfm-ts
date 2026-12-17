@@ -205,7 +205,7 @@ program
   .option('-v, --value-cols <names>', 'Comma-separated value column names (default: all numeric)')
   .option('-o, --output <path>', 'Output file path (default: stdout)')
   .option('--output-format <format>', 'Output format: csv or json', 'csv')
-  .option('--context <number>', 'Max context length', (v: string) => parseInt(v, 10), 1024)
+  .option('--context <number>', 'Max context length', (v: string) => parseInt(v, 10), 512)
   .option('--no-normalize', 'Disable input normalization')
   .option('--no-flip-invariance', 'Disable flip invariance')
   .option('--no-positive', 'Disable positive-value inference')
@@ -242,7 +242,7 @@ program
           : undefined,
         outputPath: options.output as string | undefined,
         outputFormat: ((options.outputFormat as string) || 'csv') as 'csv' | 'json',
-        maxContext: (options.context as number) || 1024,
+        maxContext: (options.context as number) || 512,
         normalizeInputs: options.normalize !== false,
         forceFlipInvariance: options.flipInvariance !== false,
         inferIsPositive: options.positive !== false,

@@ -32,20 +32,6 @@ export interface SummingMatrixResult {
 // Validation helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Look up a value in a Map, throwing a descriptive error when the key
- * is missing instead of using a non-null assertion.  All call-sites in
- * this module are guaranteed to succeed because keys are validated
- * beforehand, but this keeps the type-checker and linter happy.
- */
-function mustGet<K, V>(map: Map<K, V>, key: K, label: string): V {
-  const val = map.get(key);
-  if (val === undefined) {
-    throw new Error(`Internal error: ${label} "${String(key)}" not found in map.`);
-  }
-  return val;
-}
-
 interface ValidationNode {
   id: string;
   parentId: string | null;
@@ -57,11 +43,12 @@ interface ValidationNode {
  * Build adjacency representation and run structural validations:
  *   - Every node has a unique id.
  *   - Exactly one root (parentId === null).
+ *   - Every non-root node references an existing parent.
  *   - No cycles.
- *   - No orphans (every non-root has a valid parentId).
- *   - At least one bottom-level node (leaf, no children).
+ *   - At least one bottom-level node (leaf, no children) — guaranteed for any
+ *     finite tree once the invariants above hold.
  *
- * @returns A Map of node id → ValidationNode.
+ * @returns The adjacency map keyed by node id.
  * @throws {Error} if any structural invariant is violated.
  */
 function validateAndBuildAdjacency(nodes: readonly HierarchyNode[]): Map<string, ValidationNode> {
@@ -81,20 +68,21 @@ function validateAndBuildAdjacency(nodes: readonly HierarchyNode[]): Map<string,
     map.set(n.id, { id: n.id, parentId: n.parentId, children: [], depth: -1 });
   }
 
-  // Second pass: validate parent links & build children lists
+  // Second pass: validate parent links, build children lists, and detect cycles.
+  // Every node has at most one parent, so parent chains must terminate at the
+  // single root; revisiting a node along a chain proves a cycle.
   const roots: string[] = [];
   for (const n of nodes) {
-    if (n.parentId === null) {
-      roots.push(n.id);
-    } else {
+    if (n.parentId !== null) {
       if (!ids.has(n.parentId)) {
         throw new HierarchyValidationError(
           `Node "${n.id}" references unknown parent "${n.parentId}". ` +
             `All parent ids must exist in the hierarchy.`,
         );
       }
-      const parent = mustGet(map, n.parentId, 'parent node');
-      parent.children.push(n.id);
+      map.get(n.parentId)!.children.push(n.id);
+    } else {
+      roots.push(n.id);
     }
   }
 
@@ -109,52 +97,38 @@ function validateAndBuildAdjacency(nodes: readonly HierarchyNode[]): Map<string,
     );
   }
 
-  // Cycle detection via BFS from root
-  const visited = new Set<string>();
-  const queue = [roots[0]];
-
-  while (queue.length > 0) {
-    const id = queue.shift() as string;
-    if (visited.has(id)) {
-      throw new HierarchyValidationError(
-        `Cycle detected in hierarchy — node "${id}" encountered again in BFS traversal. ` +
-          `Ensure the hierarchy is a strict tree (no circular parent references).`,
-      );
+  // Detect cycles: every node has at most one parent, so a parent chain must
+  // terminate at the single root; revisiting a node along a chain proves a cycle.
+  const visitState = new Map<string, 'visiting' | 'done'>();
+  for (const n of nodes) {
+    if (visitState.get(n.id) === 'done') continue;
+    const path: string[] = [];
+    let current: string | null = n.id;
+    while (current !== null && visitState.get(current) !== 'done') {
+      if (visitState.get(current) === 'visiting') {
+        throw new HierarchyValidationError(
+          `Cycle detected in hierarchy — node "${current}" is part of a circular parent chain. ` +
+            `Ensure the hierarchy is a strict tree (no circular parent references).`,
+        );
+      }
+      visitState.set(current, 'visiting');
+      path.push(current);
+      current = map.get(current)!.parentId;
     }
-    visited.add(id);
-    const vn = mustGet(map, id, 'node');
-    for (const child of vn.children) {
+    for (const id of path) visitState.set(id, 'done');
+  }
+
+  // Compute depths via BFS from the validated root (topological order).
+  const rootId = roots[0]!;
+  map.get(rootId)!.depth = 0;
+  const queue = [rootId];
+  for (let head = 0; head < queue.length; head++) {
+    const parent = map.get(queue[head]!)!;
+    for (const child of parent.children) {
+      const childNode = map.get(child)!;
+      childNode.depth = parent.depth + 1;
       queue.push(child);
     }
-  }
-
-  if (visited.size !== nodes.length) {
-    const unreachable = [...ids].filter((id) => !visited.has(id));
-    throw new HierarchyValidationError(
-      `Unreachable nodes detected: ${unreachable.join(', ')}. ` +
-        `All nodes must be descendants of the root.`,
-    );
-  }
-
-  // Compute depths via BFS (topological order)
-  const root = roots[0];
-  mustGet(map, root, 'root node').depth = 0;
-  const bfsQueue = [root];
-  while (bfsQueue.length > 0) {
-    const id = bfsQueue.shift() as string;
-    const vn = mustGet(map, id, 'node');
-    for (const child of vn.children) {
-      mustGet(map, child, 'child node').depth = vn.depth + 1;
-      bfsQueue.push(child);
-    }
-  }
-
-  // Check for at least one leaf
-  const leaves = [...map.values()].filter((vn) => vn.children.length === 0);
-  if (leaves.length === 0) {
-    throw new HierarchyValidationError(
-      'Hierarchy must have at least one bottom-level node (leaf).',
-    );
   }
 
   return map;
@@ -181,7 +155,7 @@ function validateAndBuildAdjacency(nodes: readonly HierarchyNode[]): Map<string,
 export function buildSummingMatrix(hierarchy: HierarchyDefinition): SummingMatrixResult {
   const adj = validateAndBuildAdjacency(hierarchy.nodes);
 
-  // Identify bottom nodes (leaves) — sorted by id for determinism
+  // Bottom nodes (leaves), sorted by id (UTF-16 code-unit order) for determinism.
   const bottomNodeIds = [...adj.values()]
     .filter((vn) => vn.children.length === 0)
     .map((vn) => vn.id)
@@ -189,55 +163,40 @@ export function buildSummingMatrix(hierarchy: HierarchyDefinition): SummingMatri
 
   const n = bottomNodeIds.length;
 
-  // All nodes in topological order: BFS by depth, then sort by id within depth
-  const allNodes = [...adj.values()].sort((a, b) => {
-    if (a.depth !== b.depth) return a.depth - b.depth;
-    return a.id.localeCompare(b.id);
-  });
+  // All nodes in topological order: BFS depth first, then sorted by id.
+  const sortedIds = [...adj.keys()].sort();
+  const idRank = new Map(sortedIds.map((id, index) => [id, index]));
+  const allNodes = [...adj.values()].sort(
+    (a, b) => a.depth - b.depth || idRank.get(a.id)! - idRank.get(b.id)!,
+  );
   const allNodeIds = allNodes.map((vn) => vn.id);
   const m = allNodeIds.length;
 
-  // Build descendant sets for each node via post-order traversal
-  // descendantSet[nodeId] = set of bottom nodes that are descendants
+  // Build descendant sets bottom-up.  Children always have a greater depth
+  // than their parent, so iterating in reverse topological order guarantees
+  // every child's set is ready before its parent is processed.
   const descendantSet = new Map<string, Set<string>>();
-
-  function collectDescendants(id: string): Set<string> {
-    if (descendantSet.has(id)) return mustGet(descendantSet, id, 'descendant');
-    const vn = mustGet(adj, id, 'node');
+  for (let i = allNodes.length - 1; i >= 0; i--) {
+    const vn = allNodes[i]!;
     const set = new Set<string>();
-
     if (vn.children.length === 0) {
-      // Leaf: its own descendant
-      set.add(id);
+      set.add(vn.id);
     } else {
       for (const child of vn.children) {
-        const childSet = collectDescendants(child);
-        for (const d of childSet) set.add(d);
+        for (const d of descendantSet.get(child)!) set.add(d);
       }
     }
-
-    descendantSet.set(id, set);
-    return set;
+    descendantSet.set(vn.id, set);
   }
-
-  // Start traversal from the validated root — ensure correct root regardless of
-  // insertion order (Map iteration order follows the nodes array, which may not
-  // start with the root node).
-  const rootNode = [...adj.values()].find((vn) => vn.parentId === null);
-  if (!rootNode) throw new Error('Internal error: no root node found after validation.');
-  collectDescendants(rootNode.id);
 
   // Build S matrix
   const S: number[][] = [];
   for (let i = 0; i < m; i++) {
     const row: number[] = [];
-    const nodeId = allNodeIds[i];
-    const desc = mustGet(descendantSet, nodeId, 'descendant');
-
+    const desc = descendantSet.get(allNodeIds[i]!)!;
     for (let j = 0; j < n; j++) {
       row.push(desc.has(bottomNodeIds[j]!) ? 1 : 0);
     }
-
     S.push(row);
   }
 

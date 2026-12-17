@@ -1,16 +1,18 @@
 /**
  * XReg (Exogenous Regression) engine for TimesFM covariate forecasting.
  *
- * Mirrors the Python `BatchedInContextXRegLinear` in utils/xreg_lib.py.
+ * Mirrors the Python `forecast_with_covariates()` flow in
+ * `timesfm_2p5_base.py` and `BatchedInContextXRegLinear` in
+ * `utils/xreg_lib.py`.
  *
  * Supports two modes:
- *   - "xreg + timesfm": Fit covariates → forecast residuals with TimesFM → combine.
- *   - "timesfm + xreg": Forecast with TimesFM → fit covariates on residuals → combine.
- *
- * Uses `ml-matrix` for linear algebra (Ridge regression via normal equations).
+ *   - "xreg + timesfm": Fit covariates on context → forecast residuals with
+ *     TimesFM → add covariate forecast.
+ *   - "timesfm + xreg": Forecast with TimesFM → fit covariates on
+ *     (target − backcast) residuals → add covariate forecast.
  */
 
-import { Matrix, solve } from 'ml-matrix';
+import { Matrix, pseudoInverse } from 'ml-matrix';
 import { OneHotEncoder, type Category } from './one-hot-encoder';
 import {
   CovariateError,
@@ -26,14 +28,46 @@ import {
 
 const TOL = 1e-6;
 
-/**
- * Wrap `Matrix.columnVector` to accept `Float32Array`.
- *
- * `ml-matrix` only accepts `number[]` — this wrapper makes the
- * conversion explicit and avoids `as unknown as number[]` casts.
- */
+/** Wrap `Matrix.columnVector` to accept `Float32Array`. */
 function columnVector(arr: Float32Array): Matrix {
   return Matrix.columnVector(Array.from(arr));
+}
+
+/** Deterministic PRNG (mulberry32) for reproducible row subsampling. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Populate a column of z-scored values using the training column statistics. */
+function standardizeColumns(
+  trainCol: number[],
+  testCol: number[],
+): {
+  train: number[];
+  test: number[];
+} {
+  const n = trainCol.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += trainCol[i]!;
+  const mean = sum / Math.max(n, 1);
+  let varSum = 0;
+  for (let i = 0; i < n; i++) {
+    const d = trainCol[i]! - mean;
+    varSum += d * d;
+  }
+  const std = Math.sqrt(varSum / Math.max(n, 1));
+  const safeStd = std > TOL ? std : 1.0;
+  return {
+    train: trainCol.map((v) => (v - mean) / safeStd),
+    test: testCol.map((v) => (v - mean) / safeStd),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -49,13 +83,14 @@ export interface CovariateForecastParams {
   staticNumericalCovariates?: Record<string, number[]>;
   staticCategoricalCovariates?: Record<string, Category[]>;
   xregMode?: XRegMode;
+  /** Per-series target normalization. Defaults to true (Python reference). */
   normalizeXregTargetPerInput?: boolean;
   ridge?: number;
   maxRowsPerCol?: number;
 }
 
 export interface CovariateForecastOutput extends ForecastOutput {
-  /** The pure xreg contribution for each series. */
+  /** The pure xreg contribution for each series (original target scale). */
   xregOutputs: Float32Array[];
 }
 
@@ -64,9 +99,9 @@ export interface CovariateForecastOutput extends ForecastOutput {
 // ---------------------------------------------------------------------------
 
 interface DesignMatrices {
-  /** Design matrix for training (context). */
+  /** Design matrix for training (context), with leading intercept column. */
   xTrain: Matrix;
-  /** Design matrix for test (horizon). */
+  /** Design matrix for test (horizon), with leading intercept column. */
   xTest: Matrix;
 }
 
@@ -75,6 +110,7 @@ function buildDesignMatrices(
   trainLens: number[],
   testLens: number[],
   inputLens: number[],
+  ridge: number,
 ): DesignMatrices {
   const numSeries = params.inputs.length;
   const totalTrain = trainLens.reduce((a, b) => a + b, 0);
@@ -83,145 +119,127 @@ function buildDesignMatrices(
   const trainBlocks: number[][] = [];
   const testBlocks: number[][] = [];
 
-  // ---- Dynamic numerical covariates ----
+  // ---- Dynamic numerical covariates (sorted keys, matching Python) ----
   if (params.dynamicNumericalCovariates) {
     for (const name of Object.keys(params.dynamicNumericalCovariates).sort()) {
       const covs = params.dynamicNumericalCovariates[name]!;
       const trainCol: number[] = [];
       const testCol: number[] = [];
-
       for (let s = 0; s < numSeries; s++) {
-        const cov = covs![s]!;
-        for (let t = inputLens[s]! - trainLens[s]!; t < inputLens[s]!; t++) {
-          trainCol.push(t < cov!.length ? cov![t]! : 0);
-        }
-        for (let t = inputLens[s]!; t < inputLens[s]! + testLens[s]! && t < cov!.length; t++) {
-          testCol.push(cov![t]!);
-        }
+        const cov = covs[s]!;
+        const start = inputLens[s]! - trainLens[s]!;
+        for (let t = start; t < inputLens[s]!; t++) trainCol.push(cov[t]!);
+        for (let t = 0; t < testLens[s]!; t++) testCol.push(cov[inputLens[s]! + t]!);
       }
-
-      // Standardize (z-score) using training data
-      const trainMean = trainCol.reduce((a, b) => a + b, 0) / trainCol.length;
-      const trainStd = Math.sqrt(
-        trainCol.reduce((a, b) => a + (b - trainMean) ** 2, 0) / trainCol.length,
-      );
-      const safeStd = trainStd < 1e-6 ? 1 : trainStd;
-
-      trainBlocks.push(trainCol.map((v) => (v - trainMean) / safeStd));
-      testBlocks.push(testCol.map((v) => (v - trainMean) / safeStd));
+      const scaled = standardizeColumns(trainCol, testCol);
+      trainBlocks.push(scaled.train);
+      testBlocks.push(scaled.test);
     }
   }
 
-  // ---- Static numerical covariates ----
+  // ---- Static numerical covariates (insertion order, matching Python) ----
   if (params.staticNumericalCovariates) {
-    for (const name of Object.keys(params.staticNumericalCovariates).sort()) {
-      const covs = params.staticNumericalCovariates[name];
+    for (const name of Object.keys(params.staticNumericalCovariates)) {
+      const covs = params.staticNumericalCovariates[name]!;
       const trainCol: number[] = [];
       const testCol: number[] = [];
-
       for (let s = 0; s < numSeries; s++) {
-        for (let t = 0; t < trainLens[s]!; t++) trainCol.push(covs![s]! ?? 0);
-        for (let t = 0; t < testLens[s]!; t++) testCol.push(covs![s]! ?? 0);
+        const value = covs[s]!;
+        for (let t = 0; t < trainLens[s]!; t++) trainCol.push(value);
+        for (let t = 0; t < testLens[s]!; t++) testCol.push(value);
       }
-
-      trainBlocks.push(trainCol);
-      testBlocks.push(testCol);
+      // Static columns are z-scored jointly with dynamic numerical columns in
+      // the Python reference (per-column statistics are independent).
+      const scaled = standardizeColumns(trainCol, testCol);
+      trainBlocks.push(scaled.train);
+      testBlocks.push(scaled.test);
     }
   }
 
-  // ---- Dynamic categorical covariates ----
+  // OneHotEncoder drop policy: Python drops the first category only for OLS
+  // (ridge == 0); ridge regression keeps all indicator columns.
+  const drop: 'first' | null = ridge > 0 ? null : 'first';
+
+  // ---- Dynamic categorical covariates (sorted keys) ----
   if (params.dynamicCategoricalCovariates) {
     for (const name of Object.keys(params.dynamicCategoricalCovariates).sort()) {
-      const covs = params.dynamicCategoricalCovariates[name];
-      const encoder = new OneHotEncoder({ drop: 'first', handleUnknown: 'ignore' });
-
-      // Collect all categories for fitting
-      const allCats: Category[] = [];
+      const covs = params.dynamicCategoricalCovariates[name]!;
+      const trainValues: Category[] = [];
+      const testValues: Category[] = [];
       for (let s = 0; s < numSeries; s++) {
-        for (const v of covs![s]!) allCats.push(v);
-      }
-      encoder.fit(allCats);
-
-      // Transform
-      const trainRows: number[][] = [];
-      const testRows: number[][] = [];
-
-      for (let s = 0; s < numSeries; s++) {
-        const cov = covs![s]!;
-        for (let t = inputLens[s]! - trainLens[s]!; t < inputLens[s]!; t++) {
-          trainRows.push(encoder.transform([cov![t]!])[0]!);
-        }
-        for (let t = inputLens[s]!; t < inputLens[s]! + testLens[s]! && t < cov!.length; t++) {
-          testRows.push(encoder.transform([cov![t]!])[0]!);
-        }
+        const cov = covs[s]!;
+        const start = inputLens[s]! - trainLens[s]!;
+        for (let t = start; t < inputLens[s]!; t++) trainValues.push(cov[t]!);
+        for (let t = 0; t < testLens[s]!; t++) testValues.push(cov[inputLens[s]! + t]!);
       }
 
-      // Append columns
+      const encoder = new OneHotEncoder({ drop, handleUnknown: 'ignore' });
+      // Fit on training categories only — fitting on train+test would leak
+      // future category levels into the design matrix.
+      encoder.fit(trainValues);
+      const trainRows = encoder.transform(trainValues);
+      const testRows = encoder.transform(testValues);
+
       for (let c = 0; c < encoder.numColumns; c++) {
-        trainBlocks.push(trainRows.map((r) => r[c] ?? 0));
-        testBlocks.push(testRows.map((r) => r[c] ?? 0));
+        trainBlocks.push(trainRows.map((r) => r[c]!));
+        testBlocks.push(testRows.map((r) => r[c]!));
       }
     }
   }
 
-  // ---- Static categorical covariates ----
+  // ---- Static categorical covariates (insertion order) ----
   if (params.staticCategoricalCovariates) {
-    for (const name of Object.keys(params.staticCategoricalCovariates).sort()) {
-      const covs = params.staticCategoricalCovariates[name];
-      const encoder = new OneHotEncoder({ drop: 'first', handleUnknown: 'ignore' });
-      encoder.fit(covs as Category[]);
+    for (const name of Object.keys(params.staticCategoricalCovariates)) {
+      const covs = params.staticCategoricalCovariates[name]!;
+      const encoder = new OneHotEncoder({ drop, handleUnknown: 'ignore' });
+      encoder.fit(covs);
 
       const trainRows: number[][] = [];
       const testRows: number[][] = [];
-
       for (let s = 0; s < numSeries; s++) {
-        const encoded = encoder.transform([covs![s]!])[0]!;
+        const encoded = encoder.transform([covs[s]!])[0]!;
         for (let t = 0; t < trainLens[s]!; t++) trainRows.push(encoded);
         for (let t = 0; t < testLens[s]!; t++) testRows.push(encoded);
       }
-
       for (let c = 0; c < encoder.numColumns; c++) {
-        trainBlocks.push(trainRows.map((r) => r[c] ?? 0));
-        testBlocks.push(testRows.map((r) => r[c] ?? 0));
+        trainBlocks.push(trainRows.map((r) => r[c]!));
+        testBlocks.push(testRows.map((r) => r[c]!));
       }
     }
   }
 
-  // ---- Transpose: blocks are rows, we need columns → build as [row, col] matrix ----
-
-  // Train matrix: rows = totalTrain, cols = intercept + features
-  const numCols = trainBlocks.length + 1; // +1 for intercept
+  // Build dense matrices: rows are stacked train/test rows, column 0 is the
+  // intercept followed by feature columns.
+  const numCols = trainBlocks.length + 1;
   const xTrainMat = new Matrix(totalTrain, numCols);
   const xTestMat = new Matrix(totalTest, numCols);
 
   for (let r = 0; r < totalTrain; r++) {
-    xTrainMat.set(r, 0, 1.0); // intercept
-    for (let c = 0; c < trainBlocks.length; c++) {
-      xTrainMat.set(r, c + 1, trainBlocks[c]![r]! ?? 0);
-    }
+    xTrainMat.set(r, 0, 1.0);
+    for (let c = 0; c < trainBlocks.length; c++) xTrainMat.set(r, c + 1, trainBlocks[c]![r]!);
   }
-
   for (let r = 0; r < totalTest; r++) {
-    xTestMat.set(r, 0, 1.0); // intercept
-    for (let c = 0; c < testBlocks.length; c++) {
-      xTestMat.set(r, c + 1, testBlocks[c]![r]! ?? 0);
-    }
+    xTestMat.set(r, 0, 1.0);
+    for (let c = 0; c < testBlocks.length; c++) xTestMat.set(r, c + 1, testBlocks[c]![r]!);
   }
 
   return { xTrain: xTrainMat, xTest: xTestMat };
 }
 
 // ---------------------------------------------------------------------------
-// Ridge regression via normal equations
+// Linear regression via pseudo-inverse normal equations
 // ---------------------------------------------------------------------------
 
 /**
- * Solve Ridge regression: β = (XᵀX + λI)⁻¹ Xᵀy
+ * Solve β = pinv(XᵀX + λI) Xᵀy, matching
+ * `jnp.linalg.pinv(x_train.T @ x_train + ridge * I) @ x_train.T @ y`.
  *
- * @param maxRowsPerCol  If > 0, subsample rows to at most maxRowsPerCol * cols
- *                       before fitting (for large design matrices).
+ * Uses the Moore–Penrose pseudo-inverse so rank-deficient / collinear
+ * designs (e.g. OLS with duplicate covariates) are handled without needing
+ * an arbitrary ridge fallback.  `maxRowsPerCol > 0` subsamples rows with a
+ * deterministic seeded shuffle (seed 42, matching the Python default seed).
  */
-function ridgeRegression(
+function fitLinear(
   x: Matrix,
   y: Float32Array,
   ridge: number,
@@ -230,29 +248,24 @@ function ridgeRegression(
   let xMat = x;
   let yVec = y;
 
-  // Subsample if too many rows
   if (maxRowsPerCol > 0) {
     const nrows = x.rows;
     const ncols = x.columns;
     const maxRows = ncols * maxRowsPerCol;
-    if (nrows > maxRows) {
-      // Systematic evenly-spaced sampling for large covariate matrices
-      // When step < 1, avoid duplicates by capping at nrows.
-      const step = nrows / maxRows;
-      const selRows: number[] = [];
-      const seen = new Set<number>();
-      for (let i = 0; i < maxRows && selRows.length < maxRows; i++) {
-        const idx = Math.floor(i * step);
-        if (!seen.has(idx) && idx < nrows) {
-          seen.add(idx);
-          selRows.push(idx);
-        }
+    if (nrows > maxRows && maxRows > 0) {
+      const indices = new Uint32Array(nrows);
+      for (let i = 0; i < nrows; i++) indices[i] = i;
+      const rng = mulberry32(42);
+      for (let i = 0; i < maxRows; i++) {
+        const j = i + Math.floor(rng() * (nrows - i));
+        const tmp = indices[i]!;
+        indices[i] = indices[j]!;
+        indices[j] = tmp;
       }
-      const effectiveRows = selRows.length;
-      const subX = new Matrix(effectiveRows, ncols);
-      const subY = new Float32Array(effectiveRows);
-      for (let i = 0; i < effectiveRows; i++) {
-        const src = selRows[i]!;
+      const subX = new Matrix(maxRows, ncols);
+      const subY = new Float32Array(maxRows);
+      for (let i = 0; i < maxRows; i++) {
+        const src = indices[i]!;
         for (let c = 0; c < ncols; c++) subX.set(i, c, xMat.get(src, c));
         subY[i] = yVec[src]!;
       }
@@ -261,76 +274,43 @@ function ridgeRegression(
     }
   }
 
-  const n = xMat.rows;
   const p = xMat.columns;
-
-  // XᵀX
   const xtx = xMat.transpose().mmul(xMat);
-
-  // Add ridge penalty
   if (ridge > 0) {
-    for (let i = 0; i < p; i++) {
-      xtx.set(i, i, xtx.get(i, i) + ridge);
-    }
+    for (let i = 0; i < p; i++) xtx.set(i, i, xtx.get(i, i) + ridge);
   }
+  const n = xMat.rows;
+  const flatY = new Float32Array(n);
+  for (let i = 0; i < n; i++) flatY[i] = yVec[i]!;
+  const xty = xMat.transpose().mmul(columnVector(flatY));
 
-  // Xᵀy
-  const yFlat = new Float32Array(n);
-  for (let i = 0; i < n; i++) yFlat[i] = yVec[i] ?? 0;
-  const xty = xMat.transpose().mmul(columnVector(yFlat));
-
-  // Solve
-  try {
-    const beta = solve(xtx, xty);
-    const result = new Float32Array(p);
-    for (let i = 0; i < p; i++) result[i] = beta.get(i, 0);
-    return result;
-  } catch {
-    // Singular matrix fallback: increase ridge penalty with recursion guard
-    if (ridge >= 100) {
-      throw new CovariateError(
-        `Ridge regression failed: matrix remains singular after increasing ridge to ${ridge}. ` +
-          `Check for multicollinear or constant covariates.`,
-      );
-    }
-    return ridgeRegression(x, y, ridge + 0.01, maxRowsPerCol);
-  }
+  const beta = pseudoInverse(xtx).mmul(xty);
+  const result = new Float32Array(p);
+  for (let i = 0; i < p; i++) result[i] = beta.get(i, 0);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
-// Main XReg forecast function
+// Per-series target normalization
 // ---------------------------------------------------------------------------
 
-/** Per-series normalization: (x - μ) / σ */
+/** Per-series normalization: (x - μ) / σ (population std, matching np.std). */
 function normalizeXregTargets(batch: Float32Array[]): {
   normalized: Float32Array[];
   stats: { mu: number; sigma: number }[];
 } {
   const stats = batch.map((x) => {
-    // Numerically-stable two-pass variance (matches stats.ts::computeStats).
-    // The one-pass E[X²] − E[X]² formula suffers catastrophic cancellation
-    // when values are large relative to their variance.
-    let sum = 0,
-      n = 0;
-    for (let i = 0; i < x.length; i++) {
-      const v = x[i]!;
-      if (!Number.isFinite(v)) continue;
-      sum += v;
-      n++;
-    }
-    const mu = n > 0 ? sum / n : 0;
-
-    // Second pass: squared deviations from the computed mean
+    if (x.length === 0) return { mu: 0, sigma: 1 };
+    let sum = 0;
+    for (let i = 0; i < x.length; i++) sum += x[i]!;
+    const mu = sum / x.length;
     let varSum = 0;
     for (let i = 0; i < x.length; i++) {
-      const v = x[i]!;
-      if (!Number.isFinite(v)) continue;
-      const diff = v - mu;
-      varSum += diff * diff;
+      const d = x[i]! - mu;
+      varSum += d * d;
     }
-    const variance = n > 0 ? Math.max(0, varSum / n) : 0;
-    const sigma = Math.sqrt(variance);
-    return { mu, sigma: sigma < TOL ? 1 : sigma };
+    const sigma = Math.sqrt(Math.max(0, varSum / x.length));
+    return { mu, sigma: sigma > TOL ? sigma : 1.0 };
   });
   const normalized = batch.map((x, i) => {
     const r = new Float32Array(x.length);
@@ -352,11 +332,15 @@ function renormalizeXregOutputs(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Main XReg forecast function
+// ---------------------------------------------------------------------------
+
 /**
  * Run TimesFM forecast with exogenous covariates.
  *
  * @param model  A compiled TimesFMModel instance.
- * @param params  Covariate forecast parameters.
+ * @param params Covariate forecast parameters.
  */
 export async function forecastWithCovariates(
   model: TimesFMModel,
@@ -368,84 +352,88 @@ export async function forecastWithCovariates(
   const xregMode: XRegMode = params.xregMode ?? 'xreg + timesfm';
   const ridge = params.ridge ?? 0;
   const numSeries = params.inputs.length;
+  const p = model.modelConfig.inputPatchLen;
 
   if (numSeries === 0) {
     throw new CovariateError('At least one input series is required.');
   }
 
-  // Validate covariate array lengths match inputs
+  // ---- Validate covariate outer lengths ----
+  const covSets: Array<{
+    name: string;
+    label: string;
+    count: number;
+  }> = [];
   if (params.dynamicNumericalCovariates) {
     for (const [name, covs] of Object.entries(params.dynamicNumericalCovariates)) {
-      if (covs.length !== numSeries) {
-        throw new CovariateError(
-          `Dynamic numerical covariate "${name}" has ${covs.length} entries but ${numSeries} input series were provided.`,
-        );
-      }
+      covSets.push({
+        name,
+        label: 'Dynamic numerical covariate',
+        count: covs.length,
+      });
     }
   }
   if (params.dynamicCategoricalCovariates) {
     for (const [name, covs] of Object.entries(params.dynamicCategoricalCovariates)) {
-      if (covs.length !== numSeries) {
-        throw new CovariateError(
-          `Dynamic categorical covariate "${name}" has ${covs.length} entries but ${numSeries} input series were provided.`,
-        );
-      }
+      covSets.push({
+        name,
+        label: 'Dynamic categorical covariate',
+        count: covs.length,
+      });
     }
   }
   if (params.staticNumericalCovariates) {
     for (const [name, covs] of Object.entries(params.staticNumericalCovariates)) {
-      if (covs.length !== numSeries) {
-        throw new CovariateError(
-          `Static numerical covariate "${name}" has ${covs.length} entries but ${numSeries} input series were provided.`,
-        );
-      }
+      covSets.push({
+        name,
+        label: 'Static numerical covariate',
+        count: covs.length,
+      });
     }
   }
   if (params.staticCategoricalCovariates) {
     for (const [name, covs] of Object.entries(params.staticCategoricalCovariates)) {
-      if (covs.length !== numSeries) {
-        /* v8 ignore next 3 — length mismatch validation (covered by type system at call sites) */
-        throw new CovariateError(
-          `Static categorical covariate "${name}" has ${covs.length} entries but ${numSeries} input series were provided.`,
-        );
-      }
+      covSets.push({
+        name,
+        label: 'Static categorical covariate',
+        count: covs.length,
+      });
+    }
+  }
+  for (const { name, label, count } of covSets) {
+    if (count !== numSeries) {
+      throw new CovariateError(
+        `${label} "${name}" has ${count} entries but ${numSeries} input series were provided.`,
+      );
     }
   }
 
-  // Validate covariate value finiteness — NaN/Infinity in covariates would
-  // cause Ridge regression to produce NaN coefficients with no clear error.
-  function validateDim2Finiteness(covName: string, covType: string, series: Float32Array[]): void {
-    for (let s = 0; s < series.length; s++) {
-      for (let i = 0; i < series[s]!.length; i++) {
-        if (!Number.isFinite(series[s]![i]!)) {
-          throw new CovariateError(
-            `${covType} covariate "${covName}" series[${s}][${i}] = ${series[s]![i]!} (must be finite). ` +
-              `Clean data before calling forecastXReg().`,
-          );
+  // ---- Validate covariate values are finite ----
+  if (params.dynamicNumericalCovariates) {
+    for (const [name, covs] of Object.entries(params.dynamicNumericalCovariates)) {
+      for (let s = 0; s < covs.length; s++) {
+        const series = covs[s]!;
+        for (let i = 0; i < series.length; i++) {
+          if (!Number.isFinite(series[i]!)) {
+            throw new CovariateError(
+              `Dynamic numerical covariate "${name}" series[${s}][${i}] = ${series[i]!} (must be finite). ` +
+                `Clean data before calling forecastXReg().`,
+            );
+          }
         }
       }
     }
   }
-
-  function validateDim1Finiteness(covName: string, covType: string, series: number[]): void {
-    for (let s = 0; s < series.length; s++) {
-      if (!Number.isFinite(series[s])) {
-        throw new CovariateError(
-          `${covType} covariate "${covName}"[${s}] = ${series[s]} (must be finite). ` +
-            `Clean data before calling forecastXReg().`,
-        );
-      }
-    }
-  }
-
-  if (params.dynamicNumericalCovariates) {
-    for (const [name, covs] of Object.entries(params.dynamicNumericalCovariates)) {
-      validateDim2Finiteness(name, 'Dynamic numerical', covs);
-    }
-  }
   if (params.staticNumericalCovariates) {
     for (const [name, covs] of Object.entries(params.staticNumericalCovariates)) {
-      validateDim1Finiteness(name, 'Static numerical', covs);
+      for (let s = 0; s < covs.length; s++) {
+        if (!Number.isFinite(covs[s])) {
+          throw new CovariateError(
+            `Static numerical covariate "${name}"[${s}] = ${covs[s]} (must be finite). ` +
+              `Clean data before calling forecastXReg().`,
+          );
+        }
+      }
     }
   }
 
@@ -456,48 +444,102 @@ export async function forecastWithCovariates(
 
   for (let s = 0; s < numSeries; s++) {
     if (xregMode === 'timesfm + xreg') {
-      // Don't use first patch for model fitting
-      trainLens.push(Math.max(0, inputLens[s]! - model.modelConfig.inputPatchLen));
+      // The backcast only covers the last `maxContext` points and the first
+      // patch has no reconstruction, matching the Python reference.
+      const contextLen = Math.min(inputLens[s]!, fc.maxContext);
+      trainLens.push(Math.max(0, contextLen - p));
     } else {
       trainLens.push(inputLens[s]!);
     }
+  }
 
-    if (params.dynamicNumericalCovariates) {
-      // Validate all covariates have consistent lengths
-      const covEntries = Object.entries(params.dynamicNumericalCovariates);
-      const firstLen = covEntries[0]![1]![s]!.length;
-      for (const [name, cov] of covEntries) {
-        if (cov[s]!.length !== firstLen) {
+  if (xregMode === 'timesfm + xreg' && !trainLens.some((l) => l > 0)) {
+    throw new CovariateError(
+      `For xregMode='timesfm + xreg', at least one input must be longer than ` +
+        `the input patch length (${p}) to fit the covariates on.`,
+    );
+  }
+
+  const dynamicDict =
+    params.dynamicNumericalCovariates ?? params.dynamicCategoricalCovariates ?? null;
+
+  for (let s = 0; s < numSeries; s++) {
+    let testLen: number;
+    if (dynamicDict) {
+      const firstCovs = dynamicDict[Object.keys(dynamicDict)[0]!]!;
+      const firstLen = firstCovs[s]!.length;
+      // Every dynamic covariate must match input + horizon length per series.
+      for (const [name, covs] of Object.entries(dynamicDict)) {
+        if (covs[s]!.length !== firstLen) {
           throw new CovariateError(
-            `Covariate "${name}" has length ${cov[s]!.length} for series ${s}, ` +
-              `expected ${firstLen} (matching "${covEntries[0]![0]}")`,
+            `Covariate "${name}" has length ${covs[s]!.length} for series ${s}, ` +
+              `expected ${firstLen} (matching "${Object.keys(dynamicDict)[0]!}")`,
           );
         }
       }
-      testLens.push(firstLen - inputLens[s]!);
-    } else if (params.dynamicCategoricalCovariates) {
-      // Validate all categorical covariates have consistent lengths
-      const covEntries = Object.entries(params.dynamicCategoricalCovariates);
-      const firstLen = covEntries[0]![1]![s]!.length;
-      for (const [name, cov] of covEntries) {
-        if (cov[s]!.length !== firstLen) {
-          throw new CovariateError(
-            `Categorical covariate "${name}" has length ${cov[s]!.length} for series ${s}, ` +
-              `expected ${firstLen} (matching "${covEntries[0]![0]}")`,
-          );
-        }
+      if (firstLen < inputLens[s]!) {
+        throw new CovariateError(
+          `Dynamic covariates for series ${s} have length ${firstLen}, shorter than ` +
+            `the input series length ${inputLens[s]}.`,
+        );
       }
-      testLens.push(firstLen - inputLens[s]!);
+      testLen = firstLen - inputLens[s]!;
+      if (testLen > fc.maxHorizon) {
+        throw new CovariateError(
+          `Forecast horizon length inferred from the dynamic covariates is longer than ` +
+            `maxHorizon in the forecast config: ${testLen} > ${fc.maxHorizon}.`,
+        );
+      }
     } else {
-      testLens.push(fc.maxHorizon);
+      testLen = fc.maxHorizon;
+    }
+    testLens.push(testLen);
+  }
+
+  // Ensure all dynamic covariates (numerical + categorical) agree on horizon.
+  if (params.dynamicNumericalCovariates && params.dynamicCategoricalCovariates) {
+    for (const [name, covs] of Object.entries(params.dynamicCategoricalCovariates)) {
+      for (let s = 0; s < numSeries; s++) {
+        const expected = inputLens[s]! + testLens[s]!;
+        if (covs[s]!.length !== expected) {
+          throw new CovariateError(
+            `Dynamic categorical covariate "${name}" has length ${covs[s]!.length} ` +
+              `for series ${s}, expected ${expected} (input + horizon).`,
+          );
+        }
+      }
     }
   }
 
   // ---- Build design matrices ----
-  const { xTrain, xTest } = buildDesignMatrices(params, trainLens, testLens, inputLens);
+  const { xTrain, xTest } = buildDesignMatrices(params, trainLens, testLens, inputLens, ridge);
 
-  // ---- Fit ----
-  const doNormalize = params.normalizeXregTargetPerInput ?? false;
+  const doNormalize = params.normalizeXregTargetPerInput ?? true;
+
+  const combineWithXreg = (
+    tsResult: ForecastOutput,
+    xregOutputs: Float32Array[],
+  ): CovariateForecastOutput => {
+    const pointForecast: Float32Array[] = [];
+    const quantileForecast: Float32Array[][] = [];
+    for (let s = 0; s < numSeries; s++) {
+      const testLen = testLens[s]!;
+      const xreg = xregOutputs[s]!;
+      const point = new Float32Array(testLen);
+      const quant = tsResult.quantileForecast[s]!.map(() => new Float32Array(testLen));
+
+      for (let t = 0; t < testLen; t++) {
+        const delta = xreg[t]!;
+        point[t] = tsResult.pointForecast[s]![t]! + delta;
+        for (let q = 0; q < quant.length; q++) {
+          quant[q]![t] = tsResult.quantileForecast[s]![q]![t]! + delta;
+        }
+      }
+      pointForecast.push(point);
+      quantileForecast.push(quant);
+    }
+    return { pointForecast, quantileForecast, xregOutputs };
+  };
 
   if (xregMode === 'xreg + timesfm') {
     // Step 1: Fit linear model on targets
@@ -506,15 +548,13 @@ export async function forecastWithCovariates(
       return new Float32Array(s.slice(start, inputLens[i]!));
     });
 
-    // Per-series normalization
-    let xregStats: { mu: number; sigma: number }[] | null = null;
+    let stats: { mu: number; sigma: number }[] | null = null;
     if (doNormalize) {
-      const result = normalizeXregTargets(targets);
-      targets = result.normalized;
-      xregStats = result.stats;
+      const normalized = normalizeXregTargets(targets);
+      targets = normalized.normalized;
+      stats = normalized.stats;
     }
 
-    // Flatten targets
     const flatY = new Float32Array(targets.reduce((sum, t) => sum + t.length, 0));
     let offset = 0;
     for (const t of targets) {
@@ -522,13 +562,11 @@ export async function forecastWithCovariates(
       offset += t.length;
     }
 
-    const beta = ridgeRegression(xTrain, flatY, ridge, params.maxRowsPerCol ?? 0);
-
-    // Predict on context and horizon
+    const beta = fitLinear(xTrain, flatY, ridge, params.maxRowsPerCol ?? 0);
     const yHatContext = xTrain.mmul(columnVector(beta));
-    let yHatTest = xTest.mmul(columnVector(beta));
+    const yHatTest = xTest.mmul(columnVector(beta));
 
-    // Step 2: Compute residuals
+    // Step 2: Compute residual targets for TimesFM
     const residuals: Float32Array[] = [];
     let trainOffset = 0;
     for (let s = 0; s < numSeries; s++) {
@@ -543,152 +581,117 @@ export async function forecastWithCovariates(
     // Step 3: Forecast residuals with TimesFM
     const tsResult = await model.forecast(fc.maxHorizon, residuals);
 
-    // If normalized, renormalize the XReg outputs back to original scale
-    if (doNormalize && xregStats) {
-      // Extract yHatTest as per-series arrays
-      const yHatSeries: Float32Array[] = [];
-      let to = 0;
-      for (let s = 0; s < numSeries; s++) {
-        const arr = new Float32Array(testLens[s]!);
-        for (let t = 0; t < testLens[s]!; t++) arr[t] = yHatTest.get(to + t, 0);
-        yHatSeries.push(arr);
-        to += testLens[s]!;
-      }
-      const renormalized = renormalizeXregOutputs(yHatSeries, xregStats);
-      // Rebuild flat yHatTest
-      const flatRenorm = new Float32Array(renormalized.reduce((sum, r) => sum + r.length, 0));
-      let ro = 0;
-      for (const r of renormalized) {
-        flatRenorm.set(r, ro);
-        ro += r.length;
-      }
-      yHatTest = columnVector(flatRenorm);
-    }
-
-    // Step 4: Combine
-    const xregOutputs: Float32Array[] = [];
+    // Step 4: Extract per-series xreg forecast and (optionally) renormalize
+    // the combined forecast back to the original target scale.
+    const xregNormalized: Float32Array[] = [];
     let testOffset = 0;
     for (let s = 0; s < numSeries; s++) {
-      const xreg = new Float32Array(testLens[s]!);
-      for (let t = 0; t < testLens[s]!; t++) {
-        xreg[t] = yHatTest.get(testOffset + t, 0);
-      }
-      xregOutputs.push(xreg);
+      const arr = new Float32Array(testLens[s]!);
+      for (let t = 0; t < testLens[s]!; t++) arr[t] = yHatTest.get(testOffset + t, 0);
+      xregNormalized.push(arr);
       testOffset += testLens[s]!;
     }
-
-    // Combine: forecast + xreg
-    return {
-      pointForecast: tsResult.pointForecast.map((pf: Float32Array, i: number) => {
-        const result = new Float32Array(Math.min(pf.length, testLens[i]!));
-        for (let t = 0; t < result.length; t++) {
-          result[t] = pf[t]! + (xregOutputs[i]![t]! ?? 0);
-        }
-        return result;
-      }),
-      quantileForecast: tsResult.quantileForecast.map((qf: Float32Array[], i: number) => {
-        return qf.map((q: Float32Array) => {
-          const result = new Float32Array(Math.min(q.length, testLens[i]!));
-          for (let t = 0; t < result.length; t++) {
-            result[t] = q[t]! + (xregOutputs[i]![t]! ?? 0);
-          }
-          return result;
-        });
-      }),
-      xregOutputs,
+    const xregOutputs = stats ? renormalizeXregOutputs(xregNormalized, stats) : xregNormalized;
+    if (!stats) {
+      // Without normalization, combine directly; with normalization the
+      // helper renormalizes the sum using per-series target stats.
+      return combineWithXreg(tsResult, xregOutputs);
+    }
+    // When normalized: targets, residual forecasts and xreg predictions are
+    // all in normalized space; compute (forecast + xreg) then denormalize.
+    const normalizedCombined: CovariateForecastOutput = {
+      pointForecast: [],
+      quantileForecast: [],
+      xregOutputs: xregNormalized,
     };
-  } else {
-    // "timesfm + xreg" mode
-    //
-    // 1. Forecast with TimesFM (request backcast via configOverrides — no
-    //    global state mutation, avoiding race conditions on concurrent calls)
-    // 2. Compute residuals = target - backcast
-    // 3. Fit linear model on residuals
-    // 4. Combine: final = pointForecast + xreg_prediction
+    for (let s = 0; s < numSeries; s++) {
+      const testLen = testLens[s]!;
+      const point = new Float32Array(testLen);
+      const quant = tsResult.quantileForecast[s]!.map(() => new Float32Array(testLen));
+      for (let t = 0; t < testLen; t++) {
+        const delta = xregNormalized[s]![t]!;
+        point[t] = tsResult.pointForecast[s]![t]! + delta;
+        for (let q = 0; q < quant.length; q++) {
+          quant[q]![t] = tsResult.quantileForecast[s]![q]![t]! + delta;
+        }
+      }
+      normalizedCombined.pointForecast.push(point);
+      normalizedCombined.quantileForecast.push(quant);
+    }
+    const finalPoint = renormalizeXregOutputs(normalizedCombined.pointForecast, stats);
+    const finalQuant = normalizedCombined.quantileForecast.map((qs, s) =>
+      renormalizeXregOutputs(
+        qs,
+        qs.map(() => stats[s]!),
+      ),
+    );
+    return { pointForecast: finalPoint, quantileForecast: finalQuant, xregOutputs };
+  }
 
-    // Request backcast inline via configOverrides (caller's compiled config is never mutated).
-    const tsResult = await model.forecast(fc.maxHorizon, params.inputs, {
-      configOverrides: { returnBackcast: true },
-    });
+  // ---- "timesfm + xreg" mode ----
+  // 1. Forecast raw inputs with TimesFM and request the backcast.
+  const tsResult = await model.forecast(fc.maxHorizon, params.inputs, {
+    configOverrides: { returnBackcast: true },
+  });
 
-    // Step 2: Compute residuals using backcast (historical reconstruction)
-    const targets: Float32Array[] = params.inputs.map((s, i) => {
-      const start = inputLens[i]! - trainLens[i]!;
-      return new Float32Array(s.slice(start, inputLens[i]!));
-    });
+  // 2. Compute residuals = target - backcast over the training window.
+  const backcasts = tsResult.backcast;
+  if (!backcasts) {
+    throw new ConfigValidationError(
+      'timesfm + xreg mode requires backcast. Ensure returnBackcast is available.',
+    );
+  }
 
-    // Use the backcast portion matching the training window
-    const residuals: Float32Array[] = [];
-    const backcasts = tsResult.backcast;
-    if (!backcasts) {
-      /* v8 ignore next 3 — returnBackcast enforcement (always true in compiled call paths) */
+  const residuals: Float32Array[] = [];
+  for (let s = 0; s < numSeries; s++) {
+    const trainLen = trainLens[s]!;
+    const residual = new Float32Array(trainLen);
+    const targetStart = inputLens[s]! - trainLen;
+    const contextLen = backcasts[s]!.length;
+    const backcastOffset = contextLen - trainLen;
+    if (backcastOffset < 0) {
       throw new ConfigValidationError(
-        'timesfm + xreg mode requires backcast. Ensure the model was compiled with returnBackcast=true.',
+        `Series ${s}: backcast length (${contextLen}) is shorter than training length ` +
+          `(${trainLen}). Ensure model maxContext >= longest input series.`,
       );
     }
-
-    for (let s = 0; s < numSeries; s++) {
-      const residual = new Float32Array(trainLens[s]!);
-      const contextLen = backcasts[s]!.length;
-      const backcastOffset = contextLen - trainLens[s]!;
-
-      // Guard: backcast must be at least as long as the training window.
-      // If inputs exceed the model's compiled maxContext, the backcast is
-      // truncated and cannot cover the full training range.
-      if (backcastOffset < 0) {
-        throw new ConfigValidationError(
-          `Series ${s}: context length (${contextLen}) is shorter than training length ` +
-            `(${trainLens[s]}). Ensure model maxContext >= longest input series.`,
-        );
-      }
-
-      for (let t = 0; t < trainLens[s]!; t++) {
-        residual[t] = targets[s]![t]! - backcasts[s]![backcastOffset + t]!;
-      }
-      residuals.push(residual);
+    for (let t = 0; t < trainLen; t++) {
+      residual[t] = params.inputs[s]![targetStart + t]! - backcasts[s]![backcastOffset + t]!;
     }
-
-    // Step 3: Fit linear model on residuals
-    const flatY = new Float32Array(residuals.reduce((sum, r) => sum + r.length, 0));
-    let offset = 0;
-    for (const r of residuals) {
-      flatY.set(r, offset);
-      offset += r.length;
-    }
-
-    const beta = ridgeRegression(xTrain, flatY, ridge, params.maxRowsPerCol ?? 0);
-    const yHatTest = xTest.mmul(columnVector(beta));
-
-    // Step 4: Combine
-    const xregOutputs: Float32Array[] = [];
-    let testOffset = 0;
-    for (let s = 0; s < numSeries; s++) {
-      const xreg = new Float32Array(testLens[s]!);
-      for (let t = 0; t < testLens[s]!; t++) {
-        xreg[t] = yHatTest.get(testOffset + t, 0);
-      }
-      xregOutputs.push(xreg);
-      testOffset += testLens[s]!;
-    }
-
-    return {
-      pointForecast: tsResult.pointForecast.map((pf: Float32Array, i: number) => {
-        const result = new Float32Array(Math.min(pf.length, testLens[i]!));
-        for (let t = 0; t < result.length; t++) {
-          result[t] = pf[t]! + (xregOutputs[i]![t]! ?? 0);
-        }
-        return result;
-      }),
-      quantileForecast: tsResult.quantileForecast.map((qf: Float32Array[], i: number) => {
-        return qf.map((q: Float32Array) => {
-          const result = new Float32Array(Math.min(q.length, testLens[i]!));
-          for (let t = 0; t < result.length; t++) {
-            result[t] = q[t]! + (xregOutputs[i]![t]! ?? 0);
-          }
-          return result;
-        });
-      }),
-      xregOutputs,
-    };
+    residuals.push(residual);
   }
+
+  // 3. Optionally normalize residual targets per series before fitting.
+  let fitTargets = residuals;
+  let stats: { mu: number; sigma: number }[] | null = null;
+  if (doNormalize) {
+    const normalized = normalizeXregTargets(residuals);
+    fitTargets = normalized.normalized;
+    stats = normalized.stats;
+  }
+
+  const flatY = new Float32Array(fitTargets.reduce((sum, r) => sum + r.length, 0));
+  let offset = 0;
+  for (const r of fitTargets) {
+    flatY.set(r, offset);
+    offset += r.length;
+  }
+
+  const beta = fitLinear(xTrain, flatY, ridge, params.maxRowsPerCol ?? 0);
+  const yHatTest = xTest.mmul(columnVector(beta));
+
+  // 4. Extract per-series xreg forecasts and denormalize if needed.
+  const xregWarm: Float32Array[] = [];
+  let testOffset = 0;
+  for (let s = 0; s < numSeries; s++) {
+    const arr = new Float32Array(testLens[s]!);
+    for (let t = 0; t < testLens[s]!; t++) arr[t] = yHatTest.get(testOffset + t, 0);
+    xregWarm.push(arr);
+    testOffset += testLens[s]!;
+  }
+  const xregOutputs = stats ? renormalizeXregOutputs(xregWarm, stats) : xregWarm;
+
+  // timesfm + xreg combines in raw target scale (TimesFM forecast is already
+  // on the original input scale; xreg contribution is denormalized).
+  return combineWithXreg(tsResult, xregOutputs);
 }

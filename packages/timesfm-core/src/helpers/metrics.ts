@@ -111,11 +111,16 @@ export function smape(actual: Float32Array, predicted: Float32Array): number {
 }
 
 /**
- * Mean Absolute Scaled Error.
+ * Mean Absolute Scaled Error (relative MAE form).
  *
  * MASE = MAE(model) / MAE(naive)
  *
- * Values < 1 indicate the model outperforms the naive (no-change) forecast.
+ * Note on definition: Hyndman & Koehler (2006, §2.2) define MASE with the
+ * in-sample one-step naive MAE in the denominator. Zero-shot forecasting
+ * benchmarks (e.g. TimesFM evaluation harness, GIFT-Eval) use the
+ * out-of-sample naive forecast MAE over the same horizon instead, which is
+ * this function's contract. Values < 1 indicate the model outperforms the
+ * naive (no-change) forecast over the evaluated horizon.
  */
 export function mase(
   actual: Float32Array,

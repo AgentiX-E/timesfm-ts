@@ -36,7 +36,9 @@ function matrixTo2D(m: Matrix): number[][] {
 /** Build Matrix from number[][]. */
 function matrixFrom2D(data: readonly (readonly number[])[]): Matrix {
   const rows = data.length;
-  const cols = rows > 0 ? data[0]!.length : 0;
+  // Callers pass the summing matrix, which always has at least one row
+  // (buildSummingMatrix rejects empty hierarchies).
+  const cols = data[0]!.length;
   const m = new Matrix(rows, cols);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) m.set(r, c, data[r]![c]!);
@@ -165,6 +167,11 @@ export function computeProjectionMatrix(
   },
 ): Matrix {
   const ridge = options?.ridge ?? 1e-6;
+  if (!Number.isFinite(ridge) || ridge <= 0) {
+    throw new ConfigValidationError(
+      `Ridge regularisation must be a positive finite number, got ${ridge}.`,
+    );
+  }
 
   switch (strategy) {
     case 'bu':
@@ -239,14 +246,28 @@ export function reconcileBaseForecasts(
   const m = allNodeIds.length;
   const n = bottomNodeIds.length;
 
-  // Validate every node has a base forecast
-  const horizon = baseForecasts[allNodeIds[0]!]?.length;
+  // Validate every node has a base forecast with a positive shared horizon.
+  const firstId = allNodeIds[0]!;
+  const firstForecast = baseForecasts[firstId];
+  if (!firstForecast || firstForecast.length === 0) {
+    throw new HierarchyValidationError(
+      `Node "${firstId}" is missing from baseForecasts or has an empty horizon.`,
+    );
+  }
+  const horizon = firstForecast.length;
   for (const id of allNodeIds) {
     const bf = baseForecasts[id];
     if (!bf || bf.length !== horizon) {
       throw new HierarchyValidationError(
         `Node "${id}" is missing from baseForecasts or has mismatched horizon length.`,
       );
+    }
+    for (let h = 0; h < horizon; h++) {
+      if (!Number.isFinite(bf[h]!)) {
+        throw new HierarchyValidationError(
+          `Node "${id}" has a non-finite base forecast at horizon step ${h}.`,
+        );
+      }
     }
   }
 
@@ -259,10 +280,27 @@ export function reconcileBaseForecasts(
   let residualCov: Matrix | undefined;
   if (options?.residualCovariance && options.residualCovariance.length > 0) {
     const cov = options.residualCovariance;
-    residualCov = new Matrix(cov.length, cov.length > 0 ? cov[0]!.length : 0);
-    for (let r = 0; r < cov.length; r++) {
-      for (let c = 0; c < cov[r]!.length; c++) {
-        residualCov.set(r, c, cov[r]![c]!);
+    if (cov.length !== m) {
+      throw new HierarchyValidationError(
+        `residualCovariance must be a square ${m}×${m} matrix (got ${cov.length} rows).`,
+      );
+    }
+    residualCov = new Matrix(m, m);
+    for (let r = 0; r < m; r++) {
+      const row = cov[r]!;
+      if (row.length !== m) {
+        throw new HierarchyValidationError(
+          `residualCovariance row ${r} must have ${m} columns (got ${row.length}).`,
+        );
+      }
+      for (let c = 0; c < m; c++) {
+        const v = row[c]!;
+        if (!Number.isFinite(v)) {
+          throw new HierarchyValidationError(
+            `residualCovariance entry (${r}, ${c}) must be finite (got ${v}).`,
+          );
+        }
+        residualCov.set(r, c, v);
       }
     }
   }
@@ -274,28 +312,20 @@ export function reconcileBaseForecasts(
     const diagVals = new Float32Array(m);
     for (let i = 0; i < m; i++) {
       const bf = baseForecasts[allNodeIds[i]!]!;
-      let sum = 0,
-        count = 0;
-      for (let h = 0; h < bf.length; h++) {
-        const v = bf[h]!;
-        if (Number.isFinite(v)) {
-          sum += v;
-          count++;
-        }
-      }
-      const mu = count > 0 ? sum / count : 0;
+      // Every value is finite and horizon > 0 (validated above), so the
+      // sample count equals bf.length.
+      let sum = 0;
+      for (let h = 0; h < bf.length; h++) sum += bf[h]!;
+      const mu = sum / bf.length;
       // Two-pass variance (numerically stable, avoids catastrophic cancellation)
       let variance = 1e-12;
-      if (count > 1) {
+      if (bf.length > 1) {
         let sqDiff = 0;
         for (let h = 0; h < bf.length; h++) {
-          const v = bf[h]!;
-          if (Number.isFinite(v)) {
-            const d = v - mu;
-            sqDiff += d * d;
-          }
+          const d = bf[h]! - mu;
+          sqDiff += d * d;
         }
-        variance = Math.max(sqDiff / (count - 1), 1e-12);
+        variance = Math.max(sqDiff / (bf.length - 1), 1e-12);
       }
       diagVals[i] = variance;
     }
@@ -314,10 +344,10 @@ export function reconcileBaseForecasts(
   const reconciled: Record<string, Float32Array> = {};
 
   for (const id of allNodeIds) {
-    reconciled[id] = new Float32Array(horizon!);
+    reconciled[id] = new Float32Array(horizon);
   }
 
-  for (let h = 0; h < horizon!; h++) {
+  for (let h = 0; h < horizon; h++) {
     // Stack base forecasts into ŷ_b: length-m vector
     const yb: number[] = [];
     for (let i = 0; i < m; i++) {

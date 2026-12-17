@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """
-TimesFM ONNX Model Exporter — 生产级导出工具
+TimesFM ONNX Model Exporter
 
 Exports a TimesFM 2.5 200M PyTorch checkpoint from HuggingFace
 to a self-contained ONNX file for timesfm-ts.
+
+The exported graph uses a dynamic sequence (patch) dimension so the
+TypeScript engine can run arbitrary context lengths up to the model's
+context limit (16,384 steps = 512 patches) and maintain the full token
+history required for exact autoregressive decoding.
 
 Requirements:
     pip install "timesfm[torch]" onnx onnxruntime torch
@@ -44,9 +49,11 @@ DEFAULT_MODEL_ID = "google/timesfm-2.5-200m-pytorch"
 HF_API = "https://huggingface.co/api/models/{model_id}"
 
 # timesfm-2.5 model shapes (after wrapper)
-INPUT_PATCH_LEN = 32   # per-element input patch
-MODEL_PATCHES   = 16   # fixed patches in exported ONNX
-TOKENIZER_DIM   = 64   # = values(32) + mask(32)
+INPUT_PATCH_LEN = 32
+CONTEXT_LIMIT = 16384
+MAX_MODEL_PATCHES = CONTEXT_LIMIT // INPUT_PATCH_LEN  # 512
+DUMMY_PATCHES = 16  # trace shape used for export / validation
+TOKENIZER_DIM = 64  # = values(32) + mask(32)
 
 
 # ─── Step 1: Determine latest model version ──────────────────────────────────
@@ -71,13 +78,14 @@ def check_latest_version(model_id: str = DEFAULT_MODEL_ID) -> dict | None:
 
 # ─── Step 2: Load TimesFM ────────────────────────────────────────────────────
 
-def load_timesfm(model_id: str, torch_compile: bool = False):
-    """Load a TimesFM 2.5 model from HuggingFace or local path."""
+def load_timesfm(model_id: str, torch_compile: bool = False, local_weights: str | None = None):
+    """Load a TimesFM 2.5 model from HuggingFace or a local weights directory."""
     import timesfm
-    print(f"  Loading from: {model_id}")
+    source = local_weights or model_id
+    print(f"  Loading from: {source}")
     t0 = time.time()
     model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(
-        model_id, force_download=False, torch_compile=torch_compile)
+        source, force_download=False, torch_compile=torch_compile)
     model.model.eval()
     params = sum(p.numel() for p in model.model.parameters())
     print(f"  Loaded in {time.time()-t0:.1f}s  |  {params:,} parameters")
@@ -130,23 +138,31 @@ def export_to_onnx(model, output_path: str):
     wrapped = TimesFMWrapper(model.model)
     wrapped.eval()
 
-    # Build dummy — batch=1, patches=MODEL_PATCHES, values + zero mask
-    dummy = torch.zeros(1, MODEL_PATCHES, TOKENIZER_DIM)
-    dummy[..., :INPUT_PATCH_LEN] = torch.randn(1, MODEL_PATCHES, INPUT_PATCH_LEN)
+    # Build dummy trace input — batch=1, DUMMY_PATCHES, values + zero mask
+    dummy = torch.zeros(1, DUMMY_PATCHES, TOKENIZER_DIM)
+    dummy[..., :INPUT_PATCH_LEN] = torch.randn(1, DUMMY_PATCHES, INPUT_PATCH_LEN)
 
     # Quick sanity: PyTorch forward
     with torch.no_grad():
         ref = wrapped(dummy)
 
-    print(f"  Exporting with shape [1, {MODEL_PATCHES}, {TOKENIZER_DIM}] …")
+    patches_dim = torch.export.Dim("patches", min=1, max=MAX_MODEL_PATCHES)
+    print(
+        f"  Exporting with dynamic sequence dim [1, 1..{MAX_MODEL_PATCHES}, {TOKENIZER_DIM}] "
+        f"(trace length {DUMMY_PATCHES}) …"
+    )
     t0 = time.time()
 
     torch.onnx.export(
-        wrapped, dummy, output_path,
+        wrapped,
+        (dummy,),
+        output_path,
         input_names=["inputs"],
         output_names=["input_emb", "output_emb", "output_ts", "output_qs"],
         dynamo=True,
         opset_version=18,
+        dynamic_shapes=({1: patches_dim},),
+        external_data=True,
     )
 
     # Merge external-data back into the .onnx so we have one file
@@ -181,22 +197,31 @@ def validate_onnx(output_path: str, wrapped, dummy):
     session = ort.InferenceSession(output_path, providers=["CPUExecutionProvider"])
     print(f"  ✓  ONNX Runtime session  (providers: {session.get_providers()})")
 
-    # 4c — accuracy vs PyTorch
-    with torch.no_grad():
-        py_out = wrapped(dummy)
-    ort_out = session.run(None, {"inputs": dummy.numpy().astype("float32")})
-
+    # 4c — accuracy vs PyTorch at several dynamic sequence lengths
     names = ["input_emb", "output_emb", "output_ts", "output_qs"]
     all_ok = True
-    for name, py, onx in zip(names, py_out, ort_out):
-        diff = float(abs(onx - py.numpy()).max())
-        ok = diff < 1e-3
-        if not ok:
-            all_ok = False
-        marker = "✓" if ok else "✗"
-        print(f"  {marker}  {name:12s}  shape={list(onx.shape)}  max_diff={diff:.2e}")
+    check_lengths = sorted({DUMMY_PATCHES, 1, 4, 20})
+    for length in check_lengths:
+        if length == DUMMY_PATCHES:
+            probe = dummy
+        else:
+            probe = torch.zeros(1, length, TOKENIZER_DIM)
+            probe[..., :INPUT_PATCH_LEN] = torch.randn(1, length, INPUT_PATCH_LEN)
+        with torch.no_grad():
+            py_out = wrapped(probe)
+        ort_out = session.run(None, {"inputs": probe.numpy().astype("float32")})
+        for name, py, onx in zip(names, py_out, ort_out):
+            diff = float(abs(onx - py.numpy()).max())
+            ok = diff < 1e-3
+            if not ok:
+                all_ok = False
+            marker = "✓" if ok else "✗"
+            print(
+                f"  {marker}  p={length:2d}  {name:12s}  "
+                f"shape={list(onx.shape)}  max_diff={diff:.2e}"
+            )
 
-    # 4d — NaN/Inf check
+    # 4d — NaN/Inf check (on last probe output)
     for name, onx in zip(names, ort_out):
         arr = np.asarray(onx)
         if np.any(np.isnan(arr)):
@@ -221,12 +246,12 @@ def write_model_metadata(output_path: str, model_id: str, hf_info: dict | None):
         "source": model_id,
         "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "size_mb": round(os.path.getsize(output_path) / 1024**2, 1),
-        "input_shape": f"[1, {MODEL_PATCHES}, {TOKENIZER_DIM}]",
+        "input_shape": f"[1, dynamic(1..{MAX_MODEL_PATCHES}), {TOKENIZER_DIM}]",
         "outputs": [
-            "input_emb  [1, 16, 1280]",
-            "output_emb [1, 16, 1280]",
-            "output_ts  [1, 16, 1280]",
-            "output_qs  [1, 16, 10240]",
+            "input_emb  [1, dynamic, 1280]",
+            "output_emb [1, dynamic, 1280]",
+            "output_ts  [1, dynamic, 1280]",
+            "output_qs  [1, dynamic, 10240]",
         ],
         "hf_revision": hf_info.get("sha") if hf_info else None,
     }
@@ -286,13 +311,14 @@ def write_model_descriptor(model, output_path: str, hf_info: dict | None):
         },
         "onnx": {
             "input_name": "inputs",
-            "input_shape": [1, MODEL_PATCHES, TOKENIZER_DIM],
+            "input_shape": [1, MAX_MODEL_PATCHES, TOKENIZER_DIM],
             "outputs": {
-                "input_emb":  [1, MODEL_PATCHES, model_dims],
-                "output_emb": [1, MODEL_PATCHES, model_dims],
-                "output_ts":  [1, MODEL_PATCHES, model_dims],
-                "output_qs":  [1, MODEL_PATCHES, output_quantile_len * (len(quantiles) + 1)]
+                "input_emb":  [1, MAX_MODEL_PATCHES, model_dims],
+                "output_emb": [1, MAX_MODEL_PATCHES, model_dims],
+                "output_ts":  [1, MAX_MODEL_PATCHES, model_dims],
+                "output_qs":  [1, MAX_MODEL_PATCHES, output_quantile_len * (len(quantiles) + 1)]
             },
+            "dynamic_sequence": True,
             "opset": 18,
             "sha256": sha256,
             "size_bytes": size_bytes
@@ -305,7 +331,7 @@ def write_model_descriptor(model, output_path: str, hf_info: dict | None):
             "num_heads": num_heads,
             "model_dims": model_dims,
             "quantiles": quantiles,
-            "context_limit": 16384
+            "context_limit": CONTEXT_LIMIT
         },
         "processing": {
             "preprocessing": "revin",
@@ -371,6 +397,11 @@ Examples:
   python scripts/export-onnx.py --descriptor-only          # metadata only
         """)
     ap.add_argument("-m", "--model", default=DEFAULT_MODEL_ID)
+    ap.add_argument(
+        "--local-weights",
+        default=None,
+        help="Optional local directory with model.safetensors/config.json (skips Hub download)",
+    )
     ap.add_argument("-o", "--output", default="models/timesfm-2.5.onnx")
     ap.add_argument("--check-latest", action="store_true",
                     help="Query HuggingFace for latest model revision, then exit")
@@ -417,7 +448,7 @@ Examples:
         model = onnx.load(args.output)
         onnx.checker.check_model(model)
         session = ort.InferenceSession(args.output, providers=["CPUExecutionProvider"])
-        dummy = np.random.randn(1, MODEL_PATCHES, TOKENIZER_DIM).astype("float32")
+        dummy = np.random.randn(1, DUMMY_PATCHES, TOKENIZER_DIM).astype("float32")
         outs = session.run(None, {"inputs": dummy})
         print(
             f"\n  ✓  Validated — {len(outs)} outputs, "
@@ -428,7 +459,7 @@ Examples:
     # --descriptor-only
     if args.descriptor_only:
         print("\n[1/1] Extracting architecture & writing descriptor …")
-        model = load_timesfm(args.model, torch_compile=False)
+        model = load_timesfm(args.model, torch_compile=False, local_weights=args.local_weights)
         write_model_descriptor(model, args.output, info)
         print(f"\n{'=' * 60}")
         print("  ✅  Descriptor written")
@@ -444,7 +475,9 @@ Examples:
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
 
     print("\n[1/4] Loading TimesFM …")
-    model = load_timesfm(args.model, torch_compile=args.torch_compile)
+    model = load_timesfm(
+        args.model, torch_compile=args.torch_compile, local_weights=args.local_weights
+    )
 
     print(f"\n[2/4] Exporting → {args.output}")
     wrapped, dummy = export_to_onnx(model, args.output)

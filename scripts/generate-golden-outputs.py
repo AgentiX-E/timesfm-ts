@@ -25,7 +25,7 @@ def generate_simple_trend():
 
 def generate_sine_wave():
     t = np.linspace(0, 8 * np.pi, 512, dtype=np.float32)
-    return np.sin(t) + 0.1 * np.random.RandomState(42).randn(512).astype(np.float32)
+    return np.sin(t.astype(np.float64)).astype(np.float32)
 
 
 def generate_step_function():
@@ -35,8 +35,9 @@ def generate_step_function():
 
 
 def generate_with_nans():
-    rng = np.random.RandomState(99)
-    data = rng.randn(256).astype(np.float32) * 5 + 50
+    base = np.linspace(0, 100, 256, dtype=np.float32)
+    osc = 5 * np.sin(np.linspace(0, 8 * np.pi, 256, dtype=np.float32).astype(np.float64))
+    data = (base.astype(np.float64) + osc).astype(np.float32)
     data[50:55] = np.nan
     data[200:205] = np.nan
     return data
@@ -47,21 +48,24 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="packages/timesfm-core/test/golden-outputs.json")
+    parser.add_argument(
+        "--model-path",
+        default="google/timesfm-2.5-200m-pytorch",
+        help="HuggingFace model id or local weights directory",
+    )
     args = parser.parse_args()
 
     from timesfm import TimesFM_2p5_200M_torch
     from timesfm.configs import ForecastConfig as PyForecastConfig
 
-    print("Loading TimesFM 2.5 200M from HuggingFace...")
-    tfm = TimesFM_2p5_200M_torch.from_pretrained(
-        "google/timesfm-2.5-200m-pytorch",
-    )
+    print(f"Loading TimesFM 2.5 200M from {args.model_path}...")
+    tfm = TimesFM_2p5_200M_torch.from_pretrained(args.model_path)
 
     print("Compiling model...")
     tfm.compile(
         PyForecastConfig(
             max_context=512,
-            max_horizon=64,
+            max_horizon=256,
             normalize_inputs=True,
             use_continuous_quantile_head=True,
             force_flip_invariance=True,
@@ -77,7 +81,7 @@ def main():
             "horizon": 24,
         },
         "sine_wave": {
-            "description": "Sine wave with small noise over 512 points",
+            "description": "Deterministic sine wave over 512 points",
             "data": generate_sine_wave().tolist(),
             "horizon": 32,
         },
@@ -87,9 +91,14 @@ def main():
             "horizon": 24,
         },
         "with_nans": {
-            "description": "Series with internal NaN gaps",
+            "description": "Deterministic trended sine with internal NaN gaps",
             "data": generate_with_nans().tolist(),
             "horizon": 24,
+        },
+        "long_horizon_trend": {
+            "description": "Linear trend 10-100 over 256 points, 256-step horizon (AR decode)",
+            "data": generate_simple_trend().tolist(),
+            "horizon": 256,
         },
     }
 
@@ -123,7 +132,11 @@ def main():
             {
                 "model": "google/timesfm-2.5-200m-pytorch",
                 "source": "Python TimesFM reference implementation",
-                "generated_at": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+                "generated_at": __import__("datetime").datetime.now(
+                    __import__("datetime").timezone.utc
+                )
+                .isoformat()
+                .replace("+00:00", "Z"),
                 "test_cases": results,
             },
             f,

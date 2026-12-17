@@ -49,7 +49,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { createWriteStream, existsSync } from 'node:fs';
+import { createWriteStream } from 'node:fs';
+import { finished } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DownloadError, ChecksumMismatchError, ProxyAuthError } from './errors';
@@ -361,18 +362,12 @@ async function applyProxyToFetch(proxy: ProxyConfig | null): Promise<{
     // Fallback: undici ProxyAgent not available (e.g., bundled environment).
     // Use environment variables — Node ≥ 20 undici respects HTTPS_PROXY.
     // Returns a restore function so the caller can undo the env mutation after download.
-    if (proxy) {
-      const restoreEnv = applyProxyEnv(proxy);
-      return { fetchOptions: {}, restoreEnv };
-    }
-    return { fetchOptions: {} };
+    const restoreEnv = applyProxyEnv(proxy);
+    return { fetchOptions: {}, restoreEnv };
   }
 }
 
 // ─── Core download function ─────────────────────────────────────────────────
-// v8 ignore: the download + extraction path requires GitHub Releases (network)
-// and is exercised by the model-release workflow's validate job.  Cache-only
-// paths (resolution, proxy config parsing, SHA-256) are covered by unit tests.
 
 /**
  * Download the TimesFM ONNX model as a zip, extract, and verify.
@@ -418,168 +413,173 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
     fetchOptions: proxyFetchOpts,
     restoreEnv,
     dispose,
-  } = await applyProxyToFetch(proxyConfig ? proxyConfig : null);
+  } = await applyProxyToFetch(proxyConfig);
 
-  /* v8 ignore start — GitHub Releases download + stream require network access */
-  // Stream download zip
-  const fetchOptions: RequestInit = {
-    redirect: 'follow',
-    headers: { Accept: 'application/octet-stream' },
-    ...proxyFetchOpts,
-  };
-
-  let response: Response;
+  // Ensure proxy resources and environment mutations are always released,
+  // including HTTP error responses and aborted downloads.
   try {
-    response = await fetch(url, fetchOptions);
-  } catch (err) {
-    // Provide a more helpful error for proxy-related failures
-    restoreEnv?.();
-    const message = (err as Error).message || String(err);
-    if (
-      proxyConfig &&
-      (message.includes('proxy') ||
-        message.includes('ECONNREFUSED') ||
-        message.includes('ENOTFOUND') ||
-        message.includes('tunnel') ||
-        message.includes('407'))
-    ) {
+    // Stream download zip
+    const fetchOptions: RequestInit = {
+      redirect: 'follow',
+      headers: { Accept: 'application/octet-stream' },
+      ...proxyFetchOpts,
+    };
+
+    let response: Response;
+    try {
+      response = await fetch(url, fetchOptions);
+    } catch (err) {
+      const baseMessage = err instanceof Error ? err.message : String(err);
+      const cause = err instanceof Error ? err.cause : undefined;
+      const message = cause instanceof Error ? `${baseMessage}: ${cause.message}` : baseMessage;
+      if (proxyConfig && /proxy|ECONNREFUSED|ENOTFOUND|tunnel|407/i.test(message)) {
+        throw new DownloadError(
+          `Failed to connect through proxy (${proxyConfig.url}): ${message}\n` +
+            `Verify proxy configuration and connectivity.` +
+            (proxyConfig.username ? `\nAuthenticating as: ${proxyConfig.username}` : ''),
+          0,
+        );
+      }
       throw new DownloadError(
-        `Failed to connect through proxy (${proxyConfig.url}): ${message}\n` +
-          `Verify proxy configuration and connectivity.` +
-          (proxyConfig.username ? `\nAuthenticating as: ${proxyConfig.username}` : ''),
+        `Failed to download model: ${message}\n` +
+          `URL: ${url}\n` +
+          `If the model is not available, export it locally:\n` +
+          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
+          `  python scripts/export-onnx.py --output ${dest}`,
         0,
       );
     }
-    throw new DownloadError(
-      `Failed to download model: ${message}\n` +
-        `URL: ${url}\n` +
-        `If the model is not available, export it locally:\n` +
-        `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
-        `  python scripts/export-onnx.py --output ${dest}`,
-      0,
-    );
-  }
 
-  if (!response.ok) {
-    // Detect proxy authentication failures (HTTP 407) and throw the specific error type
-    restoreEnv?.();
-    if (response.status === 407) {
+    if (!response.ok) {
+      // Detect proxy authentication failures (HTTP 407) and throw the specific error type
+      if (response.status === 407) {
+        const proxyHint = proxyConfig
+          ? `\nProxy: ${proxyConfig.url}` +
+            (proxyConfig.username ? ` (user: ${proxyConfig.username})` : '')
+          : '';
+        throw new ProxyAuthError(
+          `Proxy authentication required (HTTP 407).${proxyHint}\n` +
+            `Set proxy credentials via environment variables:\n` +
+            `  TIMESFM_PROXY_URL=http://proxy:8080\n` +
+            `  TIMESFM_PROXY_USERNAME=user\n` +
+            `  TIMESFM_PROXY_PASSWORD=pass\n` +
+            `Or pass them as DownloadOptions.proxy.`,
+          response.status,
+        );
+      }
       const proxyHint = proxyConfig
-        ? `\nProxy: ${proxyConfig.url}` +
-          (proxyConfig.username ? ` (user: ${proxyConfig.username})` : '')
+        ? `\nProxy was configured (${proxyConfig.url}). Verify proxy credentials and connectivity.`
         : '';
-      throw new ProxyAuthError(
-        `Proxy authentication required (HTTP 407).${proxyHint}\n` +
-          `Set proxy credentials via environment variables:\n` +
-          `  TIMESFM_PROXY_URL=http://proxy:8080\n` +
-          `  TIMESFM_PROXY_USERNAME=user\n` +
-          `  TIMESFM_PROXY_PASSWORD=pass\n` +
-          `Or pass them as DownloadOptions.proxy.`,
+      throw new DownloadError(
+        `Failed to download model (HTTP ${response.status}): ${url}\n` +
+          `If the model is not available as a GitHub Release, export it locally:\n` +
+          `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
+          `  python scripts/export-onnx.py --output ${dest}` +
+          proxyHint,
         response.status,
       );
     }
-    const proxyHint = proxyConfig
-      ? `\nProxy was configured (${proxyConfig.url}). Verify proxy credentials and connectivity.`
-      : '';
-    throw new DownloadError(
-      `Failed to download model (HTTP ${response.status}): ${url}\n` +
-        `If the model is not available as a GitHub Release, export it locally:\n` +
-        `  pip install "timesfm[torch]" onnx onnxruntime torch\n` +
-        `  python scripts/export-onnx.py --output ${dest}` +
-        proxyHint,
-      response.status,
-    );
-  }
 
-  const total = parseInt(response.headers.get('content-length') || '0', 10);
-  const totalMB = total > 0 ? total / 1024 / 1024 : profile.expectedZipSize / 1024 / 1024;
-  const totalBytes = total > 0 ? total : profile.expectedZipSize;
+    const total = parseInt(response.headers.get('content-length') || '0', 10);
+    const totalMB = total > 0 ? total / 1024 / 1024 : profile.expectedZipSize / 1024 / 1024;
+    const totalBytes = total > 0 ? total : profile.expectedZipSize;
 
-  const fileStream = createWriteStream(tmpZip);
-  const reader = response.body?.getReader();
-  if (!reader) throw new DownloadError('No response body — cannot download model', 0);
+    const reader = response.body?.getReader();
+    if (!reader) throw new DownloadError('No response body — cannot download model', 0);
 
-  let received = 0;
-  const startTime = Date.now();
-  let lastLogAt = 0;
-  let lastProgressAt = 0; // throttle onProgress to at most once per 200ms
+    const fileStream = createWriteStream(tmpZip);
+    let received = 0;
+    const startTime = Date.now();
+    let lastLogBucket = -1;
+    let lastProgressAt = 0; // throttle onProgress to at most once per 200ms
+    let zipSize = 0;
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        received += value.length;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          received += value.length;
 
-        // Write to stream with backpressure handling.
-        // Register a single error handler on the stream (not per-chunk)
-        // to avoid listener accumulation that would cause memory leaks
-        // and MaxListenersExceededWarning over large downloads.
-        const writeOk = fileStream.write(value);
-        if (!writeOk) {
-          await new Promise<void>((resolve, reject) => {
-            fileStream.once('drain', () => {
-              fileStream.removeAllListeners('error');
-              resolve();
+          // Write to stream with backpressure handling.
+          // Register a single error handler on the stream (not per-chunk)
+          // to avoid listener accumulation that would cause memory leaks
+          // and MaxListenersExceededWarning over large downloads.
+          const writeOk = fileStream.write(value);
+          if (!writeOk) {
+            await new Promise<void>((resolve, reject) => {
+              fileStream.once('drain', () => {
+                fileStream.removeAllListeners('error');
+                resolve();
+              });
+              fileStream.once('error', (err) => {
+                fileStream.removeAllListeners('drain');
+                reject(err);
+              });
             });
-            fileStream.once('error', (err) => {
-              fileStream.removeAllListeners('drain');
-              reject(err);
-            });
-          });
-        }
+          }
 
-        const receivedMB = received / 1024 / 1024;
-        const elapsed = (Date.now() - startTime) / 1000;
-        const speed = elapsed > 0 ? receivedMB / elapsed : 0;
+          const receivedMB = received / 1024 / 1024;
+          const elapsed = (Date.now() - startTime) / 1000;
+          const speed = receivedMB / Math.max(elapsed, 1e-3);
 
-        if (options.onProgress) {
-          // Throttle: call at most once per 200ms.  Each chunk is ~64KB and
-          // an 885 MB download produces ~14,000 chunks — calling onProgress
-          // on every chunk would flood the event loop with 10,000+ callbacks.
-          const now = Date.now();
-          if (now - lastProgressAt >= 200) {
-            lastProgressAt = now;
-            options.onProgress(receivedMB, totalMB, speed);
+          if (options.onProgress) {
+            // Throttle: call at most once per 200ms.  Each chunk is ~64KB and
+            // an 885 MB download produces ~14,000 chunks — calling onProgress
+            // on every chunk would flood the event loop with 10,000+ callbacks.
+            const now = Date.now();
+            if (now - lastProgressAt >= 200) {
+              lastProgressAt = now;
+              options.onProgress(receivedMB, totalMB, speed);
+            }
+          }
+
+          const logBucket = Math.floor(receivedMB / 50);
+          if (logBucket !== lastLogBucket) {
+            lastLogBucket = logBucket;
+            const pct = total > 0 ? ((received / totalBytes) * 100).toFixed(0) : '?';
+            log(
+              `  ${receivedMB.toFixed(0)} / ${totalMB.toFixed(0)} MB (${pct}%) @ ${speed.toFixed(1)} MB/s`,
+            );
           }
         }
-
-        if (Math.floor(receivedMB / 50) > lastLogAt) {
-          lastLogAt = Math.floor(receivedMB / 50);
-          const pct = total > 0 ? ((received / totalBytes) * 100).toFixed(0) : '?';
-          log(
-            `  ${receivedMB.toFixed(0)} / ${totalMB.toFixed(0)} MB (${pct}%) @ ${speed.toFixed(1)} MB/s`,
-          );
-        }
       }
+
+      await new Promise<void>((resolve, reject) => {
+        fileStream.end(() => resolve());
+        fileStream.once('error', reject);
+      });
+
+      // Final progress callback — always fires at 100% regardless of throttle
+      if (options.onProgress) {
+        const finalMB = received / 1024 / 1024;
+        const finalElapsed = (Date.now() - startTime) / 1000;
+        options.onProgress(finalMB, totalMB, finalMB / Math.max(finalElapsed, 1e-3));
+      }
+
+      // Verify zip size
+      zipSize = fs.statSync(tmpZip).size;
+      if (total > 0 && zipSize !== total) {
+        throw new DownloadError(
+          `Download incomplete: expected ${total} bytes, got ${zipSize} bytes.`,
+          0,
+        );
+      }
+
+      // Extract zip → cacheDir (gives timesfm-2.5.onnx + model-descriptor.json)
+      log('  Extracting...');
+      await extractZip(tmpZip, cacheDir);
+    } catch (err) {
+      fileStream.on('error', () => {
+        /* ignore stream errors during cleanup */
+      });
+      fileStream.destroy();
+      await finished(fileStream).catch(() => {
+        /* expected ERR_STREAM_PREMATURE_CLOSE after destroy */
+      });
+      fs.rmSync(tmpZip, { force: true });
+      throw err;
     }
-
-    await new Promise<void>((resolve, reject) => {
-      fileStream.end(() => resolve());
-      fileStream.once('error', reject);
-    });
-
-    // Final progress callback — always fires at 100% regardless of throttle
-    if (options.onProgress) {
-      const finalMB = received / 1024 / 1024;
-      const finalElapsed = (Date.now() - startTime) / 1000;
-      options.onProgress(finalMB, totalMB, finalElapsed > 0 ? finalMB / finalElapsed : 0);
-    }
-
-    // Verify zip size
-    const zipSize = fs.statSync(tmpZip).size;
-    if (total > 0 && zipSize !== total) {
-      throw new DownloadError(
-        `Download incomplete: expected ${total} bytes, got ${zipSize} bytes.`,
-        0,
-      );
-    }
-
-    // Extract zip → cacheDir (gives timesfm-2.5.onnx + model-descriptor.json)
-    log('  Extracting...');
-    await extractZip(tmpZip, cacheDir);
-
-    /* v8 ignore stop */
 
     // Read descriptor for SHA verification
     let expectedSha256: string | null = null;
@@ -596,7 +596,6 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
       const actualSha256 = await sha256File(dest);
       if (actualSha256 !== expectedSha256) {
         cleanupPartial(cacheDir, profile);
-        restoreEnv?.();
         throw new ChecksumMismatchError(
           `Checksum mismatch!\n  Expected: ${expectedSha256}\n  Got:      ${actualSha256}`,
         );
@@ -604,28 +603,16 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
     }
 
     // Clean up zip
-    try {
-      fs.unlinkSync(tmpZip);
-    } catch {
-      /* best-effort */
-    }
+    fs.rmSync(tmpZip, { force: true });
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     log(
       `  Downloaded & extracted ${(zipSize / 1024 / 1024).toFixed(0)} MB in ${elapsed}s → ${dest}`,
     );
-    restoreEnv?.();
-    await dispose?.();
     return dest;
-  } catch (err) {
+  } finally {
     restoreEnv?.();
     await dispose?.();
-    try {
-      fs.unlinkSync(tmpZip);
-    } catch {
-      /* best-effort */
-    }
-    throw err;
   }
 }
 
@@ -722,61 +709,27 @@ function spawnExtractor(command: string, args: string[]): Promise<void> {
 // ─── SHA-256 ────────────────────────────────────────────────────────────────
 
 /**
- * Compute SHA-256 of a file asynchronously using streaming I/O.
+ * Compute SHA-256 of a file using a streaming pipeline.
  *
- * Uses Node.js stream pipeline to avoid blocking the event loop
- * during hash computation of large files (e.g., 885 MB ONNX model).
+ * Streams in 64 KiB chunks so hashing a 885 MB ONNX model never blocks the
+ * event loop or allocates a full-file buffer in memory.
  *
- * Falls back to synchronous hashing for small files (< 100 MB)
- * where the event-loop overhead of async I/O isn't justified.
+ * Exported for unit testing; not part of the package's public API.
+ *
+ * @internal
  */
-async function sha256File(filePath: string): Promise<string> {
-  const { statSync, createReadStream } = await import('node:fs');
+export async function sha256File(filePath: string): Promise<string> {
+  const { createReadStream } = await import('node:fs');
   const { pipeline } = await import('node:stream/promises');
-
-  const fileSize = statSync(filePath).size;
-  // For files under 100 MB, sync is faster (avoids async overhead)
-  if (fileSize < 100 * 1024 * 1024) {
-    return sha256FileSync(filePath);
-  }
-
   const hasher = createHash('sha256');
-  const readStream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
-
-  try {
-    await pipeline(readStream, hasher);
-  } catch {
-    // Fall back to sync on stream failure (e.g., permission issues)
-    return sha256FileSync(filePath);
-  }
-
-  return hasher.digest('hex');
-}
-
-/** Synchronous SHA-256 fallback for small files or stream failure. */
-function sha256FileSync(filePath: string): string {
-  const hasher = createHash('sha256');
-  const buf = Buffer.alloc(64 * 1024);
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    let bytes: number;
-    while ((bytes = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-      hasher.update(buf.subarray(0, bytes));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  await pipeline(createReadStream(filePath, { highWaterMark: 64 * 1024 }), hasher);
   return hasher.digest('hex');
 }
 
 /** Clean up partial extraction artifacts. */
 function cleanupPartial(cacheDir: string, profile: PrecisionProfile): void {
   for (const f of [profile.onnxFilename, DESCRIPTOR_FILENAME]) {
-    try {
-      fs.unlinkSync(path.join(cacheDir, f));
-    } catch {
-      /* ignore */
-    }
+    fs.rmSync(path.join(cacheDir, f), { force: true });
   }
 }
 
@@ -787,10 +740,9 @@ function cleanupPartial(cacheDir: string, profile: PrecisionProfile): void {
  * Uses the expected model size (885 MB ± tolerance) rather than
  * a loose 100 MB heuristic.
  */
-function isModelCachedAtPath(p: string, minSize?: number): boolean {
-  if (!existsSync(p)) return false;
+function isModelCachedAtPath(p: string, minSize: number): boolean {
   try {
-    return fs.statSync(p).size >= (minSize ?? 800 * 1024 * 1024);
+    return fs.statSync(p).size >= minSize;
   } catch {
     return false;
   }

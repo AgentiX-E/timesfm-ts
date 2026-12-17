@@ -120,6 +120,7 @@ export function updateRunningStats(
 export function computeStats(
   values: Float32Array,
   mask?: Uint8Array,
+  options: { ddof?: number } = {},
 ): { mean: number; std: number } {
   // First pass: count valid (finite, unmasked) values and compute mean
   let n = 0;
@@ -147,7 +148,63 @@ export function computeStats(
     varSum += diff * diff;
   }
 
-  const variance = Math.max(0, varSum / n);
+  const ddof = options.ddof ?? 0;
+  const denom = n - ddof;
+  if (denom <= 0) return { mean, std: 0 };
+  const variance = Math.max(0, varSum / denom);
 
   return { mean, std: Math.sqrt(variance) };
+}
+
+/**
+ * Compute input z-score statistics using the Python reference's
+ * overflow-safe magnitude scaling and unbiased (sample) standard deviation:
+ *
+ * ```
+ * magnitude = max(abs(x)).clamp_min(1)
+ * scaled = x / magnitude
+ * mu = mean(scaled) * magnitude
+ * sigma = std(scaled, unbiased=True) * magnitude
+ * ```
+ *
+ * Matches `compiled_decode()` in timesfm_2p5_torch.py.  Requires at least
+ * two finite values to produce a non-zero sample standard deviation; for
+ * fewer values sigma is 0 (which callers guard with a safe-sigma fallback).
+ */
+export function computeZScoreStats(
+  values: Float32Array,
+  mask?: Uint8Array,
+): { mean: number; std: number } {
+  let n = 0;
+  let sum = 0;
+  let maxAbs = 0;
+
+  for (let i = 0; i < values.length; i++) {
+    if (mask && mask[i] !== 0) continue;
+    const v = values[i]!;
+    if (!Number.isFinite(v)) continue;
+    n++;
+    sum += v;
+    const a = Math.abs(v);
+    if (a > maxAbs) maxAbs = a;
+  }
+
+  if (n === 0) return { mean: 0, std: 0 };
+
+  const magnitude = Math.max(1, maxAbs);
+  const meanScaled = sum / n / magnitude;
+  let varSum = 0;
+  for (let i = 0; i < values.length; i++) {
+    if (mask && mask[i] !== 0) continue;
+    const v = values[i]!;
+    if (!Number.isFinite(v)) continue;
+    const diff = v / magnitude - meanScaled;
+    varSum += diff * diff;
+  }
+
+  const mean = meanScaled * magnitude;
+  if (n < 2) return { mean, std: 0 };
+  const std = Math.sqrt(Math.max(0, varSum / (n - 1))) * magnitude;
+
+  return { mean, std };
 }

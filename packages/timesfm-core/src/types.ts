@@ -89,7 +89,7 @@ export interface ForecastConfig {
  * Frozen to match Python's frozen-dataclass semantics.
  */
 export const DEFAULT_FORECAST_CONFIG: Readonly<ForecastConfig> = Object.freeze({
-  maxContext: 1024,
+  maxContext: 512,
   maxHorizon: 256,
   normalizeInputs: true,
   perCoreBatchSize: 1,
@@ -114,8 +114,25 @@ export interface ModelConfig {
   /** Maximum context + horizon (16,384 for v2.5). */
   readonly contextLimit: number;
 
-  /** Number of patches in the exported ONNX model's fixed batch dimension. */
+  /**
+   * Number of patches in the exported ONNX model's sequence dimension.
+   *
+   * For fixed-shape graphs this is the exact graph length (inputs are padded
+   * to this many patches).  For dynamic-sequence graphs
+   * (`dynamicSequence === true`) this is the maximum supported sequence
+   * length; inputs are fed at their exact patch count.
+   */
   readonly exportedPatches: number;
+
+  /**
+   * Whether the exported ONNX graph accepts a dynamic patch-sequence length.
+   *
+   * When `true`, the engine feeds the exact number of patches per forward
+   * pass (up to `exportedPatches`) instead of padding to a fixed shape, and
+   * the decode loop can retain the full token history for exact
+   * autoregressive decoding.  Defaults to `false` (fixed-shape graph).
+   */
+  readonly dynamicSequence?: boolean;
 
   /** Input patch length — number of time steps per input patch. */
   readonly inputPatchLen: number;

@@ -10,11 +10,7 @@
  * don't need covariate forecasting.
  */
 declare module '@agentix-e/timesfm-xreg' {
-  import type {
-    TimesFMModel,
-    CovariateForecastParams,
-    CovariateForecastOutput,
-  } from '@agentix-e/timesfm-core';
+  import type { TimesFMModel, CovariateForecastParams, CovariateForecastOutput } from '../index';
 
   /**
    * Run TimesFM forecast with exogenous covariates.

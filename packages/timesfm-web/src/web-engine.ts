@@ -83,6 +83,34 @@ const defaultLogger: WebEngineLogger = {
   },
 };
 
+/**
+ * Resolve the onnxruntime-web distribution directory from node_modules.
+ *
+ * Returns a path with a trailing slash, or `null` when the package cannot be
+ * resolved (the browser case, where the CDN fallback is used instead).
+ *
+ * @internal
+ */
+export async function detectNodeWasmPath(
+  resolveEntry: () => Promise<string> | string = defaultOrtEntryResolver,
+): Promise<string | null> {
+  try {
+    const pkgDir = await resolveEntry();
+    const { dirname } = await import('node:path');
+    let distDir = dirname(pkgDir);
+    if (!distDir.endsWith('/')) distDir += '/';
+    return distDir;
+  } catch {
+    return null;
+  }
+}
+
+async function defaultOrtEntryResolver(): Promise<string> {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  return req.resolve('onnxruntime-web');
+}
+
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
@@ -176,23 +204,11 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
       // Ensure trailing slash — onnxruntime-web concatenates filenames directly
       ort.env.wasm.wasmPaths = this._wasmPath.endsWith('/') ? this._wasmPath : this._wasmPath + '/';
     } else if (!ort.env.wasm.wasmPaths) {
-      // Try Node.js detection: resolve onnxruntime-web from node_modules
-      try {
-        const { createRequire } = await import('node:module');
-        const { dirname } = await import('node:path');
-        const req = createRequire(import.meta.url);
-        const pkgDir = req.resolve('onnxruntime-web');
-        // onnxruntime-web's CJS entry (main field) is dist/ort.node.min.js.
-        // Use path.dirname to strip the filename and get the dist/ directory.
-        let distDir = dirname(pkgDir);
-        if (!distDir.endsWith('/')) distDir += '/';
-        ort.env.wasm.wasmPaths = distDir;
-      } catch {
-        // Browser fallback: use jsdelivr CDN with the configured version.
-        // The cdnVersion can be set in the constructor to match the installed
-        // onnxruntime-web peer dependency version.
-        ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${this._cdnVersion}/dist/`;
-      }
+      // Try Node.js detection: resolve onnxruntime-web from node_modules.
+      // Browser fallback: jsdelivr CDN with the configured version.
+      const detected = await detectNodeWasmPath();
+      ort.env.wasm.wasmPaths =
+        detected ?? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${this._cdnVersion}/dist/`;
     }
 
     // Disable multi-threading in browser (not supported in all contexts)
@@ -300,14 +316,25 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
       const input = inputs[b];
       const mask = masks[b];
       const numInputPatches = Math.floor(input!.length / inputPatchLen);
+      const dynamic = this._config.dynamicSequence === true;
+      if (dynamic && numInputPatches > this._config.exportedPatches) {
+        throw new InferenceError(
+          `[TimesFM Web] Input has ${numInputPatches} patches, exceeding the dynamic ONNX ` +
+            `model sequence capacity (${this._config.exportedPatches} patches).`,
+        );
+      }
+      if (dynamic && numInputPatches < 1) {
+        throw new InferenceError('[TimesFM Web] Input must contain at least one patch.');
+      }
 
-      // Build padded input to match exported model shape, interleaving
-      // values and masks per patch (identical to Node.js ONNX engine).
-      const totalLen = this._config.exportedPatches * tokenizerLen;
-      const flatInputs = new Float32Array(totalLen);
+      // Dynamic graphs receive the exact patch count; fixed-shape graphs are
+      // padded to `exportedPatches`. Values and masks are interleaved per
+      // patch (identical to the Node.js ONNX engine).
       const copyPatches = Math.min(numInputPatches, this._config.exportedPatches);
+      const runtimePatches = dynamic ? copyPatches : this._config.exportedPatches;
+      const flatInputs = new Float32Array(runtimePatches * tokenizerLen);
 
-      for (let p = 0; p < this._config.exportedPatches; p++) {
+      for (let p = 0; p < runtimePatches; p++) {
         const basePatch = p * tokenizerLen;
         if (p < copyPatches) {
           for (let i = 0; i < inputPatchLen; i++) {
@@ -315,21 +342,20 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
             flatInputs[basePatch + inputPatchLen + i] = mask![p * inputPatchLen + i]!;
           }
         } else {
-          // Padding patch: values=0, mask=1 (ignored)
+          // Unused sequence positions: values=0, mask=0 (valid). Causal
+          // attention guarantees these trailing patches cannot influence the
+          // earlier real patches; mask=1 would be counted as leading padding
+          // and mask the real patches out.
           for (let i = 0; i < inputPatchLen; i++) {
             flatInputs[basePatch + i] = 0;
-            flatInputs[basePatch + inputPatchLen + i] = 1;
+            flatInputs[basePatch + inputPatchLen + i] = 0;
           }
         }
       }
 
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports
       const feeds: Record<string, import('onnxruntime-web').Tensor> = {
-        [inputName]: new ort.Tensor('float32', flatInputs, [
-          1,
-          this._config.exportedPatches,
-          tokenizerLen,
-        ]),
+        [inputName]: new ort.Tensor('float32', flatInputs, [1, runtimePatches, tokenizerLen]),
       };
 
       const results = await session.run(feeds);
@@ -374,13 +400,15 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
   private async _warmup(): Promise<void> {
     if (!this._session || !this._ortModule) return;
 
-    const exportedPatches = this._config.exportedPatches;
+    // Dynamic-sequence graphs accept any patch count up to the capacity;
+    // warm up with a single patch to keep startup latency minimal.
+    const warmupPatches = this._config.dynamicSequence === true ? 1 : this._config.exportedPatches;
     const tokenizerInputDims = this._config.inputPatchLen * 2; // values + mask
 
-    const dummyInput = new Float32Array(1 * exportedPatches * tokenizerInputDims);
+    const dummyInput = new Float32Array(1 * warmupPatches * tokenizerInputDims);
     const inputTensor = new this._ortModule.Tensor('float32', dummyInput, [
       1,
-      exportedPatches,
+      warmupPatches,
       tokenizerInputDims,
     ]);
 

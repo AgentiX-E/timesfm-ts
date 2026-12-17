@@ -41,12 +41,13 @@ export function revin(
   const sigmaFlat = flattenParam(sigma, len);
 
   if (reverse) {
-    // x * σ + μ
+    // x * safe_sigma + μ (safe_sigma mirrors Python `where(sigma < eps, 1.0, sigma)`)
     for (let i = 0; i < len; i++) {
-      result[i] = values[i]! * sigmaFlat[i]! + muFlat[i]!;
+      const safeSigma = sigmaFlat[i]! < TOLERANCE ? 1.0 : sigmaFlat[i]!;
+      result[i] = values[i]! * safeSigma + muFlat[i]!;
     }
   } else {
-    // (x - μ) / max(σ, ε)
+    // (x - μ) / safe_sigma
     for (let i = 0; i < len; i++) {
       const safeSigma = sigmaFlat[i]! < TOLERANCE ? 1.0 : sigmaFlat[i]!;
       result[i] = (values[i]! - muFlat[i]!) / safeSigma;
@@ -100,10 +101,10 @@ export function revinBatch(
 
       for (let i = 0; i < patchLen && patchOffset + i < totalLen; i++) {
         const idx = patchOffset + i;
+        const safeS = s < TOLERANCE ? 1.0 : s;
         if (reverse) {
-          out[idx] = values[b]![idx]! * s + m;
+          out[idx] = values[b]![idx]! * safeS + m;
         } else {
-          const safeS = s < TOLERANCE ? 1.0 : s;
           out[idx] = (values[b]![idx]! - m) / safeS;
         }
       }
@@ -165,10 +166,10 @@ export function revinBatch4D(
           const m = mu[muIndex]![0]!;
           const s = sigma[muIndex]![0]!;
 
+          const safeS = s < TOLERANCE ? 1.0 : s;
           if (reverse) {
-            out[idx] = values[b]![idx]! * s + m;
+            out[idx] = values[b]![idx]! * safeS + m;
           } else {
-            const safeS = s < TOLERANCE ? 1.0 : s;
             out[idx] = (values[b]![idx]! - m) / safeS;
           }
         }

@@ -83,14 +83,7 @@ export class TimesFMNodeEngine implements IInferenceEngine {
     }
 
     if (!options?.skipWarmup) {
-      try {
-        await this._warmup();
-      } catch (err) {
-        console.warn(
-          `[TimesFM] Warmup inference failed: ${(err as Error).message}. ` +
-            `First forecast() may be slower or fail.`,
-        );
-      }
+      await this._warmup();
     }
     this._loaded = true;
   }
@@ -105,19 +98,22 @@ export class TimesFMNodeEngine implements IInferenceEngine {
       const inputName = session.inputNames[0];
       if (!inputName) return;
 
-      const dummyInput = new Float32Array(1 * this._config.exportedPatches * tokenizerLen);
+      // Dynamic-sequence graphs accept any patch count up to the capacity;
+      // warm up with a single patch to keep startup latency minimal.
+      const warmupPatches =
+        this._config.dynamicSequence === true ? 1 : this._config.exportedPatches;
+      const dummyInput = new Float32Array(1 * warmupPatches * tokenizerLen);
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports
       const feeds: Record<string, import('onnxruntime-node').Tensor> = {
-        [inputName]: new ort.Tensor('float32', dummyInput, [
-          1,
-          this._config.exportedPatches,
-          tokenizerLen,
-        ]),
+        [inputName]: new ort.Tensor('float32', dummyInput, [1, warmupPatches, tokenizerLen]),
       };
       await session.run(feeds);
-      /* v8 ignore next 3 — warmup failure only triggers on broken ONNX Runtime installs */
-    } catch {
-      // Warmup failure is non-fatal — first real inference will handle it
+    } catch (err) {
+      // Warmup failure is non-fatal — first real inference will handle it.
+      console.warn(
+        `[TimesFM] Warmup inference failed: ${(err as Error).message}. ` +
+          `First forecast() may be slower or fail.`,
+      );
     }
   }
 
@@ -174,11 +170,24 @@ export class TimesFMNodeEngine implements IInferenceEngine {
         const input = inputs[b]!;
         const mask = masks[b]!;
         const numInputPatches = Math.floor(input.length / inputPatchLen);
+        const dynamic = this._config.dynamicSequence === true;
+        if (dynamic && numInputPatches > this._config.exportedPatches) {
+          throw new Error(
+            `Input has ${numInputPatches} patches, exceeding the dynamic ONNX model ` +
+              `sequence capacity (${this._config.exportedPatches} patches).`,
+          );
+        }
+        if (dynamic && numInputPatches < 1) {
+          throw new Error('Input must contain at least one patch.');
+        }
 
-        const flatInputs = new Float32Array(1 * this._config.exportedPatches * tokenizerLen);
         const copyPatches = Math.min(numInputPatches, this._config.exportedPatches);
+        // Dynamic graphs receive the exact patch count; fixed-shape graphs
+        // are padded to `exportedPatches`.
+        const runtimePatches = dynamic ? copyPatches : this._config.exportedPatches;
+        const flatInputs = new Float32Array(1 * runtimePatches * tokenizerLen);
 
-        for (let p = 0; p < this._config.exportedPatches; p++) {
+        for (let p = 0; p < runtimePatches; p++) {
           const basePatch = p * tokenizerLen;
           if (p < copyPatches) {
             for (let i = 0; i < inputPatchLen; i++) {
@@ -186,27 +195,26 @@ export class TimesFMNodeEngine implements IInferenceEngine {
               flatInputs[basePatch + inputPatchLen + i] = mask![p * inputPatchLen + i]!;
             }
           } else {
+            // Unused sequence positions are zero-filled with mask=0 (valid).
+            // Attention is causal, so later positions cannot influence earlier
+            // (real) patch outputs; using mask=1 here would inflate the
+            // model's leading-padding count and mask the real patches.
             for (let i = 0; i < inputPatchLen; i++) {
               flatInputs[basePatch + i] = 0;
-              flatInputs[basePatch + inputPatchLen + i] = 1;
+              flatInputs[basePatch + inputPatchLen + i] = 0;
             }
           }
         }
 
         // eslint-disable-next-line @typescript-eslint/consistent-type-imports
         const feeds: Record<string, import('onnxruntime-node').Tensor> = {
-          [inputName]: new ort.Tensor('float32', flatInputs, [
-            1,
-            this._config.exportedPatches,
-            tokenizerLen,
-          ]),
+          [inputName]: new ort.Tensor('float32', flatInputs, [1, runtimePatches, tokenizerLen]),
         };
 
         const sessionResults = await session.run(feeds);
 
         // eslint-disable-next-line @typescript-eslint/consistent-type-imports
         const extract = (t: import('onnxruntime-node').Tensor) => {
-          /* v8 ignore next 2 — TimesFM ONNX models always output float32 tensors */
           if (t.type !== 'float32') {
             throw new Error(`Expected float32 tensor, got ${t.type}`);
           }

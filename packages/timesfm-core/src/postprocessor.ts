@@ -50,149 +50,173 @@ export function postProcess(
 ): ForecastOutput {
   const batchSize = decodeResult.pfOutputs.length;
   const { pfOutputs, quantileSpreads, arOutputs } = decodeResult;
+  const numQ = mc.numQuantiles;
+  const perPatch = mc.outputPatchLen * numQ;
 
-  // ---- Step 1: Assemble full forecast ----
+  // ---- Step 1: Assemble full forecast (last output patch + AR outputs) ----
+  // Keeps the full un-truncated horizon so flip averaging, the continuous
+  // quantile head and backcast extraction all see identical shapes to the
+  // Python reference (`compile()` / `_compiled_decode()`).
   let fullForecasts: Float32Array[] = [];
-
   for (let b = 0; b < batchSize; b++) {
-    // Take the last output patch
-    const perPatch = mc.outputPatchLen * mc.numQuantiles;
-    const lastPatch = pfOutputs[b]!.slice(pfOutputs[b]!.length - perPatch);
-
-    // Concatenate with AR outputs
-    let full = new Float32Array(lastPatch);
-    if (arOutputs) {
-      const arFlat = arOutputs[b]!;
-      const combined = new Float32Array(full!.length + arFlat.length);
-      combined.set(full, 0);
-      combined.set(arFlat, full!.length);
-      full = combined;
+    const pf = pfOutputs[b]!;
+    const lastPatch = pf.length > perPatch ? pf.slice(pf.length - perPatch) : pf;
+    let full: Float32Array;
+    if (arOutputs && arOutputs[b]) {
+      const ar = arOutputs[b]!;
+      full = new Float32Array(lastPatch.length + ar.length);
+      full.set(lastPatch, 0);
+      full.set(ar, lastPatch.length);
+    } else {
+      full = new Float32Array(lastPatch);
     }
-
-    // Truncate to horizon
-    full = full!.slice(0, horizon * mc.numQuantiles);
     fullForecasts.push(full);
   }
 
+  let spreads: Float32Array[] = quantileSpreads;
+  const pfForBackcast: Float32Array[] = pfOutputs;
+
   // ---- Step 2: Flip invariance ----
   // Formula: forecast_final = (forecast(x) - forecast(-x)) / 2
-  // This guarantees f(-x) = -f(x) as a mathematical invariant.
+  // Applied consistently to the forecast, quantile spreads, and prefill
+  // outputs (backcast) exactly as in the Python reference.
   if (fc.forceFlipInvariance && flipDecode) {
-    const { pfOutputs: flipPf, arOutputs: flipAr } = flipDecode;
+    const { pfOutputs: flipPf, quantileSpreads: flipQs, arOutputs: flipAr } = flipDecode;
 
-    // Build the flipped forecast from the negated-input decode
+    spreads = spreads.map((qs, b) => {
+      const flipSpread = flipQuantileArray(flipQs[b] ?? new Float32Array(qs.length), numQ);
+      return elementwiseMean(qs, negate(flipSpread));
+    });
+
     for (let b = 0; b < batchSize; b++) {
-      const perPatch = mc.outputPatchLen * mc.numQuantiles;
-      const lastFlipPf = flipPf[b]!.slice(flipPf[b]!.length - perPatch);
-      const flippedLast = flipQuantileArray(lastFlipPf, mc.numQuantiles);
+      const flipPfArr = flipPf[b]!;
+      const flipLastPatch =
+        flipPfArr.length > perPatch ? flipPfArr.slice(flipPfArr.length - perPatch) : flipPfArr;
+      const flippedLast = flipQuantileArray(flipLastPatch, numQ);
 
-      let combined = new Float32Array(flippedLast);
-      if (flipAr) {
-        const flippedAr = flipQuantileArray(flipAr[b]!, mc.numQuantiles);
-        const tmp = new Float32Array(flippedLast.length + flippedAr.length);
-        tmp.set(flippedLast, 0);
-        tmp.set(flippedAr, flippedLast.length);
-        combined = tmp;
+      let flippedFull = flippedLast;
+      if (flipAr && flipAr[b]) {
+        const flippedAr = flipQuantileArray(flipAr[b]!, numQ);
+        flippedFull = new Float32Array(flippedLast.length + flippedAr.length);
+        flippedFull.set(flippedLast, 0);
+        flippedFull.set(flippedAr, flippedLast.length);
       }
-      const flippedFull = combined.slice(0, horizon * mc.numQuantiles);
 
-      // (forecast(x) - forecast(-x)) / 2
       fullForecasts[b] = elementwiseMean(fullForecasts[b]!, negate(flippedFull));
+
+      // Average the prefill outputs too — the backcast is extracted from
+      // these averaged tensors in the reference implementation.
+      const flippedPf = flipQuantileArray(flipPfArr, numQ);
+      pfForBackcast[b] = elementwiseMean(pfOutputs[b]!, negate(flippedPf));
     }
   }
 
   // ---- Step 3: Continuous quantile head ----
   if (fc.useContinuousQuantileHead) {
-    fullForecasts = applyContinuousQuantileHead(fullForecasts, quantileSpreads, horizon, mc);
+    fullForecasts = applyContinuousQuantileHead(
+      fullForecasts.map((f) => f),
+      spreads,
+      horizon,
+      mc,
+    );
   }
 
-  // ---- Step 4: Return backcast (if requested) ----
-  // Backcast is extracted from the raw pfOutputs after flip invariance (Step 2)
-  // and continuous quantile head (Step 3) have already been applied to
-  // fullForecasts. The extraction uses pfOutputs, which are the original
-  // prefill outputs — Steps 1–3 only modify fullForecasts, not pfOutputs.
-  // Backcast = model's reconstruction of historical context (all but last output patch)
-  let backcastOutputs: Float32Array[] | undefined;
+  // --- Truncate forecast horizon ---
+  const forecastLength = horizon * numQ;
+  const truncatedForecasts: Float32Array[] = fullForecasts.map((f) =>
+    f.length > forecastLength ? f.slice(0, forecastLength) : f,
+  );
+
+  // ---- Step 4: Backcast extraction (last output patch excluded) ----
+  // Python: `pf_outputs[:, :-1, :p, :].reshape(batch, -1, q)` — first
+  // `inputPatchLen` steps of every non-final output patch.  The returned
+  // backcast is the median (decodeIndex) reconstruction in 1-D per series,
+  // matching the documented `ForecastOutput.backcast` contract and XReg
+  // residual computation.
+  let backcastFullQuantiles: Float32Array[] | null = null;
   if (fc.returnBackcast) {
-    backcastOutputs = pfOutputs.map((pf) => {
-      const perPatch = mc.outputPatchLen * mc.numQuantiles;
+    backcastFullQuantiles = pfForBackcast.map((pf) => {
       const numPatches = Math.floor(pf.length / perPatch);
       if (numPatches < 2) return new Float32Array(0);
-      // Extract all but the last output patch, taking inputPatchLen per patch
-      const backcastLen = (numPatches - 1) * mc.inputPatchLen * mc.numQuantiles;
-      const backcast = new Float32Array(backcastLen);
+      const backSteps = (numPatches - 1) * mc.inputPatchLen;
+      const back = new Float32Array(backSteps * numQ);
       for (let p = 0; p < numPatches - 1; p++) {
         const patchStart = p * perPatch;
         for (let i = 0; i < mc.inputPatchLen; i++) {
-          for (let q = 0; q < mc.numQuantiles; q++) {
-            const srcIdx = patchStart + i * mc.numQuantiles + q;
-            const dstIdx = (p * mc.inputPatchLen + i) * mc.numQuantiles + q;
-            backcast[dstIdx] = pf[srcIdx]!;
+          const srcBase = patchStart + i * numQ;
+          const dstBase = (p * mc.inputPatchLen + i) * numQ;
+          for (let q = 0; q < numQ; q++) {
+            back[dstBase + q] = pf[srcBase + q]!;
           }
         }
       }
-      return backcast;
+      return back;
     });
-
-    // Apply the same z-score reversal to backcast if inputs were normalized
-    if (fc.normalizeInputs && inputStats) {
-      backcastOutputs = backcastOutputs.map((bc, b) => {
-        const { mu, sigma } = inputStats[b] ?? { mu: 0, sigma: 1 };
-        const safeSigma = sigma < 1e-6 ? 1.0 : sigma;
-        const result = new Float32Array(bc.length);
-        for (let i = 0; i < bc.length; i++) {
-          result[i] = bc[i]! * safeSigma + mu;
-        }
-        return result;
-      });
-    }
   }
+
+  // Combine [backcast | forecast] before crossing fix, normalization reversal
+  // and positive clamping — matching the Python reference order.
+  let combined: Float32Array[] = truncatedForecasts.map((forecast, b) => {
+    const back = backcastFullQuantiles?.[b];
+    if (!back || back.length === 0) return forecast;
+    const out = new Float32Array(back.length + forecast.length);
+    out.set(back, 0);
+    out.set(forecast, back.length);
+    return out;
+  });
 
   // ---- Step 5: Fix quantile crossing ----
   if (fc.fixQuantileCrossing) {
-    fullForecasts = fullForecasts.map((f) =>
-      fixQuantileCrossing(f, mc.numQuantiles, mc.decodeIndex),
-    );
+    combined = combined.map((f) => fixQuantileCrossing(f, numQ, mc.decodeIndex));
   }
 
   // ---- Step 6: Input normalization reversal ----
   if (fc.normalizeInputs && inputStats) {
-    fullForecasts = reverseInputNormalization(fullForecasts, inputStats);
+    combined = reverseInputNormalization(combined, inputStats);
   }
 
   // ---- Step 7: Positive clamping ----
-  // Only clamp series whose raw input was all ≥ 0 (matching Python reference behavior).
-  // This is determined by model.ts which passes the per-series isPositiveFlags.
+  // Only clamp series whose cleaned raw input was all ≥ 0 (matching the
+  // Python reference behavior).  Applied to the combined vector exactly
+  // like the reference (includes backcast).
   if (fc.inferIsPositive && isPositiveFlags) {
-    fullForecasts = fullForecasts.map((f, b) => {
-      return isPositiveFlags[b] ? clipMin(f, 0) : f;
-    });
+    combined = combined.map((f, b) => (isPositiveFlags[b] ? clipMin(f, 0) : f));
   }
 
-  // ---- Step 8: Split into point and quantile outputs ----
+  // ---- Step 8: Split into point, quantile, and backcast outputs ----
   const pointForecast: Float32Array[] = [];
   const quantileForecast: Float32Array[][] = [];
+  const backcastOutputs: Float32Array[] | undefined = fc.returnBackcast ? [] : undefined;
 
   for (let b = 0; b < batchSize; b++) {
-    const qLen = horizon;
-    const numQ = mc.numQuantiles;
-    const pointArr = new Float32Array(qLen);
-    const quantArr: Float32Array[] = [];
+    const back = backcastFullQuantiles?.[b];
+    const backSteps = back ? Math.floor(back.length / numQ) : 0;
+    const values = combined[b]!;
 
-    for (let q = 0; q < numQ; q++) {
-      quantArr.push(new Float32Array(qLen));
-    }
+    const pointArr = new Float32Array(horizon);
+    const quantArr: Float32Array[] = [];
+    for (let q = 0; q < numQ; q++) quantArr.push(new Float32Array(horizon));
 
     for (let h = 0; h < horizon; h++) {
+      const base = (backSteps + h) * numQ;
       for (let q = 0; q < numQ; q++) {
-        const val = fullForecasts[b]![h * numQ + q]!;
-        quantArr[q]![h] = Number.isFinite(val) ? val : 0;
+        const val = values[base + q];
+        quantArr[q]![h] = val !== undefined && Number.isFinite(val) ? val : 0;
       }
       pointArr[h] = quantArr[mc.decodeIndex]![h]!;
     }
 
     pointForecast.push(pointArr);
     quantileForecast.push(quantArr);
+
+    if (backcastOutputs) {
+      const bc = new Float32Array(backSteps);
+      for (let h = 0; h < backSteps; h++) {
+        const val = values[h * numQ + mc.decodeIndex];
+        bc[h] = val !== undefined && Number.isFinite(val) ? val : 0;
+      }
+      backcastOutputs.push(bc);
+    }
   }
 
   return { pointForecast, quantileForecast, backcast: backcastOutputs };
