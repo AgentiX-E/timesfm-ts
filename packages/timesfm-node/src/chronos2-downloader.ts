@@ -23,12 +23,14 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import {
   ChecksumMismatchError,
   DownloadError,
   downloadFile,
   extractZip,
   recordVerifiedFile,
+  replaceFile,
   resolveProxyConfig,
   sha256File,
   verifyFileIntegrity,
@@ -46,9 +48,12 @@ export const CHRONOS2_RELEASE_ASSET = 'chronos-2-onnx.zip';
 /** Primary GitHub Release URL of the packaged Chronos-2 ONNX model. */
 export const CHRONOS2_GITHUB_RELEASE_URL = `https://github.com/AgentiX-E/timesfm-ts/releases/download/${CHRONOS2_RELEASE_TAG}/${CHRONOS2_RELEASE_ASSET}`;
 
-/** Official Hugging Face URL of the dynamic fp32 Chronos-2 ONNX export. */
+/**
+ * Official Hugging Face URL of the dynamic fp32 Chronos-2 ONNX export,
+ * pinned to the reviewed revision recorded in `models/chronos-2-descriptor.json`.
+ */
 export const CHRONOS2_HUGGINGFACE_URL =
-  'https://huggingface.co/OpenSTEF/chronos-2-onnx/resolve/main/chronos-2.onnx';
+  'https://huggingface.co/OpenSTEF/chronos-2-onnx/resolve/aaef5a553dbbf6e94c3427c2c6bdd7280ede495c/chronos-2.onnx';
 
 /**
  * Default source URL.  Points to the verified GitHub Release asset, matching
@@ -266,23 +271,23 @@ async function downloadCandidate(
       expectedSha256: sha256,
       expectedBytes,
     });
-    await fsp.rename(tempPath, target);
+    await replaceFile(tempPath, target);
     recordVerifiedFile(target, sha256);
     return;
   }
 
   // Release zip: download archive, extract, and verify the packaged ONNX.
-  await downloadFile({
-    ...common,
-    beforeAttempt: () => {
-      fs.rmSync(tempPath, { force: true });
-    },
-  });
-
-  const stageDir = `${target}.extract`;
-  await fsp.rm(stageDir, { recursive: true, force: true });
-  await fsp.mkdir(stageDir, { recursive: true });
+  const targetDir = path.dirname(target);
+  let stageDir: string | null = null;
   try {
+    await downloadFile({
+      ...common,
+      beforeAttempt: () => {
+        fs.rmSync(tempPath, { force: true });
+      },
+    });
+
+    stageDir = await fsp.mkdtemp(path.join(targetDir, '.chronos2-extract-'));
     await extractZip(tempPath, stageDir);
     const onnxPath = path.join(stageDir, CHRONOS2_ONNX_FILENAME);
     if (!fs.existsSync(onnxPath)) {
@@ -314,17 +319,14 @@ async function downloadCandidate(
         `Chronos-2 model size mismatch: expected ${expectedBytes} bytes, got ${actualSize}.`,
       );
     }
+    await replaceFile(onnxPath, target);
+    recordVerifiedFile(target, actualSha);
     const stagedDescriptor = path.join(stageDir, CHRONOS2_DESCRIPTOR_FILENAME);
     if (fs.existsSync(stagedDescriptor)) {
-      await fsp.copyFile(
-        stagedDescriptor,
-        path.join(path.dirname(target), CHRONOS2_DESCRIPTOR_FILENAME),
-      );
+      await fsp.copyFile(stagedDescriptor, path.join(targetDir, CHRONOS2_DESCRIPTOR_FILENAME));
     }
-    await fsp.rename(onnxPath, target);
-    recordVerifiedFile(target, actualSha);
   } finally {
-    await fsp.rm(stageDir, { recursive: true, force: true });
+    if (stageDir) await fsp.rm(stageDir, { recursive: true, force: true });
     await fsp.rm(tempPath, { force: true });
   }
 }
@@ -365,7 +367,8 @@ export async function downloadChronos2Model(
   }
 
   await fsp.mkdir(path.dirname(target), { recursive: true });
-  const tempPath = `${target}.partial`;
+  // Unique partial path keeps concurrent downloads from corrupting each other.
+  const tempPath = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.partial`;
   let lastError: Error = new DownloadError('Failed to download Chronos-2 model', 0);
 
   for (let i = 0; i < candidates.length; i++) {

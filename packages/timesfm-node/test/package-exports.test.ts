@@ -20,6 +20,7 @@ describe('@agentix-e/timesfm-node exports', () => {
     expect(root.CHRONOS2_HUGGINGFACE_URL).toContain('huggingface.co');
     expect(typeof root.downloadFile).toBe('function');
     expect(typeof root.resolveProxyConfig).toBe('function');
+    expect(typeof root.replaceFile).toBe('function');
     expect(typeof root.verifyFileIntegrity).toBe('function');
     expect(typeof root.fevMetrics).toBe('function');
     expect(typeof root.evaluateEpisode).toBe('function');

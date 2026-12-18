@@ -201,7 +201,7 @@ describe('model-downloader', () => {
         .reply(404, 'Not Found');
 
       try {
-        await downloadModel({ dest, force: true, logger: () => {} });
+        await downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 });
         expect.unreachable('Expected downloadModel to throw');
       } catch (err) {
         expect(err).toBeInstanceOf(DownloadError);
@@ -239,7 +239,7 @@ describe('model-downloader', () => {
         .reply(500, 'Internal Server Error');
 
       try {
-        await downloadModel({ dest, force: true, logger: () => {} });
+        await downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 });
         expect.unreachable('Expected downloadModel to throw');
       } catch (err) {
         expect(err).toBeInstanceOf(DownloadError);
@@ -610,10 +610,9 @@ describe('model-downloader', () => {
       expect(proxyAgentCalls[0].uri).toContain('proxy:3128');
     });
 
-    it('NO_PROXY with .github.com does not match bare github.com (cURL spec)', async () => {
-      // Per cURL standard: '.github.com' matches subdomains like 'api.github.com'
-      // but NOT the bare 'github.com' itself.  Since our target is 'github.com',
-      // the dot-prefixed pattern should NOT exclude the proxy.
+    it('NO_PROXY with .github.com also matches bare github.com (cURL spec)', async () => {
+      // Leading dots are ignored: '.github.com' matches both 'github.com'
+      // and subdomains such as 'api.github.com'.
       process.env.HTTPS_PROXY = 'http://proxy:3128';
       process.env.NO_PROXY = '.github.com';
 
@@ -623,9 +622,7 @@ describe('model-downloader', () => {
         // Expected
       }
 
-      // .github.com does NOT match github.com → proxy SHOULD be applied
-      expect(proxyAgentCalls.length).toBe(1);
-      expect(proxyAgentCalls[0].uri).toContain('proxy:3128');
+      expect(proxyAgentCalls.length).toBe(0);
     });
 
     it('NO_PROXY with .github.com matches actual subdomain (cURL spec)', async () => {
@@ -1079,9 +1076,9 @@ describe('model-downloader — extended coverage', () => {
     const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
     nock('https://github.com').get(githubPath).replyWithError('boom');
     try {
-      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
-        'Failed to download model',
-      );
+      await expect(
+        downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 }),
+      ).rejects.toThrow('Failed to download model');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1097,6 +1094,7 @@ describe('model-downloader — extended coverage', () => {
           dest,
           force: true,
           logger: () => {},
+          maxAttempts: 1,
           proxy: { url: 'http://proxy.internal:8080', username: 'alice' },
         }),
       ).rejects.toThrow('Failed to connect through proxy');
@@ -1538,6 +1536,7 @@ describe('model-downloader — final branch coverage', () => {
           dest,
           force: true,
           logger: () => {},
+          maxAttempts: 1,
           proxy: { url: 'http://proxy:8080' },
         }),
       ).rejects.toThrow('Failed to connect through proxy');
@@ -1552,14 +1551,14 @@ describe('model-downloader — final branch coverage', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     try {
       fetchSpy.mockRejectedValueOnce('plain failure');
-      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
-        'Failed to download model: plain failure',
-      );
+      await expect(
+        downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 }),
+      ).rejects.toThrow('Failed to download model: plain failure');
 
       fetchSpy.mockRejectedValueOnce(new Error('no cause error'));
-      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
-        'Failed to download model: no cause error',
-      );
+      await expect(
+        downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 }),
+      ).rejects.toThrow('Failed to download model: no cause error');
     } finally {
       fetchSpy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1610,9 +1609,9 @@ describe('model-downloader — final branch coverage', () => {
     } as unknown as Response;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(mockResponse);
     try {
-      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
-        'Download incomplete',
-      );
+      await expect(
+        downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 }),
+      ).rejects.toThrow('Download incomplete');
     } finally {
       fetchSpy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1647,7 +1646,9 @@ describe('model-downloader — final branch coverage', () => {
     } as unknown as Response;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(mockResponse);
     try {
-      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow();
+      await expect(
+        downloadModel({ dest, force: true, logger: () => {}, maxAttempts: 1 }),
+      ).rejects.toThrow();
     } finally {
       fetchSpy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1798,6 +1799,151 @@ describe('model-downloader — source selection and sidecar cache', () => {
       );
       nock('https://github.com').get(githubPath).reply(404);
       await expect(downloadModel({ dest, logger: () => {} })).rejects.toThrow(DownloadError);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('model-downloader — retries, custom destinations and archive validation', () => {
+  const githubPath = '/AgentiX-E/timesfm-ts/releases/download/timesfm-latest/timesfm-onnx-2.5.zip';
+
+  it('retries transient 503 responses and succeeds on a later attempt', async () => {
+    const onnx = Buffer.from('RETRY-AFTER-503');
+    const zip = createTestZip(onnx);
+    nock('https://github.com').get(githubPath).reply(503, 'unavailable');
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    const logs: string[] = [];
+    try {
+      await downloadModel({
+        dest,
+        force: true,
+        logger: (msg) => logs.push(msg),
+        retryDelayMs: 0,
+      });
+      expect(fs.readFileSync(dest).equals(onnx)).toBe(true);
+      expect(logs.some((line) => line.includes('attempt 1/3 failed'))).toBe(true);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts uppercase checksums in the descriptor', async () => {
+    const onnx = Buffer.from('UPPERCASE-SHA-MODEL');
+    const digest = createHash('sha256').update(onnx).digest('hex');
+    const zip = createZipFromFiles({
+      'timesfm-2.5.onnx': onnx,
+      'model-descriptor.json': Buffer.from(
+        JSON.stringify({ onnx: { sha256: digest.toUpperCase() } }),
+      ),
+    });
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      await downloadModel({ dest, force: true, logger: () => {} });
+      expect(fs.readFileSync(dest).equals(onnx)).toBe(true);
+      const sidecar = JSON.parse(fs.readFileSync(`${dest}.integrity.json`, 'utf-8')) as {
+        sha256: string;
+      };
+      expect(sidecar.sha256).toBe(digest);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('honours a custom destination filename different from the archive entry', async () => {
+    const onnx = Buffer.from('RENAMED-DEST-MODEL');
+    const zip = createTestZip(onnx);
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'renamed-model.onnx');
+    try {
+      const result = await downloadModel({ dest, force: true, logger: () => {} });
+      expect(result).toBe(dest);
+      expect(fs.readFileSync(dest).equals(onnx)).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, 'timesfm-2.5.onnx'))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, 'model-descriptor.json'))).toBe(true);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects archives that do not contain the ONNX model and cleans up the zip', async () => {
+    const zip = createZipFromFiles({
+      'model-descriptor.json': Buffer.from('{}'),
+      'readme.txt': Buffer.from('not a model'),
+    });
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        /did not contain/,
+      );
+      const leftovers = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.tmp'));
+      expect(leftovers).toEqual([]);
+      expect(fs.existsSync(dest)).toBe(false);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('model-downloader — custom destination edge cases', () => {
+  const githubPath = '/AgentiX-E/timesfm-ts/releases/download/timesfm-latest/timesfm-onnx-2.5.zip';
+
+  it('reports a missing archive entry for custom destinations', async () => {
+    const zip = createZipFromFiles({
+      'model-descriptor.json': Buffer.from('{}'),
+      'other.bin': Buffer.from('x'),
+    });
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'custom-name.onnx');
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        /did not contain custom-name\.onnx/,
+      );
+      expect(fs.existsSync(dest)).toBe(false);
+    } finally {
+      nock.cleanAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans up custom destination artifacts after a checksum mismatch', async () => {
+    const onnx = Buffer.from('CUSTOM-DEST-BAD-SHA');
+    const zip = createTestZip(onnx, '0'.repeat(64));
+    nock('https://github.com')
+      .get(githubPath)
+      .reply(200, zip, { 'content-length': String(zip.length) });
+    const tmpDir = createTempDir();
+    const dest = path.join(tmpDir, 'custom-name.onnx');
+    try {
+      await expect(downloadModel({ dest, force: true, logger: () => {} })).rejects.toThrow(
+        /Checksum mismatch/,
+      );
+      expect(fs.existsSync(dest)).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, 'model-descriptor.json'))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, 'timesfm-2.5.onnx'))).toBe(false);
     } finally {
       nock.cleanAll();
       fs.rmSync(tmpDir, { recursive: true, force: true });

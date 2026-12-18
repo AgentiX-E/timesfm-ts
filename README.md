@@ -160,16 +160,16 @@ The Chronos-2 graph is distributed like TimesFM — as a verified GitHub Release
 asset (`chronos2-latest/chronos-2-onnx.zip`, containing `chronos-2.onnx` plus
 `chronos-2-descriptor.json`) — with the upstream Hugging Face ONNX export
 available as an alternative source. Both downloaders share the same engine
-(`@agentix-e/timesfm-core`): streaming downloads, proxy support, retries,
-progress, SHA-256 + byte verification, atomic writes and an integrity sidecar
-cache.
+(`@agentix-e/timesfm-core`): streaming downloads, proxy support (undici
+CONNECT tunneling), transient-only retries, progress, SHA-256 + byte
+verification, atomic writes and an integrity sidecar cache.
 
 Choose the source via option, environment variable or CLI flag:
 
 | Source        | TimesFM 2.5 (`source` / `TIMESFM_DOWNLOAD_SOURCE`) | Chronos-2 (`source` / `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`) |
 | ------------- | -------------------------------------------------- | --------------------------------------------------------- |
 | `github`      | GitHub Release zip (default)                       | GitHub Release zip (`auto` primary)                       |
-| `huggingface` | not published — use `github` or `custom`           | raw ONNX from `OpenSTEF/chronos-2-onnx`                   |
+| `huggingface` | not published — use `github` or `custom`           | raw ONNX from `OpenSTEF/chronos-2-onnx` (pinned rev)      |
 | `custom`      | explicit `url` mirror (required)                   | explicit `url` (zip or raw ONNX, required)                |
 | `auto`        | alias for `github`                                 | GitHub Release with Hugging Face fallback (default)       |
 

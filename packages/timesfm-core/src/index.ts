@@ -41,6 +41,7 @@ export {
   integritySidecarPath,
   readIntegrityRecordSync,
   recordVerifiedFile,
+  replaceFile,
   resolveProxyConfig,
   sha256File,
   verifyFileIntegrity,

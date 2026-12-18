@@ -157,10 +157,10 @@ see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
 Both models use one transport engine:
 
-- **Streaming download**: Node.js `fetch` reader → file `writeStream` (no 885 MB heap buffer); supports pluggable model-specific error builders, retry budgets and progress throttling
-- **Proxy support**: 3-tier cascade (`proxy` option → `TIMESFM_PROXY_*` including `PASSWORD_FILE` → `HTTPS_PROXY`/`HTTP_PROXY` with `NO_PROXY` exclusions). Uses undici `ProxyAgent` when available, with an env-var fallback that restores state after the call
+- **Streaming download**: Node.js `fetch` reader → file `writeStream` (no 885 MB heap buffer) with backpressure handling, response-reader cancellation on failure, `Accept-Encoding: identity` and `Content-Length` verification only for identity bodies; supports pluggable model-specific error builders, retry budgets (transient network/5xx/408/429 only; 4xx and integrity mismatches fail fast) and progress throttling
+- **Proxy support**: 3-tier cascade (`proxy` option → `TIMESFM_PROXY_*` including `PASSWORD_FILE` → `HTTPS_PROXY`/`HTTP_PROXY` with `NO_PROXY` exclusions supporting wildcards, leading dots, suffix hosts and bracketed IPv6). Uses the bundled `undici` `ProxyAgent` for real CONNECT tunneling, with an env-var fallback (all four proxy variables restored afterwards) when the agent cannot be constructed
 - **Integrity**: SHA-256 (streamed during download or over the extracted ONNX) + optional exact byte length; integrity sidecar (`*.integrity.json`) caches verified checksum + size + mtime so 478–928 MB models are not re-hashed on every invocation
-- **Cache management**: Platform-aware cache directory (`XDG_CACHE_HOME` → `~/.cache/timesfm-ts`), atomic `.partial` writes and rename for raw downloads
+- **Cache management**: Platform-aware cache directory (`XDG_CACHE_HOME` → `~/.cache/timesfm-ts`), unique `.partial` staging files, private extraction directories and `replaceFile` atomic replacement (removes the destination first on Windows)
 - **Cross-platform extraction**: Tries `unzip`, `7z`, and PowerShell `Expand-Archive` backends for release zips
 - **Source selection**: `github` / `huggingface` / `custom` / `auto` via option, CLI flag or environment variable (`TIMESFM_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`)
 - **Error hierarchy**: `ProxyAuthError` (HTTP 407), `DownloadError`, `ChecksumMismatchError`
@@ -261,13 +261,15 @@ mean, enforces monotone quantiles and wraps session errors in `InferenceError`.
 `chronos2-downloader.ts` builds on the shared engine in
 `packages/timesfm-core/src/downloader.ts`. The default `auto` source fetches the
 verified GitHub Release asset `chronos2-latest/chronos-2-onnx.zip` and falls back
-to the upstream `OpenSTEF/chronos-2-onnx` ONNX file on transport errors; `github`,
+to the pinned upstream `OpenSTEF/chronos-2-onnx` revision
+(`aaef5a553dbbf6e94c3427c2c6bdd7280ede495c`) on transport errors; `github`,
 `huggingface` and `custom` (explicit URL) are also selectable via option, CLI flag
-or `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. Release zips contain `chronos-2.onnx` and
-`chronos-2-descriptor.json`; the extracted graph is verified against the
-descriptor and the pinned SHA-256 + byte count (checksum mismatches fail fast),
-then atomically renamed into place. Verified caches are tracked with an integrity
-sidecar and re-downloaded when tampered with. `scripts/download-chronos2-model.mts`
+or `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. Each attempt downloads to a unique
+`.partial` file and extracts into a private `mkdtemp` staging directory; the
+extracted graph is verified against the packaged descriptor and the pinned
+SHA-256 + byte count (checksum/size mismatches fail fast), then atomically moved
+into place with `replaceFile` before the descriptor is copied. Verified caches
+are tracked with an integrity sidecar and re-downloaded when tampered with. `scripts/download-chronos2-model.mts`
 (`pnpm download:chronos2-model`) and `timesfm chronos2 setup` expose the same flow
 on the command line; `.github/workflows/chronos2-model-release.yml` packages and
 publishes the release asset, and CI caches the verified file.

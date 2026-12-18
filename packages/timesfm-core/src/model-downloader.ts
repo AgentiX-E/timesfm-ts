@@ -61,6 +61,7 @@ import {
   extractZip,
   readIntegrityRecordSync,
   recordVerifiedFile,
+  replaceFile,
   resolveProxyConfig,
   sha256File,
   type DownloadMessageBuilders,
@@ -163,6 +164,10 @@ export interface DownloadOptions {
   proxy?: ProxyConfig;
   /** Precision variant to download. Default 'fp32'. 'int8' for quantized models. */
   precision?: string;
+  /** Total download attempts (including the first). Default `3`. */
+  maxAttempts?: number;
+  /** Delay between retry attempts in milliseconds. Default `1000`. */
+  retryDelayMs?: number;
   /**
    * Download source. `'github'` (default) fetches the pre-exported release
    * asset; `'custom'` requires `url`.  Overrides `TIMESFM_DOWNLOAD_SOURCE`.
@@ -245,7 +250,7 @@ function buildDownloadMessages(dest: string): DownloadMessageBuilders {
         response.status,
       );
     },
-    noBody: () => new DownloadError('No response body — cannot download model', 0),
+    noBody: ({ status }) => new DownloadError('No response body — cannot download model', status),
     incomplete: ({ expected, received }) =>
       new DownloadError(
         `Download incomplete: expected ${expected} bytes, got ${received} bytes.`,
@@ -305,7 +310,8 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
     headers: { Accept: 'application/octet-stream' },
     verifyContentLength: true,
     fallbackTotalBytes: profile.expectedZipSize,
-    maxAttempts: 1,
+    maxAttempts: Math.max(1, Math.floor(options.maxAttempts ?? 3)),
+    retryDelayMs: Math.max(0, options.retryDelayMs ?? 1000),
     logEveryBytes: 50 * MB,
     onProgress: options.onProgress
       ? (received, total, speed) =>
@@ -329,12 +335,30 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
     throw err;
   }
 
+  // Honour a custom destination filename when it differs from the archive entry.
+  const extractedOnnx = path.join(cacheDir, profile.onnxFilename);
+  if (extractedOnnx !== dest) {
+    if (fs.existsSync(extractedOnnx)) {
+      await replaceFile(extractedOnnx, dest);
+    }
+  }
+
+  if (!fs.existsSync(dest)) {
+    cleanupPartial(dest, profile);
+    fs.rmSync(tmpZip, { force: true });
+    throw new DownloadError(
+      `Downloaded archive did not contain ${path.basename(dest)} (expected ${profile.onnxFilename}).`,
+      0,
+    );
+  }
+
   // Read descriptor for SHA verification
   let expectedSha256: string | null = null;
   const descriptorPath = path.join(cacheDir, DESCRIPTOR_FILENAME);
   try {
     const desc = JSON.parse(fs.readFileSync(descriptorPath, 'utf-8'));
-    expectedSha256 = desc?.onnx?.sha256 ?? null;
+    const descriptorSha = desc?.onnx?.sha256;
+    expectedSha256 = typeof descriptorSha === 'string' ? descriptorSha.toLowerCase() : null;
   } catch {
     // Descriptor missing — skip checksum verification
   }
@@ -343,7 +367,8 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   if (expectedSha256) {
     const actualSha256 = await sha256File(dest);
     if (actualSha256 !== expectedSha256) {
-      cleanupPartial(cacheDir, profile);
+      cleanupPartial(dest, profile);
+      fs.rmSync(tmpZip, { force: true });
       throw new ChecksumMismatchError(
         `Checksum mismatch!\n  Expected: ${expectedSha256}\n  Got:      ${actualSha256}`,
       );
@@ -360,10 +385,12 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
 }
 
 /** Clean up partial extraction artifacts. */
-function cleanupPartial(cacheDir: string, profile: PrecisionProfile): void {
-  for (const f of [profile.onnxFilename, DESCRIPTOR_FILENAME]) {
-    fs.rmSync(path.join(cacheDir, f), { force: true });
-  }
+function cleanupPartial(dest: string, profile: PrecisionProfile): void {
+  const dir = path.dirname(dest);
+  fs.rmSync(dest, { force: true });
+  fs.rmSync(path.join(dir, DESCRIPTOR_FILENAME), { force: true });
+  const extractedOnnx = path.join(dir, profile.onnxFilename);
+  if (extractedOnnx !== dest) fs.rmSync(extractedOnnx, { force: true });
 }
 
 // ─── Cache helpers ──────────────────────────────────────────────────────────

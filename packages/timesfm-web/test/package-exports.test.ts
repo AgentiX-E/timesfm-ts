@@ -15,6 +15,7 @@ describe('@agentix-e/timesfm-web exports', () => {
     expect(typeof root.evaluateSuite).toBe('function');
     expect(typeof root.downloadFile).toBe('function');
     expect(typeof root.resolveProxyConfig).toBe('function');
+    expect(typeof root.replaceFile).toBe('function');
   });
 
   it('exposes the benchmarks subpath entry', () => {

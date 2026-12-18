@@ -219,9 +219,9 @@ async function main() {
   }
   // Dynamically count tests from vitest (available if installed)
   try {
-    const out = execSync('npx vitest run --reporter=json 2>/dev/null || true', {
+    const out = execSync('npx vitest run --reporter=json', {
       cwd: ROOT,
-      timeout: 30_000,
+      timeout: 120_000,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, NODE_OPTIONS: '' },
     }).toString();

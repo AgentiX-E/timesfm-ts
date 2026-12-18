@@ -91,6 +91,12 @@ function releaseZip(onnx: Buffer, descriptor?: Record<string, unknown> | null): 
   return createZipFromFiles(files);
 }
 
+function stagingArtifacts(dir: string): string[] {
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.includes('.partial') || name.includes('.chronos2-extract-'));
+}
+
 function releaseDescriptor(onnx: Buffer, overrides: Record<string, unknown> = {}) {
   return {
     schema: 1,
@@ -220,8 +226,7 @@ describe('Chronos-2 sources and release archives', () => {
       });
       expect(result).toBe(outputPath);
       expect(fs.readFileSync(outputPath).equals(onnx)).toBe(true);
-      expect(fs.existsSync(`${outputPath}.partial`)).toBe(false);
-      expect(fs.existsSync(`${outputPath}.extract`)).toBe(false);
+      expect(stagingArtifacts(path.dirname(outputPath))).toEqual([]);
       expect(fs.existsSync(path.join(dir, 'nested', CHRONOS2_DESCRIPTOR_FILENAME))).toBe(true);
       expect(fs.existsSync(`${outputPath}.integrity.json`)).toBe(true);
       expect(logs.some((line) => line.includes('Downloaded Chronos-2 model'))).toBe(true);
@@ -275,8 +280,7 @@ describe('Chronos-2 sources and release archives', () => {
       await expect(
         downloadChronos2Model({ outputPath, url: server.url, sha256: PAYLOAD_SHA }),
       ).rejects.toThrow(`did not contain ${CHRONOS2_ONNX_FILENAME}`);
-      expect(fs.existsSync(`${outputPath}.extract`)).toBe(false);
-      expect(fs.existsSync(`${outputPath}.partial`)).toBe(false);
+      expect(stagingArtifacts(dir)).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -415,7 +419,7 @@ describe('Chronos-2 sources and release archives', () => {
       fetchSpy.mockImplementation(async (_input, init) => {
         proxyDuringFetch = process.env.HTTPS_PROXY;
         const dispatcher = (init as { dispatcher?: unknown } | undefined)?.dispatcher;
-        expect(dispatcher === undefined || dispatcher !== null).toBe(true);
+        expect(dispatcher).toBeDefined();
         return new Response(new Uint8Array(PAYLOAD), {
           status: 200,
           headers: { 'content-length': String(PAYLOAD.length) },
@@ -430,7 +434,7 @@ describe('Chronos-2 sources and release archives', () => {
         maxAttempts: 1,
       });
       expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
-      expect(proxyDuringFetch).toContain('chronos-proxy.internal:8080');
+      expect(proxyDuringFetch).toBeUndefined();
       expect(process.env.HTTPS_PROXY).toBeUndefined();
 
       // Explicit source huggingface with a custom URL also works.
@@ -504,7 +508,7 @@ describe('Chronos-2 model downloader', () => {
       'https://github.com/AgentiX-E/timesfm-ts/releases/download/chronos2-latest/chronos-2-onnx.zip',
     );
     expect(CHRONOS2_HUGGINGFACE_URL).toBe(
-      'https://huggingface.co/OpenSTEF/chronos-2-onnx/resolve/main/chronos-2.onnx',
+      'https://huggingface.co/OpenSTEF/chronos-2-onnx/resolve/aaef5a553dbbf6e94c3427c2c6bdd7280ede495c/chronos-2.onnx',
     );
     expect(CHRONOS2_DEFAULT_MODEL_URL).toBe(CHRONOS2_GITHUB_RELEASE_URL);
     expect(CHRONOS2_DESCRIPTOR_FILENAME).toBe('chronos-2-descriptor.json');
@@ -607,7 +611,7 @@ describe('Chronos-2 model downloader', () => {
 
     expect(result).toBe(outputPath);
     expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
-    expect(fs.existsSync(`${outputPath}.partial`)).toBe(false);
+    expect(stagingArtifacts(path.dirname(outputPath))).toEqual([]);
     expect(progress.at(-1)).toEqual([PAYLOAD.length, PAYLOAD.length]);
     expect(logs.some((line) => line.includes('Downloaded Chronos-2 model'))).toBe(true);
     expect(server.hits()).toBe(1);
@@ -702,7 +706,7 @@ describe('Chronos-2 model downloader', () => {
       }),
     ).rejects.toBeInstanceOf(ChecksumMismatchError);
     expect(fs.existsSync(outputPath)).toBe(false);
-    expect(fs.existsSync(`${outputPath}.partial`)).toBe(false);
+    expect(stagingArtifacts(path.dirname(outputPath))).toEqual([]);
     // Checksum failures are deterministic and must not be retried.
     expect(server.hits()).toBe(1);
   });
@@ -722,7 +726,7 @@ describe('Chronos-2 model downloader', () => {
       }),
     ).rejects.toThrow(/size mismatch/);
     expect(fs.existsSync(outputPath)).toBe(false);
-    expect(fs.existsSync(`${outputPath}.partial`)).toBe(false);
+    expect(stagingArtifacts(path.dirname(outputPath))).toEqual([]);
   });
 
   it('retries transient HTTP failures until success', async () => {
@@ -847,5 +851,101 @@ describe('Chronos-2 model downloader', () => {
       expectedBytes: PAYLOAD.length,
     });
     expect(fs.existsSync(outputPath)).toBe(true);
+  });
+});
+
+describe('Chronos-2 downloader — Windows replacement, fail-fast HTTP and concurrency', () => {
+  it('replaces existing raw and zip targets on Windows', async () => {
+    const dir = makeTempDir();
+    const outputPath = path.join(dir, 'chronos-2.onnx');
+    const rawServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(PAYLOAD);
+    });
+    const zip = releaseZip(PAYLOAD, releaseDescriptor(PAYLOAD));
+    const zipServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(zip);
+    }, '/chronos-2-onnx.zip');
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      fs.writeFileSync(outputPath, 'stale-raw');
+      await downloadChronos2Model({
+        outputPath,
+        url: rawServer.url,
+        sha256: PAYLOAD_SHA,
+        expectedBytes: PAYLOAD.length,
+        maxAttempts: 1,
+      });
+      expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
+
+      fs.writeFileSync(outputPath, 'stale-zip');
+      await downloadChronos2Model({
+        outputPath,
+        url: zipServer.url,
+        sha256: PAYLOAD_SHA,
+        expectedBytes: PAYLOAD.length,
+        force: true,
+        maxAttempts: 1,
+      });
+      expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not retry permanent HTTP 404 responses', async () => {
+    const server = await startServer((_req, res) => {
+      res.statusCode = 404;
+      res.end('missing');
+    });
+    const outputPath = path.join(makeTempDir(), 'chronos-2.onnx');
+    await expect(
+      downloadChronos2Model({
+        outputPath,
+        url: server.url,
+        sha256: PAYLOAD_SHA,
+        expectedBytes: PAYLOAD.length,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toThrow(/HTTP 404/);
+    expect(server.hits()).toBe(1);
+    expect(fs.existsSync(outputPath)).toBe(false);
+  });
+
+  it('supports concurrent downloads to the same destination without staging collisions', async () => {
+    const zip = releaseZip(PAYLOAD, releaseDescriptor(PAYLOAD));
+    const server = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(zip);
+    }, '/chronos-2-onnx.zip');
+    const dir = makeTempDir();
+    const outputPath = path.join(dir, 'chronos-2.onnx');
+    try {
+      const [first, second] = await Promise.all([
+        downloadChronos2Model({
+          outputPath,
+          url: server.url,
+          sha256: PAYLOAD_SHA,
+          expectedBytes: PAYLOAD.length,
+          maxAttempts: 1,
+        }),
+        downloadChronos2Model({
+          outputPath,
+          url: server.url,
+          sha256: PAYLOAD_SHA,
+          expectedBytes: PAYLOAD.length,
+          maxAttempts: 1,
+        }),
+      ]);
+      expect(first).toBe(outputPath);
+      expect(second).toBe(outputPath);
+      expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
+      expect(stagingArtifacts(dir)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

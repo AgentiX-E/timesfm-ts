@@ -63,7 +63,7 @@ The `timesfm-latest` tag is a rolling pointer that always points to the most rec
 
 `downloadChronos2Model()` defaults to `source: 'auto'`, which downloads
 `chronos2-latest/chronos-2-onnx.zip` and falls back to the upstream Hugging Face
-ONNX file on transport errors. Other sources (`github`, `huggingface`, `custom`
+ONNX file pinned to the descriptor revision (`resolve/aaef5a553dbbf6e94c3427c2c6bdd7280ede495c/chronos-2.onnx`) on transport errors. Retries apply only to transient failures (network errors, HTTP 5xx/408/429); 4xx responses and integrity mismatches fail fast. Other sources (`github`, `huggingface`, `custom`
 with an explicit URL) can be selected via the API, `--source` on the CLI, or
 `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. TimesFM uses the same selector through
 `TIMESFM_DOWNLOAD_SOURCE` (`github` / `custom`).

@@ -3,12 +3,14 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as http from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { DownloadError } from '../src/errors';
 import {
   downloadFile,
   readIntegrityRecordSync,
   recordVerifiedFile,
+  replaceFile,
   resolveProxyConfig,
   verifyFileIntegrity,
   type DownloadMessageBuilders,
@@ -342,5 +344,236 @@ describe('shared downloader helpers', () => {
 
     // Recording a nonexistent file is a best-effort no-op.
     expect(() => recordVerifiedFile(path.join(dir, 'ghost.bin'), digest)).not.toThrow();
+  });
+});
+
+describe('shared downloader optimizations', () => {
+  it('matches NO_PROXY suffixes, ports and IPv6 patterns', () => {
+    process.env.HTTPS_PROXY = 'http://standard:3128';
+
+    process.env.NO_PROXY = 'example.com';
+    expect(resolveProxyConfig({ url: 'https://api.example.com/file' })).toBeNull();
+    expect(resolveProxyConfig({ url: 'https://notexample.com/file' })).toEqual({
+      url: 'http://standard:3128',
+    });
+
+    process.env.NO_PROXY = '.example.com';
+    expect(resolveProxyConfig({ url: 'https://example.com/file' })).toBeNull();
+
+    process.env.NO_PROXY = 'example.com:443';
+    expect(resolveProxyConfig({ url: 'https://example.com/file' })).toBeNull();
+
+    process.env.NO_PROXY = '[::1]:8080';
+    expect(resolveProxyConfig({ url: 'http://[::1]:8080/file' })).toBeNull();
+    expect(resolveProxyConfig({ url: 'http://[::2]:8080/file' })).toEqual({
+      url: 'http://standard:3128',
+    });
+
+    process.env.NO_PROXY = ', ,';
+    expect(resolveProxyConfig({ url: 'https://example.com/file' })).toEqual({
+      url: 'http://standard:3128',
+    });
+  });
+
+  it('requests identity encoding and ignores content-length for encoded bodies', async () => {
+    let acceptEncoding: string | undefined;
+    const compressed = gzipSync(Buffer.from('hello encoded body'));
+    const server = http.createServer((req, res) => {
+      acceptEncoding = req.headers['accept-encoding'];
+      res.statusCode = 200;
+      res.setHeader('content-encoding', 'gzip');
+      res.setHeader('content-length', String(compressed.length));
+      res.end(compressed);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('unexpected address');
+    const tempPath = path.join(makeTempDir(), 'encoded.bin');
+    const result = await downloadFile({
+      url: `http://127.0.0.1:${address.port}/file`,
+      tempPath,
+      messages,
+      label: 'encoded',
+      verifyContentLength: true,
+    });
+    expect(acceptEncoding).toBe('identity');
+    expect(result.contentLength).toBe(0);
+    expect(result.receivedBytes).toBe('hello encoded body'.length);
+    expect(fs.readFileSync(tempPath, 'utf-8')).toBe('hello encoded body');
+  });
+
+  it('cancels the response reader and removes partial files on verification failures', async () => {
+    const cancel = vi.fn(async () => {});
+    const response = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-length': '3' }),
+      body: {
+        getReader: () => {
+          let sent = false;
+          return {
+            read: async () => {
+              if (!sent) {
+                sent = true;
+                return { done: false, value: new Uint8Array([1, 2, 3]) };
+              }
+              return { done: true };
+            },
+            cancel,
+          };
+        },
+      },
+    } as unknown as Response;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response);
+    const tempPath = path.join(makeTempDir(), 'bad.bin');
+    try {
+      await expect(
+        downloadFile({
+          url: 'https://example.test/bad',
+          tempPath,
+          messages,
+          label: 'test',
+          expectedSha256: '0'.repeat(64),
+          maxAttempts: 3,
+          retryDelayMs: 0,
+        }),
+      ).rejects.toThrow('checksum');
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(tempPath)).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('surfaces write-stream errors without unhandled rejections', async () => {
+    const dir = makeTempDir();
+    const tempPath = path.join(dir, 'missing-dir', 'out.bin');
+    const payload = Buffer.alloc(4096, 1);
+    const url = await startServer(payload);
+    await expect(
+      downloadFile({
+        url,
+        tempPath,
+        messages,
+        label: 'test',
+        maxAttempts: 1,
+      }),
+    ).rejects.toThrow(/ENOENT/);
+    expect(fs.existsSync(tempPath)).toBe(false);
+  });
+
+  it('retries transient server errors but fails fast on client errors and size mismatches', async () => {
+    const payload = Buffer.from('ok');
+    const url = await startServer(payload);
+    const tempPath = path.join(makeTempDir(), 'retry.bin');
+    const logs: string[] = [];
+    const responses = [
+      () => new Response('busy', { status: 503 }),
+      () =>
+        new Response(new Uint8Array(payload), {
+          status: 200,
+          headers: { 'content-length': String(payload.length) },
+        }),
+    ];
+    let calls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const next = responses[Math.min(calls, responses.length - 1)]!;
+      calls += 1;
+      return next();
+    });
+    try {
+      const result = await downloadFile({
+        url,
+        tempPath,
+        messages,
+        label: 'test',
+        maxAttempts: 3,
+        retryDelayMs: 0,
+        log: (line) => logs.push(line),
+      });
+      expect(result.receivedBytes).toBe(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(logs.some((line) => line.includes('attempt 1/3 failed'))).toBe(true);
+
+      fetchSpy.mockClear();
+      fetchSpy.mockResolvedValueOnce(new Response('missing', { status: 404 }));
+      await expect(
+        downloadFile({
+          url,
+          tempPath,
+          messages,
+          label: 'test',
+          maxAttempts: 5,
+          retryDelayMs: 0,
+        }),
+      ).rejects.toThrow('http 404');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      fetchSpy.mockClear();
+      fetchSpy.mockResolvedValueOnce(
+        new Response('abc', { status: 200, headers: { 'content-length': '3' } }),
+      );
+      await expect(
+        downloadFile({
+          url,
+          tempPath,
+          messages: {
+            ...messages,
+            sizeMismatch: ({ expected, received }) =>
+              new DownloadError(`size: ${expected} != ${received}`, 0),
+          },
+          label: 'test',
+          maxAttempts: 4,
+          retryDelayMs: 0,
+          expectedBytes: 4,
+        }),
+      ).rejects.toThrow('size: 4 != 3');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('surfaces stream errors raised while flushing the final chunk', async () => {
+    if (!fs.existsSync('/dev/full')) return;
+    const dir = makeTempDir();
+    const tempPath = path.join(dir, 'full.bin');
+    fs.symlinkSync('/dev/full', tempPath);
+    const url = await startServer(Buffer.from('small-chunk'));
+    await expect(
+      downloadFile({
+        url,
+        tempPath,
+        messages,
+        label: 'test',
+        maxAttempts: 1,
+      }),
+    ).rejects.toThrow(/ENOSPC|no space/i);
+    expect(fs.existsSync(tempPath)).toBe(false);
+  });
+
+  it('replaces existing targets on POSIX and Windows', async () => {
+    const dir = makeTempDir();
+    const target = path.join(dir, 'target.bin');
+    const source = path.join(dir, 'source.bin');
+    fs.writeFileSync(target, 'old');
+    fs.writeFileSync(source, 'new');
+    await replaceFile(source, target);
+    expect(fs.readFileSync(target, 'utf-8')).toBe('new');
+    expect(fs.existsSync(source)).toBe(false);
+
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      fs.writeFileSync(target, 'old-win');
+      fs.writeFileSync(source, 'new-win');
+      await replaceFile(source, target);
+      expect(fs.readFileSync(target, 'utf-8')).toBe('new-win');
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
   });
 });

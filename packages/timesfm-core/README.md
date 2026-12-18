@@ -174,9 +174,15 @@ All adapters emit strictly causal `CanonicalEpisode` windows; protocol metrics f
 `@agentix-e/timesfm-core` ships the shared download engine used by both the
 TimesFM 2.5 downloader (`downloadModel`) and the Chronos-2 downloader in
 `@agentix-e/timesfm-node` (`downloadChronos2Model`). It provides proxy
-resolution, streaming with retries, SHA-256 + byte verification, cross-platform
-zip extraction and an integrity sidecar that avoids re-hashing large cached
-models on every run.
+resolution (undici `ProxyAgent` tunneling through a real CONNECT proxy),
+streaming with backpressure, retries that only repeat transient failures
+(network errors, 5xx, 408, 429) while failing fast on 4xx and integrity
+mismatches, identity-encoded transfers, SHA-256 + byte verification, cross-platform
+zip extraction, `replaceFile` for safe overwrites on Windows, and an integrity
+sidecar that avoids re-hashing large cached models on every run.
+
+Both downloaders accept `maxAttempts` (default `3`) and `retryDelayMs`
+(default `1000`) to tune retry behaviour.
 
 ```typescript
 import { downloadModel } from '@agentix-e/timesfm-core';
@@ -216,7 +222,7 @@ Proxy can also be configured via environment variables (shared by both models):
 
 - `TIMESFM_PROXY_URL` / `TIMESFM_PROXY_USERNAME` / `TIMESFM_PROXY_PASSWORD`
 - `TIMESFM_PROXY_PASSWORD_FILE` — read password from a file (Docker/K8s secrets)
-- Standard `HTTPS_PROXY` / `HTTP_PROXY` (with `NO_PROXY` exclusions)
+- Standard `HTTPS_PROXY` / `HTTP_PROXY` (with `NO_PROXY` exclusions; wildcards, leading dots, domain suffixes, exact hosts and bracketed IPv6 literals are supported)
 
 ## License
 

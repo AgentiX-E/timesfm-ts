@@ -205,13 +205,18 @@ chronos2
         source: options.source as Chronos2DownloadSource | undefined,
         url: options.url as string | undefined,
         proxy: proxyConfig,
-        onProgress: (received, total) => {
-          if (total === null || total <= 0) return;
-          const percent = Math.floor((received / total) * 100);
-          if (percent % 10 === 0) {
-            console.log(`  ${percent}% (${received}/${total} bytes)`);
-          }
-        },
+        onProgress: (() => {
+          let lastBucket = -1;
+          return (received: number, total: number | null) => {
+            if (total === null || total <= 0) return;
+            const percent = Math.min(100, Math.floor((received / total) * 100));
+            const bucket = Math.floor(percent / 10);
+            if (bucket !== lastBucket) {
+              lastBucket = bucket;
+              console.log(`  ${percent}% (${received}/${total} bytes)`);
+            }
+          };
+        })(),
       });
       console.log(`\nChronos-2 model ready: ${dest}`);
     } catch (err) {

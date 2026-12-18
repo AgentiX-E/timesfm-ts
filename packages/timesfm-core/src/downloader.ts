@@ -14,6 +14,7 @@
 
 import * as fs from 'node:fs';
 import { createWriteStream } from 'node:fs';
+import { rename as renameAsync, rm as rmAsync } from 'node:fs/promises';
 import { createHash, type Hash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { finished } from 'node:stream/promises';
@@ -60,11 +61,44 @@ export interface ProxyConfig {
 export type DownloadSource = 'auto' | 'github' | 'huggingface' | 'custom';
 
 /**
+ * Match a single `NO_PROXY` entry against a target hostname.
+ *
+ * Supports wildcards (`*`), optional leading dots, optional `:port` suffixes
+ * (ignored because the target is compared by hostname) and both exact and
+ * subdomain-suffix matching, matching cURL's domain suffix behaviour
+ * (`.example.com` and `example.com` both match the bare host and subdomains).
+ */
+function matchesNoProxy(pattern: string, targetHost: string): boolean {
+  let candidate = pattern.trim().toLowerCase();
+  if (!candidate) return false;
+  if (candidate === '*') return true;
+
+  if (candidate.startsWith('[')) {
+    // Bracketed IPv6 literal, optionally followed by :port.
+    const closing = candidate.indexOf(']');
+    if (closing !== -1) candidate = candidate.slice(1, closing);
+  } else {
+    const firstColon = candidate.indexOf(':');
+    if (firstColon !== -1 && firstColon === candidate.lastIndexOf(':')) {
+      candidate = candidate.slice(0, firstColon);
+    }
+  }
+
+  if (candidate.startsWith('.')) candidate = candidate.slice(1);
+  if (!candidate) return false;
+
+  let host = targetHost;
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+
+  return host === candidate || host.endsWith(`.${candidate}`);
+}
+
+/**
  * Resolve proxy configuration with cascading priority.
  *
  * Priority: explicit proxy → TIMESFM_PROXY_* env vars → standard *_proxy env vars.
- * `NO_PROXY` / `no_proxy` excludes the download host (wildcards, domain suffixes
- * and exact hostnames supported, matching cURL behaviour).
+ * `NO_PROXY` / `no_proxy` excludes the download host (wildcards, domain suffixes,
+ * exact hostnames and optional `:port` suffixes supported).
  */
 export function resolveProxyConfig(options?: {
   proxy?: ProxyConfig;
@@ -118,11 +152,7 @@ export function resolveProxyConfig(options?: {
         return 'github.com';
       }
     })();
-    const isExcluded = noProxyPatterns.some((p) => {
-      if (p === '*') return true;
-      if (p.startsWith('.') && targetHost.endsWith(p)) return true;
-      return p === targetHost;
-    });
+    const isExcluded = noProxyPatterns.some((p) => matchesNoProxy(p, targetHost));
     if (!isExcluded) {
       return { url: standardUrl };
     }
@@ -152,25 +182,20 @@ function withProxyCredentials(proxy: ProxyConfig): string {
 }
 
 function applyProxyEnv(proxy: ProxyConfig): () => void {
-  const saved: Record<string, string | undefined> = {
-    HTTPS_PROXY: process.env.HTTPS_PROXY,
-    https_proxy: process.env.https_proxy,
-  };
+  const keys = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'] as const;
+  const saved: Record<string, string | undefined> = {};
+  for (const key of keys) saved[key] = process.env[key];
 
   const proxyUrl = withProxyCredentials(proxy);
-  process.env.HTTPS_PROXY = proxyUrl;
-  process.env.https_proxy = proxyUrl;
+  for (const key of keys) process.env[key] = proxyUrl;
 
   return () => {
-    if (saved.HTTPS_PROXY !== undefined) {
-      process.env.HTTPS_PROXY = saved.HTTPS_PROXY;
-    } else {
-      delete process.env.HTTPS_PROXY;
-    }
-    if (saved.https_proxy !== undefined) {
-      process.env.https_proxy = saved.https_proxy;
-    } else {
-      delete process.env.https_proxy;
+    for (const key of keys) {
+      if (saved[key] !== undefined) {
+        process.env[key] = saved[key];
+      } else {
+        delete process.env[key];
+      }
     }
   };
 }
@@ -282,6 +307,36 @@ export interface DownloadFileResult {
   contentLength: number;
 }
 
+// ─── Retry classification ────────────────────────────────────────────────────
+
+const NON_RETRYABLE = Symbol('timesfm.nonRetryable');
+type MarkedError = Error & { [NON_RETRYABLE]?: boolean };
+
+function markNonRetryable(error: Error): Error {
+  if (error && typeof error === 'object') {
+    (error as MarkedError)[NON_RETRYABLE] = true;
+  }
+  return error;
+}
+
+/**
+ * Decide whether a failed attempt may succeed on retry.
+ *
+ * Checksum/size verification failures are permanent (retrying would waste a
+ * full transfer).  HTTP client errors (except 408 Request Timeout and
+ * 429 Too Many Requests) are permanent as well.  Network errors, truncated
+ * transfers and 5xx responses are retryable.
+ */
+function isRetryableError(error: Error): boolean {
+  if (error instanceof ChecksumMismatchError) return false;
+  if ((error as MarkedError)[NON_RETRYABLE]) return false;
+  const status = (error as { httpStatus?: unknown }).httpStatus;
+  if (typeof status === 'number' && status > 0) {
+    return status >= 500 || status === 408 || status === 429;
+  }
+  return true;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -310,7 +365,11 @@ async function downloadFileOnce(
   try {
     const fetchOptions: RequestInit = {
       redirect: 'follow',
-      headers: { Accept: 'application/octet-stream', ...options.headers },
+      headers: {
+        Accept: 'application/octet-stream',
+        'Accept-Encoding': 'identity',
+        ...options.headers,
+      },
       ...proxyFetchOpts,
     };
 
@@ -332,7 +391,10 @@ async function downloadFileOnce(
       });
     }
 
-    const total = parseInt(response.headers.get('content-length') || '0', 10);
+    const rawLength = parseInt(response.headers.get('content-length') || '0', 10);
+    const contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+    const encodedBody = Boolean(contentEncoding && contentEncoding !== 'identity');
+    const total = !encodedBody && Number.isFinite(rawLength) && rawLength > 0 ? rawLength : 0;
     const fallbackTotal = options.fallbackTotalBytes;
     const totalBytesForLog = total > 0 ? total : (fallbackTotal ?? 0);
     const totalForCallback: number | null = total > 0 ? total : null;
@@ -347,6 +409,10 @@ async function downloadFileOnce(
     }
 
     const fileStream = createWriteStream(options.tempPath);
+    let streamError: Error | null = null;
+    fileStream.on('error', (err) => {
+      streamError ??= err;
+    });
     let received = 0;
     const startTime = Date.now();
     let lastLogBucket = -1;
@@ -359,22 +425,30 @@ async function downloadFileOnce(
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
+          if (streamError) throw streamError;
           received += value.length;
           hasher?.update(value);
 
           const writeOk = fileStream.write(value);
           if (!writeOk) {
             await new Promise<void>((resolve, reject) => {
-              fileStream.once('drain', () => {
-                fileStream.removeAllListeners('error');
+              const onDrain = () => {
+                cleanup();
                 resolve();
-              });
-              fileStream.once('error', (err) => {
-                fileStream.removeAllListeners('drain');
+              };
+              const onError = (err: Error) => {
+                cleanup();
                 reject(err);
-              });
+              };
+              const cleanup = () => {
+                fileStream.off('drain', onDrain);
+                fileStream.off('error', onError);
+              };
+              fileStream.once('drain', onDrain);
+              fileStream.once('error', onError);
             });
           }
+          if (streamError) throw streamError;
 
           const elapsed = (Date.now() - startTime) / 1000;
           const speed = received / Math.max(elapsed, 1e-3);
@@ -397,10 +471,28 @@ async function downloadFileOnce(
         }
       }
 
+      if (streamError) throw streamError;
+      // Wait for 'close' (not the end callback) so asynchronous write errors
+      // such as ENOSPC are observed before reporting success.
       await new Promise<void>((resolve, reject) => {
-        fileStream.end(() => resolve());
-        fileStream.once('error', reject);
+        const onError = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+        const onClose = () => {
+          cleanup();
+          if (streamError) reject(streamError);
+          else resolve();
+        };
+        const cleanup = () => {
+          fileStream.off('error', onError);
+          fileStream.off('close', onClose);
+        };
+        fileStream.once('error', onError);
+        fileStream.once('close', onClose);
+        fileStream.end();
       });
+      if (streamError) throw streamError;
 
       const finalElapsed = (Date.now() - startTime) / 1000;
       if (options.onProgress) {
@@ -423,29 +515,35 @@ async function downloadFileOnce(
         const expected = options.expectedSha256!.toLowerCase();
         if (digest !== expected) {
           const mismatch = { expected, received: digest };
-          throw options.messages.checksumMismatch
+          const checksumError = options.messages.checksumMismatch
             ? options.messages.checksumMismatch(mismatch)
             : new ChecksumMismatchError(
                 `Checksum mismatch!\n  Expected: ${mismatch.expected}\n  Got:      ${mismatch.received}`,
               );
+          throw markNonRetryable(checksumError);
         }
       }
 
       if (options.expectedBytes != null && received !== options.expectedBytes) {
         const mismatch = { expected: options.expectedBytes, received };
-        if (options.messages.sizeMismatch) {
-          throw options.messages.sizeMismatch(mismatch);
-        }
-        throw options.messages.incomplete
-          ? options.messages.incomplete(mismatch)
-          : new DownloadError(
-              `Download incomplete: expected ${mismatch.expected} bytes, got ${mismatch.received} bytes.`,
-              0,
-            );
+        const sizeError = options.messages.sizeMismatch
+          ? options.messages.sizeMismatch(mismatch)
+          : options.messages.incomplete
+            ? options.messages.incomplete(mismatch)
+            : new DownloadError(
+                `Download incomplete: expected ${mismatch.expected} bytes, got ${mismatch.received} bytes.`,
+                0,
+              );
+        throw markNonRetryable(sizeError);
       }
 
       return { receivedBytes: received, sha256: digest, contentLength: total };
     } catch (err) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Reader may already be closed or errored — best-effort cleanup.
+      }
       await cleanupStream(fileStream, options.tempPath);
       throw err;
     }
@@ -476,7 +574,7 @@ export async function downloadFile(options: DownloadFileOptions): Promise<Downlo
       return await downloadFileOnce(options, proxyConfig);
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
-      if (lastError instanceof ChecksumMismatchError) throw lastError;
+      if (!isRetryableError(lastError)) throw lastError;
       if (attempt < maxAttempts) {
         log(
           `${options.label} download attempt ${attempt}/${maxAttempts} failed: ${lastError.message}; retrying.`,
@@ -494,6 +592,22 @@ export async function downloadFile(options: DownloadFileOptions): Promise<Downlo
     });
   }
   throw lastError;
+}
+
+// ─── Filesystem helpers ──────────────────────────────────────────────────────
+
+/**
+ * Move a verified file into its final location.
+ *
+ * On POSIX platforms `rename` atomically replaces an existing destination.
+ * On Windows `rename` fails when the destination exists, so the old file is
+ * removed first (the only window where the final path is absent).
+ */
+export async function replaceFile(sourcePath: string, targetPath: string): Promise<void> {
+  if (process.platform === 'win32') {
+    await rmAsync(targetPath, { force: true });
+  }
+  await renameAsync(sourcePath, targetPath);
 }
 
 // ─── SHA-256 helpers ─────────────────────────────────────────────────────────
