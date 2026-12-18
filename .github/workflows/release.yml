@@ -162,14 +162,34 @@ jobs:
       - name: Verify published packages install and import
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          # A successful publish is accepted immediately but registry metadata
+          # can lag behind by a few minutes before `npm install` resolves it.
+          for attempt in $(seq 1 36); do
+            missing=0
+            for pkg in timesfm-core timesfm-node timesfm-web timesfm-cli; do
+              if ! npm view "@agentix-e/${pkg}@${VERSION}" version >/dev/null 2>&1; then
+                missing=1
+              fi
+            done
+            if [ "$missing" -eq 0 ]; then break; fi
+            echo "Waiting for registry propagation (${attempt}/36)..."
+            sleep 10
+          done
           VERIFY_DIR=$(mktemp -d)
           cd "$VERIFY_DIR"
           npm init -y >/dev/null
-          npm install --no-audit --no-fund \
-            "@agentix-e/timesfm-core@${VERSION}" \
-            "@agentix-e/timesfm-node@${VERSION}" \
-            "@agentix-e/timesfm-web@${VERSION}" \
-            "@agentix-e/timesfm-cli@${VERSION}"
+          for attempt in $(seq 1 6); do
+            if npm install --no-audit --no-fund \
+              "@agentix-e/timesfm-core@${VERSION}" \
+              "@agentix-e/timesfm-node@${VERSION}" \
+              "@agentix-e/timesfm-web@${VERSION}" \
+              "@agentix-e/timesfm-cli@${VERSION}"; then
+              break
+            fi
+            if [ "$attempt" -eq 6 ]; then exit 1; fi
+            echo "Install failed (${attempt}/6), retrying after propagation..."
+            sleep 15
+          done
           node --input-type=module -e "
             const core = await import('@agentix-e/timesfm-core');
             const node = await import('@agentix-e/timesfm-node');
