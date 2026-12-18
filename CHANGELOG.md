@@ -5,6 +5,16 @@ All notable changes to timesfm-ts will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] — 2026-12-18
+
+### Fixed
+
+- **Release packaging (2.0.0 tarballs were unusable)** — `npm publish` was invoked directly in each workspace package, which shipped unresolved `workspace:*` dependency ranges in `timesfm-node`/`timesfm-web`/`timesfm-cli` and omitted `dist/` from `timesfm-core`/`timesfm-node`/`timesfm-cli` because `prepublishOnly` ran `rm -rf dist && tsc -b` while a stale `tsconfig.tsbuildinfo` made `tsc -b` emit nothing. All four packages now publish through `scripts/publish-packages.mjs`, which stages each package with workspace ranges pinned to the release version, deletes lifecycle scripts from the staged manifest, verifies the exact `npm pack` file list (required entry points, shebang, no build info, no workspace ranges) before publishing anything, and publishes with `--ignore-scripts --provenance`. `prepublishOnly` now uses `tsc -b --force`.
+- **CI Pages deployment on tag pushes** — `deploy-pages` no longer runs for `refs/tags/v*` (the `github-pages` environment rejects tag deployments) and `CI` only triggers on branch pushes, pull requests, schedule and manual dispatch; releases are handled by the tag-triggered `Release` workflow.
+- `@agentix-e/timesfm-node` now declares an explicit `files` allowlist, and all packages declare `repository.directory`.
+
+> **Note**: `2.0.0` on npm is broken and should not be used. npm versions are immutable, so the first installable release of the 2.x line is `2.0.1`.
+
 ## [2.0.0] — 2026-12-18
 
 ### Breaking Changes

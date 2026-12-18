@@ -5,7 +5,6 @@ on:
     branches: [master, main]
   push:
     branches: [master, main]
-    tags: ['v*']
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * 1' # Weekly benchmark on Monday at 6 AM UTC
@@ -177,7 +176,7 @@ jobs:
   # All upstream jobs (lint, test, benchmark) must pass before deployment.
   # ═══════════════════════════════════════════════════════════════════════
   deploy-pages:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.event_name == 'schedule')
     needs: [quality, benchmark, web-benchmark]
     runs-on: ubuntu-latest
     timeout-minutes: 10

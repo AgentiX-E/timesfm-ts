@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-web",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "TimesFM time-series forecasting for the browser — WebAssembly inference with the complete backend-agnostic API surface",
   "type": "module",
   "main": "./dist/index.js",
@@ -25,7 +25,8 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "tsc -b --force"
   },
   "dependencies": {
     "@agentix-e/timesfm-core": "workspace:*"
@@ -58,7 +59,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/AgentiX-E/timesfm-ts.git",
+    "url": "git+https://github.com/AgentiX-E/timesfm-ts.git",
     "directory": "packages/timesfm-web"
   },
   "publishConfig": {

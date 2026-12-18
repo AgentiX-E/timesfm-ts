@@ -153,20 +153,39 @@ jobs:
       # npm 10.x (bundled with node 22) uses .npmrc authToken instead of
       # OIDC token for the PUT to registry, causing E404 after successful
       # provenance signing.  npm 11.x (node 24) natively supports OIDC.
+      - name: Verify release artifacts
+        run: node scripts/publish-packages.mjs --dry-run
+
       - name: Publish to npm (OIDC)
+        run: node scripts/publish-packages.mjs
+
+      - name: Verify published packages install and import
         run: |
-          for pkg in timesfm-core timesfm-node timesfm-web timesfm-cli; do
-            cd "packages/${pkg}"
-            PKG_NAME=$(node -p "require('./package.json').name")
-            PKG_VER=$(node -p "require('./package.json').version")
-            if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
-              echo "⚠ ${PKG_NAME}@${PKG_VER} already published — skipping"
-              cd ../..
-              continue
-            fi
-            npm publish --access public --provenance
-            cd ../..
-          done
+          VERSION=$(node -p "require('./package.json').version")
+          VERIFY_DIR=$(mktemp -d)
+          cd "$VERIFY_DIR"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund \
+            "@agentix-e/timesfm-core@${VERSION}" \
+            "@agentix-e/timesfm-node@${VERSION}" \
+            "@agentix-e/timesfm-web@${VERSION}" \
+            "@agentix-e/timesfm-cli@${VERSION}"
+          node --input-type=module -e "
+            const core = await import('@agentix-e/timesfm-core');
+            const node = await import('@agentix-e/timesfm-node');
+            const web = await import('@agentix-e/timesfm-web');
+            for (const [name, mod, symbol] of [
+              ['core', core, 'TimesFMModel'],
+              ['node', node, 'TimesFMNodeEngine'],
+              ['web', web, 'TimesFMModel'],
+            ]) {
+              if (typeof mod[symbol] !== 'function') {
+                throw new Error(name + ' missing ' + symbol);
+              }
+            }
+            console.log('imports ok');
+          "
+          ./node_modules/.bin/timesfm --version
 
       - name: npm publish summary
         run: |

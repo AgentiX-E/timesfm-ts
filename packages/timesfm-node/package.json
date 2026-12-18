@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-node",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "description": "Node.js inference engine for TimesFM and Chronos-2 — complete Node toolkit including XReg, hierarchical and multivariate forecasting",
   "keywords": [
@@ -45,7 +45,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/AgentiX-E/timesfm-ts"
+    "url": "git+https://github.com/AgentiX-E/timesfm-ts.git",
+    "directory": "packages/timesfm-node"
   },
   "dependencies": {
     "@agentix-e/timesfm-core": "workspace:*",
@@ -58,7 +59,7 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "prepublishOnly": "rm -rf dist && tsc -b"
+    "prepublishOnly": "tsc -b --force"
   },
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-cli",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "description": "Command-line interface for TimesFM time-series forecasting",
   "main": "./dist/cli.js",
@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "prepublishOnly": "rm -rf dist && tsc -b"
+    "prepublishOnly": "tsc -b --force"
   },
   "dependencies": {
     "@agentix-e/timesfm-core": "workspace:*",
@@ -49,7 +49,8 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AgentiX-E/timesfm-ts.git"
+    "url": "git+https://github.com/AgentiX-E/timesfm-ts.git",
+    "directory": "packages/timesfm-cli"
   },
   "publishConfig": {
     "access": "public"

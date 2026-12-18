@@ -1,6 +1,6 @@
 {
   "name": "timesfm-ts",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM — a decoder-only foundation model for zero-shot time-series forecasting",
   "scripts": {
@@ -39,7 +39,8 @@
     "release": "node scripts/pipeline.js && gh release create v$(node -p \"require('./package.json').version\") models/timesfm-2.5.onnx --title \"TimesFM 2.5 200M ONNX\" --notes \"Pre-exported TimesFM 2.5 200M ONNX model for timesfm-ts.\"",
     "prepare": "husky",
     "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts",
-    "download:chronos2-model": "tsx scripts/download-chronos2-model.mts"
+    "download:chronos2-model": "tsx scripts/download-chronos2-model.mts",
+    "verify:release": "node scripts/publish-packages.mjs --dry-run"
   },
   "devDependencies": {
     "@agentix-e/timesfm-node": "workspace:*",
