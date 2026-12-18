@@ -18,12 +18,12 @@
  * @module timesfm-core/xreg
  */
 
-export { forecastWithCovariates } from './xreg-engine';
-export { OneHotEncoder } from './one-hot-encoder';
-export type { OneHotEncoderState } from './one-hot-encoder';
+export { forecastWithCovariates } from './xreg-engine.js';
+export { OneHotEncoder } from './one-hot-encoder.js';
+export type { OneHotEncoderState } from './one-hot-encoder.js';
 export type {
   Category,
   CovariateForecastOutput,
   CovariateForecastParams,
   XRegMode,
-} from '../types';
+} from '../types.js';

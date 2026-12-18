@@ -7,8 +7,8 @@
  * `to_json(orient="records", lines=True)` export).
  */
 
-import { ConfigValidationError } from '../errors';
-import { seasonalityFromFreq } from './metrics';
+import { ConfigValidationError } from '../errors.js';
+import { seasonalityFromFreq } from './metrics.js';
 import type {
   CanonicalEpisode,
   EpisodeCovariate,
@@ -16,7 +16,7 @@ import type {
   GiftEvalConfig,
   ProbtsConfig,
   WindowConfig,
-} from './types';
+} from './types.js';
 
 /**
  * Parse a JSON array or JSONL string into record objects.

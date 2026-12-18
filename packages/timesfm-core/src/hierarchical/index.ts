@@ -37,13 +37,13 @@
  * @module timesfm-core/hierarchical
  */
 
-export { buildSummingMatrix } from './summing-matrix';
-export type { SummingMatrixResult } from './summing-matrix';
+export { buildSummingMatrix } from './summing-matrix.js';
+export type { SummingMatrixResult } from './summing-matrix.js';
 
-export { computeProjectionMatrix, reconcileBaseForecasts } from './reconciliation';
-export type { ReconciledResult } from './reconciliation';
+export { computeProjectionMatrix, reconcileBaseForecasts } from './reconciliation.js';
+export type { ReconciledResult } from './reconciliation.js';
 
-export { reconcileForecast } from './hierarchical';
+export { reconcileForecast } from './hierarchical.js';
 
 export type {
   HierarchyNode,
@@ -54,4 +54,4 @@ export type {
   BaseForecasts,
   HierarchicalForecastParams,
   HierarchicalForecastOutput,
-} from './types';
+} from './types.js';

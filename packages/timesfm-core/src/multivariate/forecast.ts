@@ -4,10 +4,10 @@
  * with XReg covariates).
  */
 
-import { ConfigValidationError } from '../errors';
-import type { CovariateForecastOutput } from '../types';
-import { fitDependenceModel } from './calibration';
-import { generateJointSamples } from './sampling';
+import { ConfigValidationError } from '../errors.js';
+import type { CovariateForecastOutput } from '../types.js';
+import { fitDependenceModel } from './calibration.js';
+import { generateJointSamples } from './sampling.js';
 import type {
   CalibrationOptions,
   DependenceModel,
@@ -16,8 +16,8 @@ import type {
   MarginalForecastModel,
   MarginalForecaster,
   ResidualTensor,
-} from './types';
-import { validateDependenceModel } from './validate';
+} from './types.js';
+import { validateDependenceModel } from './validate.js';
 
 function validateAlignedInputs(inputs: readonly Float32Array[], name: string): number {
   if (!Array.isArray(inputs) || inputs.length === 0) {

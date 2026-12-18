@@ -55,7 +55,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { ChecksumMismatchError, DownloadError, ProxyAuthError } from './errors';
+import { ChecksumMismatchError, DownloadError, ProxyAuthError } from './errors.js';
 import {
   downloadFile,
   extractZip,
@@ -66,7 +66,7 @@ import {
   sha256File,
   type DownloadMessageBuilders,
   type ProxyConfig,
-} from './downloader';
+} from './downloader.js';
 
 export { sha256File };
 export type { ProxyConfig };

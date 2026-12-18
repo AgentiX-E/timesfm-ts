@@ -3,8 +3,8 @@
  * joint multivariate evaluation protocols.
  */
 
-import type { DependenceFitOptions } from '../multivariate/types';
-import type { CovariateForecastOutput, CovariateForecastParams, ForecastOutput } from '../types';
+import type { DependenceFitOptions } from '../multivariate/types.js';
+import type { CovariateForecastOutput, CovariateForecastParams, ForecastOutput } from '../types.js';
 
 /** Benchmark a canonical episode originates from. */
 export type BenchmarkFormat = 'fev-bench' | 'gift-eval' | 'probts';

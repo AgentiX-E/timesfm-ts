@@ -38,7 +38,7 @@
  */
 
 export * from '@agentix-e/timesfm-core';
-export { TimesFMWebInferenceEngine } from './web-engine';
-export type { WebEngineLogger } from './web-engine';
-export { loadModelFromUrl, checkModelAvailability } from './model-loader';
-export type { ModelLoaderOptions, ModelLoadResult } from './model-loader';
+export { TimesFMWebInferenceEngine } from './web-engine.js';
+export type { WebEngineLogger } from './web-engine.js';
+export { loadModelFromUrl, checkModelAvailability } from './model-loader.js';
+export type { ModelLoaderOptions, ModelLoadResult } from './model-loader.js';

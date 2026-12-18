@@ -11,7 +11,7 @@
  */
 
 import * as path from 'node:path';
-import { TIMESFM_25_CONFIG, type ModelConfig } from './types';
+import { TIMESFM_25_CONFIG, type ModelConfig } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Types

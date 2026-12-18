@@ -6,7 +6,7 @@
  *   - src/timesfm/timesfm_2p5/timesfm_2p5_base.py (TimesFM_2p5_200M_Definition)
  */
 
-import type { ModelPrecision } from './model-descriptor';
+import type { ModelPrecision } from './model-descriptor.js';
 // ---------------------------------------------------------------------------
 // Numeric aliases
 // ---------------------------------------------------------------------------

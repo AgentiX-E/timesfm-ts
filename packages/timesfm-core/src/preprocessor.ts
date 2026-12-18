@@ -14,11 +14,11 @@
  * Mirrors the logic in `TimesFM_2p5.forecast()` and `decode()`.
  */
 
-import type { ForecastConfig, ModelConfig } from './types';
-import { cleanSeries } from './utils/nan-handler';
-import { createRunningStats, updateRunningStats, type RunningStats } from './utils/stats';
-import { revinBatch } from './utils/revin';
-import { leftPad, concat, concatUint8 } from './utils/tensor-utils';
+import type { ForecastConfig, ModelConfig } from './types.js';
+import { cleanSeries } from './utils/nan-handler.js';
+import { createRunningStats, updateRunningStats, type RunningStats } from './utils/stats.js';
+import { revinBatch } from './utils/revin.js';
+import { leftPad, concat, concatUint8 } from './utils/tensor-utils.js';
 
 // ---------------------------------------------------------------------------
 // Result types

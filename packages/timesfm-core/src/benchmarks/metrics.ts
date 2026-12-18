@@ -11,8 +11,8 @@
  *     ND, CRPS, NRMSE, MSE, MASE and their aggregate-sum variants.
  */
 
-import { ConfigValidationError } from '../errors';
-import { sampleQuantile } from '../multivariate/stats';
+import { ConfigValidationError } from '../errors.js';
+import { sampleQuantile } from '../multivariate/stats.js';
 import type {
   BootstrapInterval,
   CanonicalEpisode,
@@ -20,7 +20,7 @@ import type {
   GiftEvalMetrics,
   ProbtsCombinedMetrics,
   QuantileForecastValues,
-} from './types';
+} from './types.js';
 
 /** Standard TimesFM quantile levels (indices 1..9 of `quantileForecast`). */
 export const STANDARD_QUANTILE_LEVELS: readonly number[] = Object.freeze([

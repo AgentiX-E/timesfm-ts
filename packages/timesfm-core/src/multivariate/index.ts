@@ -17,33 +17,33 @@
  * @module timesfm-core/multivariate
  */
 
-export { fitDependenceModel } from './calibration';
-export { calibrateDependence, forecastJoint } from './forecast';
+export { fitDependenceModel } from './calibration.js';
+export { calibrateDependence, forecastJoint } from './forecast.js';
 export {
   aggregateSampleQuantiles,
   eventProbability,
   generateJointSamples,
   DEFAULT_SAMPLES,
   DEFAULT_SEED,
-} from './sampling';
+} from './sampling.js';
 export {
   deserializeDependenceModel,
   serializeDependenceModel,
   validateDependenceModel,
-} from './validate';
+} from './validate.js';
 export {
   energyScore,
   evaluateJointForecast,
   intervalCoverage,
   maeForecast,
   variogramScore,
-} from './evaluation';
+} from './evaluation.js';
 export {
   inverseMarginalQuantile,
   MAX_NORMAL_SCORE,
   MARGINAL_QUANTILE_LEVELS,
   validateMarginalOutput,
-} from './marginal';
+} from './marginal.js';
 
 export type {
   AggregateQuantileOutput,
@@ -61,4 +61,4 @@ export type {
   ResidualTensor,
   SampleOptions,
   TemporalModel,
-} from './types';
+} from './types.js';

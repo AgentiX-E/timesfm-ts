@@ -37,22 +37,22 @@ import {
   type ITimesFMModel,
   type CovariateForecastParams,
   type CovariateForecastOutput,
-} from './types';
+} from './types.js';
 import {
   ModelNotFoundError,
   ModelNotCompiledError,
   HorizonExceededError,
   ConfigValidationError,
-} from './errors';
-import { validateAndNormalizeConfig } from './config';
-import { preprocess } from './preprocessor';
-import { decode } from './inference/decode-loop';
-import { postProcess } from './postprocessor';
-import { resolveModelConfig } from './model-descriptor';
-import { computeZScoreStats } from './utils/stats';
-import { allNonNegative } from './utils/tensor-utils';
-import { cleanSeries } from './utils/nan-handler';
-import { forecastWithCovariates as forecastWithCovariatesImpl } from './xreg/xreg-engine';
+} from './errors.js';
+import { validateAndNormalizeConfig } from './config.js';
+import { preprocess } from './preprocessor.js';
+import { decode } from './inference/decode-loop.js';
+import { postProcess } from './postprocessor.js';
+import { resolveModelConfig } from './model-descriptor.js';
+import { computeZScoreStats } from './utils/stats.js';
+import { allNonNegative } from './utils/tensor-utils.js';
+import { cleanSeries } from './utils/nan-handler.js';
+import { forecastWithCovariates as forecastWithCovariatesImpl } from './xreg/xreg-engine.js';
 
 // Cached dynamic import for the optional @agentix-e/timesfm-node peer dependency.
 //

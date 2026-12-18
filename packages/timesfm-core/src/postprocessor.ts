@@ -20,9 +20,9 @@ import {
   type ForecastConfig,
   type ModelConfig,
   type ForecastOutput,
-} from './types';
-import { elementwiseMean, negate, clipMin } from './utils/tensor-utils';
-import type { DecodeResult } from './inference/decode-loop';
+} from './types.js';
+import { elementwiseMean, negate, clipMin } from './utils/tensor-utils.js';
+import type { DecodeResult } from './inference/decode-loop.js';
 
 // ---------------------------------------------------------------------------
 // Main post-processing entry point

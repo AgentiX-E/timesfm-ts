@@ -14,9 +14,9 @@
  */
 
 import { Matrix, solve } from 'ml-matrix';
-import type { ReconciliationStrategy, ReconcileOptions, BaseForecasts } from './types';
-import type { SummingMatrixResult } from './summing-matrix';
-import { HierarchyValidationError, ConfigValidationError } from '../errors';
+import type { ReconciliationStrategy, ReconcileOptions, BaseForecasts } from './types.js';
+import type { SummingMatrixResult } from './summing-matrix.js';
+import { HierarchyValidationError, ConfigValidationError } from '../errors.js';
 
 // ---------------------------------------------------------------------------
 // Helpers

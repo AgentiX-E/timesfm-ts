@@ -9,15 +9,15 @@
  *     correlated Gaussian innovations.
  */
 
-import { ConfigValidationError } from '../errors';
-import type { ForecastOutput } from '../types';
-import { correlationCholesky } from './copula';
-import { ar1CorrelationMatrix, cholesky } from './linalg';
-import { inverseMarginalQuantile, validateMarginalOutput } from './marginal';
-import { SeededRandom } from './random';
-import { normCdf, sampleQuantile, tCdf } from './stats';
-import type { AggregateQuantileOutput, JointSampleResult, SampleOptions } from './types';
-import { validateDependenceModel } from './validate';
+import { ConfigValidationError } from '../errors.js';
+import type { ForecastOutput } from '../types.js';
+import { correlationCholesky } from './copula.js';
+import { ar1CorrelationMatrix, cholesky } from './linalg.js';
+import { inverseMarginalQuantile, validateMarginalOutput } from './marginal.js';
+import { SeededRandom } from './random.js';
+import { normCdf, sampleQuantile, tCdf } from './stats.js';
+import type { AggregateQuantileOutput, JointSampleResult, SampleOptions } from './types.js';
+import { validateDependenceModel } from './validate.js';
 
 /** Default number of joint samples. */
 export const DEFAULT_SAMPLES = 200;

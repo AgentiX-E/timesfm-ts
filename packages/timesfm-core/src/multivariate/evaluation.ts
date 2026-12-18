@@ -5,9 +5,9 @@
  * Variogram Score (Scheuerer & Hamill, 2015), plus marginal interval coverage.
  */
 
-import { ConfigValidationError } from '../errors';
-import { sampleQuantile } from './stats';
-import type { JointEvaluation } from './types';
+import { ConfigValidationError } from '../errors.js';
+import { sampleQuantile } from './stats.js';
+import type { JointEvaluation } from './types.js';
 
 function validateSamplesAndObservations(
   samples: readonly (readonly Float32Array[])[],

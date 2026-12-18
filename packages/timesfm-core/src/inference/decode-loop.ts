@@ -23,10 +23,10 @@ import {
   type IInferenceEngine,
   type ModelConfig,
   type ForecastConfig,
-} from '../types';
-import { updateRunningStats, type RunningStats } from '../utils/stats';
-import { revinBatch4D } from '../utils/revin';
-import { concat } from '../utils/tensor-utils';
+} from '../types.js';
+import { updateRunningStats, type RunningStats } from '../utils/stats.js';
+import { revinBatch4D } from '../utils/revin.js';
+import { concat } from '../utils/tensor-utils.js';
 
 // ---------------------------------------------------------------------------
 // Output types

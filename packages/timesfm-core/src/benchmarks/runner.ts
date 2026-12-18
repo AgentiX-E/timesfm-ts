@@ -4,13 +4,13 @@
  * joint, aggregate and benchmark-specific marginal metrics.
  */
 
-import { ConfigValidationError } from '../errors';
-import type { ForecastOutput } from '../types';
-import { calibrateDependence, forecastJoint } from '../multivariate/forecast';
-import type { MarginalForecastModel } from '../multivariate/types';
-import { evaluateJointForecast } from '../multivariate/evaluation';
-import { bootstrapCI, fevMetrics, giftEvalMetrics, probtsCombinedMetrics } from './metrics';
-import { validateEpisode } from './loaders';
+import { ConfigValidationError } from '../errors.js';
+import type { ForecastOutput } from '../types.js';
+import { calibrateDependence, forecastJoint } from '../multivariate/forecast.js';
+import type { MarginalForecastModel } from '../multivariate/types.js';
+import { evaluateJointForecast } from '../multivariate/evaluation.js';
+import { bootstrapCI, fevMetrics, giftEvalMetrics, probtsCombinedMetrics } from './metrics.js';
+import { validateEpisode } from './loaders.js';
 import type {
   CanonicalEpisode,
   EpisodeProtocolResult,
@@ -20,7 +20,7 @@ import type {
   QuantileForecastValues,
   SuiteEvaluationResult,
   SuiteMetricSummary,
-} from './types';
+} from './types.js';
 
 const SUMMARY_EXTRACTORS: Readonly<Record<string, (result: EpisodeProtocolResult) => number>> = {
   energyScore: (result) => result.metrics.energyScore,

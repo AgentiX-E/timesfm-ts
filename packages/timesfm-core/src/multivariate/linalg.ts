@@ -6,7 +6,7 @@
  * throw {@link ConfigValidationError} on invalid or non-finite data.
  */
 
-import { ConfigValidationError } from '../errors';
+import { ConfigValidationError } from '../errors.js';
 
 // ---------------------------------------------------------------------------
 // Basic matrix construction

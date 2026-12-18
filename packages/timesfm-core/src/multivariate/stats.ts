@@ -6,7 +6,7 @@
  * for the normal CDF, 1e-10 for the incomplete beta function).
  */
 
-import { ConfigValidationError } from '../errors';
+import { ConfigValidationError } from '../errors.js';
 
 const SQRT_TWO_PI = Math.sqrt(2 * Math.PI);
 const LANCZOS_G = 7;

@@ -6,7 +6,7 @@
  * Computational Statistics & Data Analysis, 55(9), 2579–2589.
  */
 
-import type { ForecastOutput } from '../types';
+import type { ForecastOutput } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Hierarchy definition

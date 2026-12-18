@@ -11,8 +11,8 @@ import {
   TIMESFM_25_CONFIG,
   type ForecastConfig,
   type ModelConfig,
-} from './types';
-import { ConfigValidationError } from './errors';
+} from './types.js';
+import { ConfigValidationError } from './errors.js';
 import * as os from 'node:os';
 
 /**

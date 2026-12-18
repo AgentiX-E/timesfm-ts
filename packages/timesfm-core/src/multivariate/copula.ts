@@ -9,9 +9,9 @@
  *     International Statistical Review 73(1).
  */
 
-import { ConfigValidationError } from '../errors';
-import { cholesky, ensurePSDCorrelation, invertMatrix, logDetPSD } from './linalg';
-import { clamp, logGamma, normInv, tInv } from './stats';
+import { ConfigValidationError } from '../errors.js';
+import { cholesky, ensurePSDCorrelation, invertMatrix, logDetPSD } from './linalg.js';
+import { clamp, logGamma, normInv, tInv } from './stats.js';
 
 /** Result of fitting a correlation matrix with OAS shrinkage. */
 export interface CorrelationFit {

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM — a decoder-only foundation model for zero-shot time-series forecasting",
   "scripts": {
-    "build": "tsc -b packages/timesfm-core packages/timesfm-node packages/timesfm-web packages/timesfm-cli",
+    "build": "tsc -b packages/timesfm-core packages/timesfm-node packages/timesfm-web packages/timesfm-cli && node scripts/check-dist-runtime.mjs",
     "build:core": "tsc -b packages/timesfm-core",
     "build:node": "tsc -b packages/timesfm-node",
     "build:cli": "tsc -b packages/timesfm-cli",

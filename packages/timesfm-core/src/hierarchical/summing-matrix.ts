@@ -12,8 +12,8 @@
  * Reference: Hyndman et al. (2011), §2.1.
  */
 
-import type { HierarchyDefinition, HierarchyNode } from './types';
-import { HierarchyValidationError } from '../errors';
+import type { HierarchyDefinition, HierarchyNode } from './types.js';
+import { HierarchyValidationError } from '../errors.js';
 
 // ---------------------------------------------------------------------------
 // Result types

@@ -20,10 +20,10 @@ export {
   InferenceError,
   HierarchyValidationError,
   CovariateError,
-} from './errors';
+} from './errors.js';
 
 // ---- Public API ----
-export { TimesFMModel } from './model';
+export { TimesFMModel } from './model.js';
 
 // ---- Model Downloader ----
 export {
@@ -31,8 +31,8 @@ export {
   defaultModelPath,
   isModelCached,
   getCachedModelPath,
-} from './model-downloader';
-export type { DownloadOptions, ProxyConfig, TimesFMDownloadSource } from './model-downloader';
+} from './model-downloader.js';
+export type { DownloadOptions, ProxyConfig, TimesFMDownloadSource } from './model-downloader.js';
 
 // ---- Shared download engine (TimesFM + Chronos-2) ----
 export {
@@ -45,14 +45,14 @@ export {
   resolveProxyConfig,
   sha256File,
   verifyFileIntegrity,
-} from './downloader';
+} from './downloader.js';
 export type {
   DownloadFileOptions,
   DownloadFileResult,
   DownloadMessageBuilders,
   DownloadSource,
   IntegrityRecord,
-} from './downloader';
+} from './downloader.js';
 
 // ---- Configuration ----
 export {
@@ -60,8 +60,8 @@ export {
   validateAndNormalizeConfig,
   configsEqual,
   suggestBatchSize,
-} from './config';
-export type { SuggestBatchSizeOptions } from './config';
+} from './config.js';
+export type { SuggestBatchSizeOptions } from './config.js';
 
 // ---- Model Descriptor ----
 export {
@@ -75,8 +75,8 @@ export {
   descriptorToModelConfig,
   loadModelDescriptor,
   resolveModelConfig,
-} from './model-descriptor';
-export type { ModelPrecision } from './model-descriptor';
+} from './model-descriptor.js';
+export type { ModelPrecision } from './model-descriptor.js';
 
 // ---- Types ----
 export type {
@@ -94,7 +94,7 @@ export type {
   BatchSeries,
   Mask,
   BatchMask,
-} from './types';
+} from './types.js';
 
 export {
   DEFAULT_FORECAST_CONFIG,
@@ -102,11 +102,11 @@ export {
   QUANTILE_INDICES,
   QUANTILE_NAMES,
   createTimesFM25Config,
-} from './types';
+} from './types.js';
 
 // ---- Inference Backend (abstraction only — concrete engines in timesfm-node / timesfm-web) ----
 
-export type { IInferenceEngine, RawModelOutput } from './types';
+export type { IInferenceEngine, RawModelOutput } from './types.js';
 
 // ---- Utilities (for advanced users) ----
 export {
@@ -117,12 +117,12 @@ export {
   countNaN,
   stripTrailingNaNs,
   replaceInfWithNaN,
-} from './utils/nan-handler';
+} from './utils/nan-handler.js';
 
-export { createRunningStats, updateRunningStats, computeStats } from './utils/stats';
-export type { RunningStats } from './utils/stats';
+export { createRunningStats, updateRunningStats, computeStats } from './utils/stats.js';
+export type { RunningStats } from './utils/stats.js';
 
-export { revin, revinBatch, revinBatch4D } from './utils/revin';
+export { revin, revinBatch, revinBatch4D } from './utils/revin.js';
 
 export {
   reshape2D,
@@ -142,11 +142,11 @@ export {
   std,
   allNonNegative,
   hasInvalid,
-} from './utils/tensor-utils';
+} from './utils/tensor-utils.js';
 
 // ---- Pre/Post processing ----
-export { preprocess } from './preprocessor';
-export type { PreprocessedData } from './preprocessor';
+export { preprocess } from './preprocessor.js';
+export type { PreprocessedData } from './preprocessor.js';
 
 export {
   flipQuantileArray,
@@ -154,21 +154,21 @@ export {
   applyContinuousQuantileHead,
   reverseInputNormalization,
   postProcess,
-} from './postprocessor';
+} from './postprocessor.js';
 
 // ---- Decode loop ----
-export { decode } from './inference/decode-loop';
-export type { DecodeResult } from './inference/decode-loop';
+export { decode } from './inference/decode-loop.js';
+export type { DecodeResult } from './inference/decode-loop.js';
 
 // ---- Evaluation Metrics ----
-export { mae, rmse, mape, smape, mase, r2Score, picCoverage, piWidth } from './helpers/metrics';
+export { mae, rmse, mape, smape, mase, r2Score, picCoverage, piWidth } from './helpers/metrics.js';
 
 // ---- Quantile Helpers ----
-export { getQuantile, getPredictionInterval } from './helpers/quantile';
+export { getQuantile, getPredictionInterval } from './helpers/quantile.js';
 
 // ---- Exogenous covariates (XReg) ----
-export { forecastWithCovariates, OneHotEncoder } from './xreg';
-export type { Category, OneHotEncoderState, XRegMode } from './xreg';
+export { forecastWithCovariates, OneHotEncoder } from './xreg/index.js';
+export type { Category, OneHotEncoderState, XRegMode } from './xreg/index.js';
 
 // ---- Hierarchical reconciliation ----
 export {
@@ -176,7 +176,7 @@ export {
   computeProjectionMatrix,
   reconcileBaseForecasts,
   reconcileForecast,
-} from './hierarchical';
+} from './hierarchical/index.js';
 export type {
   BaseForecasts,
   HierarchicalForecastOutput,
@@ -188,7 +188,7 @@ export type {
   ReconciliationStrategy,
   ReconcileOptions,
   SummingMatrixResult,
-} from './hierarchical';
+} from './hierarchical/index.js';
 
 // ---- Multivariate joint forecasting ----
 export {
@@ -212,7 +212,7 @@ export {
   DEFAULT_SEED,
   MARGINAL_QUANTILE_LEVELS,
   MAX_NORMAL_SCORE,
-} from './multivariate';
+} from './multivariate/index.js';
 export type {
   AggregateQuantileOutput,
   CalibrationOptions,
@@ -229,8 +229,8 @@ export type {
   ResidualTensor,
   SampleOptions,
   TemporalModel,
-} from './multivariate';
+} from './multivariate/index.js';
 
 // ---- Benchmark adapters and evaluation protocols (fev-bench, GIFT-Eval, ProbTS) ----
 
-export * from './benchmarks/index';
+export * from './benchmarks/index.js';

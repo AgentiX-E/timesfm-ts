@@ -21,7 +21,7 @@ export {
   safeMean,
   seasonalityFromFreq,
   STANDARD_QUANTILE_LEVELS,
-} from './metrics';
+} from './metrics.js';
 export {
   loadFevEpisodes,
   loadGiftEvalEpisodes,
@@ -29,8 +29,8 @@ export {
   parseExportRecords,
   resolveCutoffs,
   validateEpisode,
-} from './loaders';
-export { evaluateEpisode, evaluateSuite, SUMMARY_EXTRACTORS } from './runner';
+} from './loaders.js';
+export { evaluateEpisode, evaluateSuite, SUMMARY_EXTRACTORS } from './runner.js';
 export type {
   BenchmarkFormat,
   BootstrapInterval,
@@ -50,4 +50,4 @@ export type {
   SuiteEvaluationResult,
   SuiteMetricSummary,
   WindowConfig,
-} from './types';
+} from './types.js';

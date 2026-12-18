@@ -8,7 +8,7 @@
  * an external Python dependency in the XReg pipeline.
  */
 
-import type { Category } from '../types';
+import type { Category } from '../types.js';
 
 export type { Category };
 

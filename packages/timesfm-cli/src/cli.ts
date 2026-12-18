@@ -35,7 +35,7 @@
 import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { csvForecast, type CSVForecastOptions } from './csv-forecast';
+import { csvForecast, type CSVForecastOptions } from './csv-forecast.js';
 import type { ProxyConfig, DownloadOptions, TimesFMDownloadSource } from '@agentix-e/timesfm-core';
 import type { Chronos2DownloadSource } from '@agentix-e/timesfm-node';
 

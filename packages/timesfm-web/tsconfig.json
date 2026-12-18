@@ -5,6 +5,7 @@
     "rootDir": "./src",
     "declarationDir": "./dist",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
     "moduleResolution": "bundler",
     "paths": {
       "@agentix-e/timesfm-core": ["../timesfm-core/src"]

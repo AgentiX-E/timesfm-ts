@@ -15,7 +15,7 @@
  */
 
 export * from '@agentix-e/timesfm-core';
-export { TimesFMNodeEngine, createDefaultEngine } from './node-engine';
+export { TimesFMNodeEngine, createDefaultEngine } from './node-engine.js';
 export {
   CHRONOS2_DEFAULT_MAX_CONTEXT,
   CHRONOS2_DEFAULT_MAX_HORIZON,
@@ -26,7 +26,7 @@ export {
   createChronos2Forecaster,
   loadChronos2Session,
   wrapOrtSession,
-} from './chronos2';
+} from './chronos2.js';
 export type {
   Chronos2Covariate,
   Chronos2ForecastOutput,
@@ -36,7 +36,7 @@ export type {
   OnnxTensorData,
   OnnxTensorLike,
   OrtRuntimeLike,
-} from './chronos2';
+} from './chronos2.js';
 export {
   CHRONOS2_DEFAULT_MODEL_BYTES,
   CHRONOS2_DEFAULT_MODEL_SHA256,
@@ -49,5 +49,5 @@ export {
   CHRONOS2_RELEASE_TAG,
   defaultChronos2ModelPath,
   downloadChronos2Model,
-} from './chronos2-downloader';
-export type { Chronos2DownloadOptions, Chronos2DownloadSource } from './chronos2-downloader';
+} from './chronos2-downloader.js';
+export type { Chronos2DownloadOptions, Chronos2DownloadSource } from './chronos2-downloader.js';

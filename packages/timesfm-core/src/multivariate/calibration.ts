@@ -7,18 +7,18 @@
  *   - a Gaussian / Student-t copula across variates and forecast horizons.
  */
 
-import { ConfigValidationError } from '../errors';
-import { fitCorrelation, selectCopula } from './copula';
-import { clamp, midRankUniforms, normInv, populationStd } from './stats';
+import { ConfigValidationError } from '../errors.js';
+import { fitCorrelation, selectCopula } from './copula.js';
+import { clamp, midRankUniforms, normInv, populationStd } from './stats.js';
 import type {
   CopulaType,
   DependenceDiagnostics,
   DependenceFitOptions,
   DependenceModel,
   ResidualTensor,
-} from './types';
-import { fitVarModel } from './var';
-import { validateDependenceModel } from './validate';
+} from './types.js';
+import { fitVarModel } from './var.js';
+import { validateDependenceModel } from './validate.js';
 
 function validateResidualTensor(residuals: ResidualTensor): {
   nOrigins: number;

@@ -8,9 +8,9 @@
  * configurable normal score.
  */
 
-import { ConfigValidationError } from '../errors';
-import type { ForecastOutput } from '../types';
-import { clamp, normInv } from './stats';
+import { ConfigValidationError } from '../errors.js';
+import type { ForecastOutput } from '../types.js';
+import { clamp, normInv } from './stats.js';
 
 /** Probability levels of TimesFM quantiles q10..q90 (indices 1..9). */
 export const MARGINAL_QUANTILE_LEVELS: readonly number[] = Object.freeze([

@@ -18,7 +18,7 @@ import { rename as renameAsync, rm as rmAsync } from 'node:fs/promises';
 import { createHash, type Hash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { finished } from 'node:stream/promises';
-import { DownloadError, ChecksumMismatchError } from './errors';
+import { DownloadError, ChecksumMismatchError } from './errors.js';
 
 // ─── Proxy configuration ─────────────────────────────────────────────────────
 

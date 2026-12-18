@@ -2,7 +2,7 @@
  * Public types for the multivariate joint forecasting layer.
  */
 
-import type { ForecastOutput, ITimesFMModel } from '../types';
+import type { ForecastOutput, ITimesFMModel } from '../types.js';
 
 /** Copula family used to couple marginal forecast distributions. */
 export type CopulaType = 'gaussian' | 't';

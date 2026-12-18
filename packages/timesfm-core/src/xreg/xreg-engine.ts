@@ -13,16 +13,16 @@
  */
 
 import { Matrix, pseudoInverse } from 'ml-matrix';
-import { OneHotEncoder } from './one-hot-encoder';
-import { CovariateError, ModelNotCompiledError, ConfigValidationError } from '../errors';
+import { OneHotEncoder } from './one-hot-encoder.js';
+import { CovariateError, ModelNotCompiledError, ConfigValidationError } from '../errors.js';
 import type {
   Category,
   CovariateForecastOutput,
   CovariateForecastParams,
   ForecastOutput,
   XRegMode,
-} from '../types';
-import type { TimesFMModel } from '../model';
+} from '../types.js';
+import type { TimesFMModel } from '../model.js';
 
 // ---------------------------------------------------------------------------
 // Helpers

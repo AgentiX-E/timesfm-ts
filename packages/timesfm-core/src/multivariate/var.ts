@@ -7,9 +7,9 @@
  * `varianceRetention` (default 0.98).
  */
 
-import { ConfigValidationError } from '../errors';
+import { ConfigValidationError } from '../errors.js';
 import { EigenvalueDecomposition, Matrix } from 'ml-matrix';
-import { matMul, solveLinear, zeros } from './linalg';
+import { matMul, solveLinear, zeros } from './linalg.js';
 
 /** Options for VAR fitting. */
 export interface VarFitOptions {

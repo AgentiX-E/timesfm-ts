@@ -5,7 +5,7 @@
  * without manual Float32Array[][] indexing.
  */
 
-import { QUANTILE_INDICES, type ForecastOutput } from '../types';
+import { QUANTILE_INDICES, type ForecastOutput } from '../types.js';
 
 /**
  * Confidence level → quantile index mapping.

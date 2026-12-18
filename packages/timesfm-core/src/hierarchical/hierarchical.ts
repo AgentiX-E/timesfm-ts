@@ -45,12 +45,12 @@
  * @module hierarchical
  */
 
-import { HierarchyValidationError } from '../errors';
-import type { TimesFMModel } from '../model';
-import type { ForecastOutput } from '../types';
-import type { HierarchicalForecastOutput, HierarchicalForecastParams } from './types';
-import { buildSummingMatrix } from './summing-matrix';
-import { reconcileBaseForecasts } from './reconciliation';
+import { HierarchyValidationError } from '../errors.js';
+import type { TimesFMModel } from '../model.js';
+import type { ForecastOutput } from '../types.js';
+import type { HierarchicalForecastOutput, HierarchicalForecastParams } from './types.js';
+import { buildSummingMatrix } from './summing-matrix.js';
+import { reconcileBaseForecasts } from './reconciliation.js';
 
 /**
  * Forecast every node independently with TimesFM, then reconcile the

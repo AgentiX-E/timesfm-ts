@@ -5,9 +5,9 @@
  * positive-definite correlation matrix before they reach the sampler.
  */
 
-import { ConfigValidationError } from '../errors';
-import { cholesky } from './linalg';
-import type { DependenceDiagnostics, DependenceModel } from './types';
+import { ConfigValidationError } from '../errors.js';
+import { cholesky } from './linalg.js';
+import type { DependenceDiagnostics, DependenceModel } from './types.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

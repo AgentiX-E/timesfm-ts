@@ -6,7 +6,7 @@
  * Student-t copula). Identical seeds always produce identical samples.
  */
 
-import { ConfigValidationError } from '../errors';
+import { ConfigValidationError } from '../errors.js';
 
 export class SeededRandom {
   private state: number;

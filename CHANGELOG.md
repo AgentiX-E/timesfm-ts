@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Published ESM packages now load in plain Node.js** — all relative imports in `packages/*/src` carry explicit `.js` extensions (`module`/`moduleResolution` switched to `NodeNext` for Node targets; the browser build keeps `ESNext`/`bundler`), fixing `ERR_MODULE_NOT_FOUND` when importing `@agentix-e/timesfm-*` or running the `timesfm` CLI outside a bundler. `pnpm build` now finishes with `scripts/check-dist-runtime.mjs`, which imports every built entry point and runs `timesfm --version` under plain Node so a broken build can never pass CI or be published.
 - Documented `quantileForecast` layout corrected to `[series][quantileIndex][horizon]` (shape `(B, 10, H)`) across README and package docs; `quantileForecast[b][0]` is the mean, `[1..9]` map to q10..q90 and `[5]` is the median.
 
 ## [1.0.0] — 2026-07-03
