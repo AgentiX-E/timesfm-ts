@@ -50,7 +50,7 @@
     "@types/nock": "^11.1.0",
     "nock": "^14.0.16",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "timesfm",
