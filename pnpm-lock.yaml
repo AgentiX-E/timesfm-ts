@@ -29,7 +29,7 @@ importers:
         version: 8.76.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
       '@vitest/coverage-v8':
         specifier: ^4.1.10
-        version: 4.1.12(vitest@4.1.12)
+        version: 4.1.12(@types/node@26.0.1)(vite@7.3.6(@types/node@26.0.1)(tsx@4.23.16)(yaml@2.9.0))(vitest@4.1.12)
       eslint:
         specifier: ^10.6.0
         version: 10.17.0(supports-color@7.2.0)
@@ -95,8 +95,8 @@ importers:
   packages/timesfm-core:
     dependencies:
       ml-matrix:
-        specifier: ^6.12.0
-        version: 6.13.0
+        specifier: ^6.15.1
+        version: 6.15.1
       undici:
         specifier: ^7.30.5
         version: 7.30.5
@@ -566,6 +566,7 @@ packages:
     resolution: {integrity: sha512-n1GJHPOvpIfhi3TmrCeh6S6URt9BFCt0KQE3qvexyGCTAKpR4Lg+eWvNZEqu7epxwus/8ElT3hacYEucm49SZg==}
     cpu: [arm]
     os: [linux]
+    libc: [glibc]
 
   '@rollup/rollup-linux-arm-musleabihf@4.62.2':
     resolution: {integrity: sha512-JqgflS8wEB+UXV/vS1RpRbifGBeN4D5lz8D8oOFbFZw4vedvdOgCFAjfBmIMdW3yL10XpQQ0Ambepw6MXrhOnA==}
@@ -577,6 +578,7 @@ packages:
     resolution: {integrity: sha512-wnFJkogWvN4jm/hQRF2UBaeUmk20j5+DmHvoyWii2b8HJDyvz1MF2OU/6ynXt2KR63rbZLWkFpoytpdc/yBuSA==}
     cpu: [arm64]
     os: [linux]
+    libc: [glibc]
 
   '@rollup/rollup-linux-arm64-musl@4.62.2':
     resolution: {integrity: sha512-HVu2bp0zhvJ8xHEV9+UUs7S90VadmBSY3LcIMvozbPo4AuMGDWlz3ymHLHZPX4hR67TKTt8Qp5PJ5RBg/i+RMQ==}
@@ -630,6 +632,7 @@ packages:
     resolution: {integrity: sha512-5BqxR/pshjey51iliyzTD5Xi3EN0aLmQ2lZ3lvefVV9c82BvrLo2/6OT55iifpWBufs6kdwWbuOKS841DrmK9A==}
     cpu: [x64]
     os: [linux]
+    libc: [glibc]
 
   '@rollup/rollup-linux-x64-musl@4.62.2':
     resolution: {integrity: sha512-uNN83XxQrRAh/w0/pmAfibcwyb6YWt4gP+dpnQKPVJshAloQ785ii8CT8ZCIxkGg9opVsvAlGhFitSm6D1Jjpg==}
@@ -1372,8 +1375,8 @@ packages:
   ml-array-rescale@2.0.0:
     resolution: {integrity: sha512-2GGtKfSno94/kIloWGvpp/U5Q5vLvLrza+SAaGsLeo6Xj4mEbA6Gqx+oTfZFkxnd1grT2X007HfJNs3T5BsiVg==}
 
-  ml-matrix@6.13.0:
-    resolution: {integrity: sha512-QpV0UTUkglg6vPUgThKGBEtit2ac6habSoZ33bwI9rU0UHZLqw6G3ukTIE8zWiUF3sjK8YAlhx/o/b9layzH8A==}
+  ml-matrix@6.15.1:
+    resolution: {integrity: sha512-DUVxsB+hsXhha9FTp6kQiy6UopxW9F7IXsbWhYVTHRfKdb0UimLYUDYqLQ1WwGPERnp8T5Usbwb47xxkAzSfOg==}
 
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
@@ -2472,7 +2475,25 @@ snapshots:
       '@typescript-eslint/types': 8.76.0
       eslint-visitor-keys: 5.0.1
 
-  '@vitest/coverage-v8@4.1.12(vitest@4.1.12)':
+  '@vitest/coverage-v8@4.1.12(@types/node@22.20.0)(vite@7.3.6(@types/node@22.20.0)(tsx@4.23.16)(yaml@2.9.0))(vitest@4.1.12)':
+    dependencies:
+      '@bcoe/v8-coverage': 1.0.2
+      '@vitest/utils': 4.1.12
+      ast-v8-to-istanbul: 1.1.1
+      istanbul-lib-coverage: 3.2.2
+      istanbul-lib-report: 3.0.1
+      istanbul-reports: 3.2.0
+      magicast: 0.5.5
+      obug: 2.2.1
+      std-env: 4.3.0
+      tinyrainbow: 3.2.1
+      vitest: 4.1.12(@types/node@22.20.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.6(@types/node@22.20.0)(tsx@4.23.16)(yaml@2.9.0))
+    transitivePeerDependencies:
+      - '@types/node'
+      - vite
+    optional: true
+
+  '@vitest/coverage-v8@4.1.12(@types/node@26.0.1)(vite@7.3.6(@types/node@26.0.1)(tsx@4.23.16)(yaml@2.9.0))(vitest@4.1.12)':
     dependencies:
       '@bcoe/v8-coverage': 1.0.2
       '@vitest/utils': 4.1.12
@@ -2485,6 +2506,9 @@ snapshots:
       std-env: 4.3.0
       tinyrainbow: 3.2.1
       vitest: 4.1.12(@types/node@26.0.1)(@vitest/coverage-v8@4.1.12)(vite@7.3.6(@types/node@26.0.1)(tsx@4.23.16)(yaml@2.9.0))
+    transitivePeerDependencies:
+      - '@types/node'
+      - vite
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -3097,7 +3121,7 @@ snapshots:
       ml-array-max: 2.0.0
       ml-array-min: 2.0.0
 
-  ml-matrix@6.13.0:
+  ml-matrix@6.15.1:
     dependencies:
       is-any-array: 3.0.0
       ml-array-rescale: 2.0.0
@@ -3491,7 +3515,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.20.0
-      '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
+      '@vitest/coverage-v8': 4.1.12(@types/node@22.20.0)(vite@7.3.6(@types/node@22.20.0)(tsx@4.23.16)(yaml@2.9.0))(vitest@4.1.12)
     transitivePeerDependencies:
       - msw
 
@@ -3519,7 +3543,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 26.0.1
-      '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
+      '@vitest/coverage-v8': 4.1.12(@types/node@26.0.1)(vite@7.3.6(@types/node@26.0.1)(tsx@4.23.16)(yaml@2.9.0))(vitest@4.1.12)
     transitivePeerDependencies:
       - msw
 

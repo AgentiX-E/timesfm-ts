@@ -43,7 +43,7 @@
     "prepublishOnly": "tsc -b --force"
   },
   "dependencies": {
-    "ml-matrix": "^6.12.0",
+    "ml-matrix": "^6.15.1",
     "undici": "^7.30.5"
   },
   "devDependencies": {
