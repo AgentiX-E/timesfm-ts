@@ -298,6 +298,22 @@ Loaders for GIFT-Eval (`loadGiftEvalEpisodes`) and ProbTS (`loadProbtsEpisodes`)
 
 Hosts that opt in at runtime can either call `TimesFMModel.fromPretrained(...)` lazily inside a `try`/`catch` keyed on `error.code === 'ERR_RUNTIME_UNAVAILABLE'`, or `await import('@agentix-e/timesfm-node')` themselves before creating the model. Passing `options.engine` (for example `TimesFMWebInferenceEngine` in a browser) bypasses the Node import entirely.
 
+```typescript
+import { TimesFMModel, isTimesFMError } from '@agentix-e/timesfm-core';
+
+let forecasterReady = false;
+try {
+  const model = await TimesFMModel.fromPretrained({ modelPath });
+  forecasterReady = true;
+  // model.compile(...), reuse for the process lifetime
+} catch (error) {
+  if (!(isTimesFMError(error) && error.code === 'ERR_RUNTIME_UNAVAILABLE')) throw error;
+  // Optional @agentix-e/timesfm-node is not installed: disable the feature and
+  // keep the rest of the host application running.
+}
+console.log({ forecasterReady });
+```
+
 ### Deterministic inference mode
 
 ```typescript

@@ -203,6 +203,18 @@ const model = await TimesFMModel.fromPretrained({
 
 **Lazy runtime loading**: `@agentix-e/timesfm-core` never statically depends on ONNX Runtime. The dynamic `import('@agentix-e/timesfm-node')` happens only when `fromPretrained()` is called without `engine`. If the optional package is absent, the call rejects with `RuntimeUnavailableError` (`code: 'ERR_RUNTIME_UNAVAILABLE'`). Hosts that integrate optionally can catch that code or `await import('@agentix-e/timesfm-node')` themselves before calling; tests and browsers can inject `engine` and never install the Node addon.
 
+```typescript
+import { TimesFMModel, isTimesFMError } from '@agentix-e/timesfm-core';
+
+let model: TimesFMModel | null = null;
+try {
+  model = await TimesFMModel.fromPretrained({ modelPath: './models/timesfm-2.5.onnx' });
+} catch (error) {
+  if (!(isTimesFMError(error) && error.code === 'ERR_RUNTIME_UNAVAILABLE')) throw error;
+  console.warn('TimesFM runtime unavailable — forecasting disabled');
+}
+```
+
 **`forecastBatch(requests, sharedOptions?)`**: forecasts an ordered list of independent `{ horizon, inputs, options? }` requests. Every request is validated before any inference runs; results are index-aligned with `requests`; an empty list returns `[]`.
 
 #### `compile(config)`
