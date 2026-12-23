@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **External-data support for Chronos-3 release packages**
+  (`packages/timesfm-node/src/chronos3-downloader.ts`,
+  `.github/workflows/chronos3-model-release.yml`): Chronos-3 Base and Large
+  exports use ONNX external data (`chronos-3-<size>.onnx.data`). The release
+  workflow now includes that file and records its SHA-256/size in the
+  descriptor, and the downloader verifies, atomically installs, sidecar-caches
+  and repairs the external data file alongside the graph. Previously the zip
+  omitted the data file, which surfaced when the workflow's ONNX Runtime smoke
+  load failed for Base and Large; the new tests cover valid, tampered,
+  missing, unchecksummed and size-mismatched data files.
 - **Toto-2 ONNX evaluation and standardized model releases**
   (`scripts/benchmark-toto2-onnx.py`): the exported Toto-2 graphs are scored
   on the 940-window GIFT-Eval subset with the same metric code path as the

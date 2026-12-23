@@ -138,6 +138,11 @@ interface ReleaseDescriptor {
   size?: string;
   sha256?: string;
   sizeBytes?: number;
+  externalData?: { filename: string; sha256?: string; sizeBytes?: number };
+}
+
+function externalDataPath(target: string, external: { filename: string }): string {
+  return path.join(path.dirname(target), external.filename);
 }
 
 function resolveSize(options: Chronos3DownloadOptions): Chronos3ModelSize {
@@ -231,12 +236,22 @@ function readReleaseDescriptor(filePath: string): ReleaseDescriptor | null {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
       model?: { size?: unknown };
       onnx?: { sha256?: unknown; size_bytes?: unknown };
+      external_data?: { filename?: unknown; sha256?: unknown; size_bytes?: unknown };
     };
     const sha256 = typeof parsed?.onnx?.sha256 === 'string' ? parsed.onnx.sha256 : undefined;
     const sizeBytes =
       typeof parsed?.onnx?.size_bytes === 'number' ? parsed.onnx.size_bytes : undefined;
     const size = typeof parsed?.model?.size === 'string' ? parsed.model.size : undefined;
-    return { size, sha256, sizeBytes };
+    const external = parsed?.external_data;
+    const externalData =
+      external && typeof external.filename === 'string'
+        ? {
+            filename: path.basename(external.filename),
+            sha256: typeof external.sha256 === 'string' ? external.sha256.toLowerCase() : undefined,
+            sizeBytes: typeof external.size_bytes === 'number' ? external.size_bytes : undefined,
+          }
+        : undefined;
+    return { size, sha256, sizeBytes, externalData };
   } catch {
     return null;
   }
@@ -256,14 +271,23 @@ async function isCachedModelValid(
   target: string,
   expectedSha256: string | undefined,
   expectedBytes: number | null,
+  external: { filename: string; sha256?: string; sizeBytes?: number } | undefined,
 ): Promise<boolean> {
+  let valid: boolean;
   if (expectedSha256) {
-    return verifyFileIntegrity(target, { sha256: expectedSha256, expectedBytes });
+    valid = await verifyFileIntegrity(target, { sha256: expectedSha256, expectedBytes });
+  } else {
+    const stat = fs.statSync(target);
+    if (expectedBytes !== null && stat.size !== expectedBytes) return false;
+    const sidecar = readIntegrityRecordSync(target);
+    valid = sidecar !== null && sidecar.size === stat.size && sidecar.mtimeMs === stat.mtimeMs;
   }
-  const stat = fs.statSync(target);
-  if (expectedBytes !== null && stat.size !== expectedBytes) return false;
-  const sidecar = readIntegrityRecordSync(target);
-  return sidecar !== null && sidecar.size === stat.size && sidecar.mtimeMs === stat.mtimeMs;
+  if (!valid) return false;
+  if (!external?.sha256) return external === undefined;
+  return verifyFileIntegrity(externalDataPath(target, external), {
+    sha256: external.sha256,
+    expectedBytes: external.sizeBytes ?? null,
+  });
 }
 
 async function downloadCandidate(
@@ -367,6 +391,36 @@ async function downloadCandidate(
         `Chronos-3 model size mismatch: expected ${expectedBytes} bytes, got ${actualSize}.`,
       );
     }
+    const external = descriptor?.externalData;
+    let externalSha: string | null = null;
+    if (external) {
+      if (!external.sha256) {
+        throw new ChecksumMismatchError(
+          `Chronos-3 descriptor external_data is missing sha256 for ${external.filename}.`,
+        );
+      }
+      const stagedExternal = path.join(stageDir, external.filename);
+      if (!fs.existsSync(stagedExternal)) {
+        throw new DownloadError(
+          `Chronos-3 release archive did not contain ${external.filename}`,
+          0,
+        );
+      }
+      externalSha = await sha256File(stagedExternal);
+      const externalSize = fs.statSync(stagedExternal).size;
+      if (externalSha !== external.sha256) {
+        throw new ChecksumMismatchError(
+          `Chronos-3 external data checksum mismatch: expected ${external.sha256}, got ${externalSha}.`,
+        );
+      }
+      if (external.sizeBytes !== undefined && external.sizeBytes !== externalSize) {
+        throw new ChecksumMismatchError(
+          `Chronos-3 external data size mismatch: expected ${external.sizeBytes} bytes, got ${externalSize}.`,
+        );
+      }
+      await replaceFile(stagedExternal, externalDataPath(target, external));
+      recordVerifiedFile(externalDataPath(target, external), externalSha);
+    }
     await replaceFile(onnxPath, target);
     recordVerifiedFile(target, actualSha);
     if (fs.existsSync(descriptorPath)) {
@@ -407,7 +461,12 @@ export async function downloadChronos3Model(
   const log = options.log ?? (() => {});
 
   if (!options.force && fs.existsSync(target)) {
-    const valid = await isCachedModelValid(target, expectedSha256, expectedBytes);
+    const valid = await isCachedModelValid(
+      target,
+      expectedSha256,
+      expectedBytes,
+      companion?.externalData,
+    );
     if (valid) {
       log(`Using cached Chronos-3 ${size} model at ${target}`);
       return target;

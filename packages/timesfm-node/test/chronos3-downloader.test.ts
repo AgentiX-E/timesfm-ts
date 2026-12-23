@@ -494,3 +494,110 @@ describe('Chronos-3 release zip downloads', () => {
     }
   });
 });
+
+describe('Chronos-3 external data packages', () => {
+  const DATA = Buffer.alloc(8 * 1024, 7);
+  const DATA_SHA = createHash('sha256').update(DATA).digest('hex');
+  const DATA_NAME = `${ONNX_NAME}.data`;
+
+  function externalDescriptor(
+    external: Record<string, unknown> | null = {
+      filename: DATA_NAME,
+      sha256: DATA_SHA,
+      size_bytes: DATA.length,
+    },
+  ) {
+    return {
+      ...releaseDescriptor(PAYLOAD),
+      ...(external === null ? {} : { external_data: external }),
+    };
+  }
+
+  function externalZip(
+    descriptor: Record<string, unknown>,
+    files: Record<string, Buffer | string> = {},
+  ): Buffer {
+    return createZipFromFiles({
+      [ONNX_NAME]: PAYLOAD,
+      [DESCRIPTOR_NAME]: JSON.stringify(descriptor),
+      ...files,
+    });
+  }
+
+  it('verifies, extracts and caches external data files', async () => {
+    const zip = externalZip(externalDescriptor(), { [DATA_NAME]: DATA });
+    const server = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(zip);
+    });
+    const dir = makeTempDir();
+    const outputPath = path.join(dir, ONNX_NAME);
+    const dataPath = path.join(dir, DATA_NAME);
+    try {
+      await downloadChronos3Model({ outputPath, url: server.url });
+      expect(fs.readFileSync(outputPath).equals(PAYLOAD)).toBe(true);
+      expect(fs.readFileSync(dataPath).equals(DATA)).toBe(true);
+      expect(fs.existsSync(`${dataPath}.integrity.json`)).toBe(true);
+      expect(stagingArtifacts(dir)).toEqual([]);
+
+      await downloadChronos3Model({ outputPath, url: server.url });
+      expect(server.hits()).toBe(1);
+
+      fs.appendFileSync(dataPath, Buffer.from([1]));
+      await downloadChronos3Model({ outputPath, url: server.url });
+      expect(server.hits()).toBe(2);
+      expect(fs.readFileSync(dataPath).equals(DATA)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects missing, unchecksummed and mismatched external data', async () => {
+    const dir = makeTempDir();
+    const outputPath = path.join(dir, ONNX_NAME);
+
+    const missingZip = externalZip(externalDescriptor());
+    const missingServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(missingZip);
+    });
+    await expect(downloadChronos3Model({ outputPath, url: missingServer.url })).rejects.toThrow(
+      `did not contain ${DATA_NAME}`,
+    );
+
+    const noShaZip = externalZip(externalDescriptor({ filename: DATA_NAME }), {
+      [DATA_NAME]: DATA,
+    });
+    const noShaServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(noShaZip);
+    });
+    await expect(downloadChronos3Model({ outputPath, url: noShaServer.url })).rejects.toThrow(
+      /missing sha256/,
+    );
+
+    const badShaZip = externalZip(
+      externalDescriptor({ filename: DATA_NAME, sha256: '0'.repeat(64), size_bytes: DATA.length }),
+      { [DATA_NAME]: DATA },
+    );
+    const badShaServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(badShaZip);
+    });
+    await expect(downloadChronos3Model({ outputPath, url: badShaServer.url })).rejects.toThrow(
+      /external data checksum mismatch/,
+    );
+
+    const badSizeZip = externalZip(
+      externalDescriptor({ filename: DATA_NAME, sha256: DATA_SHA, size_bytes: DATA.length + 1 }),
+      { [DATA_NAME]: DATA },
+    );
+    const badSizeServer = await startServer((_req, res) => {
+      res.statusCode = 200;
+      res.end(badSizeZip);
+    });
+    await expect(downloadChronos3Model({ outputPath, url: badSizeServer.url })).rejects.toThrow(
+      /external data size mismatch/,
+    );
+  });
+});

@@ -212,9 +212,11 @@ int8-quantized graph published by the release workflow. `source` selects
 `auto`/`github` (release zip) or `custom` (explicit `url`; raw ONNX requires
 `--sha256`), and `TIMESFM_CHRONOS3_DOWNLOAD_SOURCE` / `TIMESFM_CHRONOS3_MODEL_SIZE`
 provide the same defaults. The downloader verifies the zip's packaged
-descriptor (size label, SHA-256, byte size) and optional caller checksum/size,
-streams to a `.partial` file, extracts in private staging, atomically replaces
-the target, and reuses a sidecar-verified cache across calls.
+descriptor (size label, SHA-256, byte size), optional external data file
+(`chronos-3-<size>.onnx.data` for Base/Large) and optional caller
+checksum/size, streams to a `.partial` file, extracts in private staging,
+atomically replaces the target, and reuses a sidecar-verified cache across
+calls.
 
 ## Execution Providers
 

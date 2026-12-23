@@ -58,11 +58,18 @@ jobs:
           size = os.environ['SIZE']
           onnx = Path(f'models/chronos-3-{size}.onnx')
           sha = hashlib.sha256(onnx.read_bytes()).hexdigest()
+          data = Path(f'models/chronos-3-{size}.onnx.data')
           desc = {
               'schema': 1,
               'model': {'family': 'chronos-3', 'size': size, 'repo': f'amazon/chronos-3-{size}'},
               'onnx': {'filename': onnx.name, 'sha256': sha, 'size_bytes': onnx.stat().st_size},
           }
+          if data.exists():
+              desc['external_data'] = {
+                  'filename': data.name,
+                  'sha256': hashlib.sha256(data.read_bytes()).hexdigest(),
+                  'size_bytes': data.stat().st_size,
+              }
           Path(f'models/chronos-3-{size}-descriptor.json').write_text(
               json.dumps(desc, indent=2, sort_keys=True) + '\n'
           )
@@ -70,8 +77,11 @@ jobs:
           mkdir -p release-assets
           staging="$(mktemp -d)"
           cp "models/chronos-3-${SIZE}.onnx" "${staging}/"
+          if [ -f "models/chronos-3-${SIZE}.onnx.data" ]; then
+            cp "models/chronos-3-${SIZE}.onnx.data" "${staging}/"
+          fi
           cp "models/chronos-3-${SIZE}-descriptor.json" "${staging}/"
-          (cd "${staging}" && zip -q -9 "chronos-3-${SIZE}-onnx.zip" "chronos-3-${SIZE}.onnx" "chronos-3-${SIZE}-descriptor.json")
+          (cd "${staging}" && zip -q -9 "chronos-3-${SIZE}-onnx.zip" *)
           cp "${staging}/chronos-3-${SIZE}-onnx.zip" release-assets/
           rm -rf "${staging}"
           ls -lh release-assets/
