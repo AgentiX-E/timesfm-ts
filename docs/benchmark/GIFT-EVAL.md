@@ -124,6 +124,12 @@ pnpm benchmark:gift-eval \
   --chronos3-model models/chronos-3-tiny.onnx \
   --json docs/benchmark/gift-eval-head-to-head.json \
   --md docs/benchmark/gift-eval-head-to-head.md
+
+# 5. Score an exported Toto-2 graph on the same subset (ONNX Runtime CPU)
+python3 scripts/benchmark-toto2-onnx.py \
+  --model models/toto-2.0-313m.onnx \
+  --data ~/.cache/tsfm-bench/gifteval-subset-50.jsonl \
+  --context 4096 --batch-size 4 --output-json toto2-313m.json
 ```
 
 Useful flags: `--configs a,b` to restrict configs, `--limit-per-config N` for a
@@ -460,14 +466,14 @@ cross-learning remains the best accuracy-per-memory point in this study
 Stronger public models on the full leaderboard were surveyed for licence and
 ONNX portability:
 
-| Model            | Licence        | Availability / ONNX portability                                                                               | Verdict                                                       |
-| ---------------- | -------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| TiRex-2 (NX-AI)  | Apache-2.0     | ONNX graph (`context` NaN-padded to 2048+320, `group_vector`, `target_mask`); Python `PostProcessor` required | Portable; measured below                                      |
-| Toto-2 (Datadog) | Apache-2.0     | PyTorch, Python ≥3.12 or vendoring; 4m–2.5B checkpoints                                                       | ONNX export verified (CPU parity ~1e-6); subset score pending |
-| ChakraTS-OS-10M  | Non-Commercial | Gated download with registration token                                                                        | Not usable in this project                                    |
-| PDM-Nano         | API only       | No downloadable weights                                                                                       | Not usable                                                    |
-| Acto-Agent-1     | Agentic system | No standalone weights / ONNX; tool-use layer outside the runtime                                              | Out of scope for an ONNX forecaster                           |
-| TimesFM-3        | Restricted     | —                                                                                                             | Intentionally unsupported                                     |
+| Model            | Licence        | Availability / ONNX portability                                                                               | Verdict                                  |
+| ---------------- | -------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| TiRex-2 (NX-AI)  | Apache-2.0     | ONNX graph (`context` NaN-padded to 2048+320, `group_vector`, `target_mask`); Python `PostProcessor` required | Portable; measured below                 |
+| Toto-2 (Datadog) | Apache-2.0     | PyTorch, Python ≥3.12 or vendoring; 4m–2.5B checkpoints                                                       | ONNX export measured below; behind Small |
+| ChakraTS-OS-10M  | Non-Commercial | Gated download with registration token                                                                        | Not usable in this project               |
+| PDM-Nano         | API only       | No downloadable weights                                                                                       | Not usable                               |
+| Acto-Agent-1     | Agentic system | No standalone weights / ONNX; tool-use layer outside the runtime                                              | Out of scope for an ONNX forecaster      |
+| TimesFM-3        | Restricted     | —                                                                                                             | Intentionally unsupported                |
 
 TiRex-2 (`NX-AI/TiRex-2`, Apache-2.0) was evaluated on the same 940 windows
 with its ONNX graph (single row 0.134 s, batch of two 0.203 s, 88 s total) and
@@ -490,9 +496,9 @@ Tiny and Small cross-learning checkpoints on every metric of this protocol.
 Its ONNX graph is portable (Apache-2.0, no bespoke operators), but its
 accuracy advantage on the 97-config leaderboard (0.6777) does not transfer to
 this 21-config short-term subset, and it would add a Python-only pre/post
-processing contract without a CPU accuracy gain. Toto-2 is the remaining
-Apache-2.0 candidate that could plausibly beat Small, so its ONNX export was
-built next (below).
+processing contract without a CPU accuracy gain. Toto-2 was the remaining
+Apache-2.0 candidate that could plausibly beat Small; its ONNX export and
+subset evaluation are reported below (it does not beat Small).
 
 ### Toto-2 ONNX export and release standardization
 
@@ -513,11 +519,30 @@ Verification compares the wrapper against `Toto2Model.forecast(...,
 decode_block_size=768)` and against ONNX Runtime CPU on three shapes: max abs
 diff is 0.0 for PyTorch wrapper vs `forecast` and 1.07e-6..1.43e-6 for
 wrapper vs ORT on 4m and 313m; the 313m artifact is 17 MiB graph + 1.3 GB
-external data (4m is a single ~8.3 MiB file). The official GIFT-Eval
-leaderboard puts Toto-2.0 313m/1B at normMASE 0.7028/0.6992 and 2.5B at
-0.1200 WQL, i.e. behind Chronos-3 Large (0.6372) and Acto-Agent-1 (0.6046);
-the 940-window subset score of the exported Toto-2 graph is not measured yet
-and is the next evaluation step.
+external data (4m is a single ~8.3 MiB file).
+
+`scripts/benchmark-toto2-onnx.py` scores exported Toto-2 graphs on the same
+940 windows with the exact leaderboard definitions (GluonTS seasonality,
+per-config WQL, macro averages, seasonal-naive-normalized geometric normMASE;
+ONNX Runtime CPU only):
+
+| Variant                       |        MAE |       RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| ----------------------------- | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
+| Toto-2.0 4m (2048, batch 16)  |     153.51 |     189.93 |     3.099 |     0.1918 |        0.797 |         0.6865 |
+| Toto-2.0 4m (4096, batch 16)  |     153.02 |     189.64 |     3.094 |     0.1915 |        0.797 |         0.6841 |
+| Toto-2.0 313m (2048, batch 4) |     151.24 |     188.82 |     2.975 |     0.1820 |        0.822 |         0.6472 |
+| Toto-2.0 313m (4096, batch 4) |     150.96 |     188.39 |     2.964 |     0.1803 |        0.826 |         0.6415 |
+| Chronos-3 Tiny cross (2048)   |     146.70 |     182.33 |     3.135 |     0.1798 |        0.834 |         0.6520 |
+| Chronos-3 Small cross (2048)  | **142.70** | **176.26** | **2.933** | **0.1725** |    **0.834** |     **0.6153** |
+
+Toto-2 313m at its native 4096 context improves over 2048 and slightly beats
+Chronos-3 Tiny on the geometric normMASE (0.6415 vs 0.6520), but it is worse
+than Tiny/Small on WQL, MAE, RMSE and coverage, uses ~1.3 GB of external
+weights versus Small's 460 MiB, and runs slower (159 s vs ~105 s for 940
+windows at 2048). It is therefore not promoted into the TypeScript runtime; it
+remains reproducible via the export script, the `toto2-<size>-onnx.zip` release
+assets and the evaluation script. The official 97-config leaderboard agrees:
+Toto-2 313m/1B (normMASE 0.7028/0.6992) sits behind Chronos-3 Large (0.6372).
 
 All supported checkpoints now follow the same CI/release pipeline used for
 TimesFM 2.5: TimesFM 2.5 via `model-release.yml`; Chronos-2 via
@@ -701,16 +726,20 @@ Notes on interpreting the subset numbers:
      cross-learning with 8-row batches reaches normMASE 0.6237 / WQL 0.1749 /
      MAE 145.89 (949 s, ~3.3 GB RSS). Small with matched 8-row batches reaches
      0.6197, so Small at 128 rows (0.6153) remains the best point.
-  5. **Done (third-party licence/ONNX survey)**: TiRex-2 (Apache-2.0, official
-     ONNX) reaches 0.6672 raw and 0.6623 with its full post-processor — behind
-     Tiny and Small cross-learning. Toto-2 (Apache-2.0) is the only remaining
-     plausible export; ChakraTS is non-commercial, PDM-Nano is API-only,
-     Acto-Agent-1 is agentic, and TimesFM-3 is unsupported for licence
-     reasons.
-  6. **Remaining**: Toto-2 ONNX export is implemented and parity-verified
-     (4m/313m); its 940-window GIFT-Eval subset score is pending. Closing the
-     rest of the gap to the 97-config leaders requires the larger weights
-     (1B/2.5B exceed the 2 GiB release asset limit) or a validated runtime.
+  5. **Done (third-party licence/ONNX survey and Toto-2 export)**: TiRex-2
+     (Apache-2.0, official ONNX) reaches 0.6672 raw and 0.6623 with its full
+     post-processor — behind Tiny and Small cross-learning. Toto-2
+     (Apache-2.0) ONNX export is parity-verified and scored on the same 940
+     windows: 313m at 4096 context reaches normMASE 0.6415 / WQL 0.1803 /
+     MAE 150.96, which beats Tiny on normMASE but trails Small
+     (0.6153 / 0.1725 / 142.70) on every accuracy-per-cost metric. ChakraTS is
+     non-commercial, PDM-Nano is API-only, Acto-Agent-1 is agentic, and
+     TimesFM-3 is unsupported for licence reasons.
+  6. **Remaining**: no portable open-weight checkpoint surveyed beats
+     Chronos-3 Small cross-learning on this CPU/subset protocol. Closing the
+     rest of the gap to the 97-config leaders requires the larger Toto-2
+     weights (1B/2.5B, which exceed the 2 GiB release-asset limit) or a
+     different runtime class.
 - Product-level SOTA claim is limited to the TypeScript/Node/browser runtime
   axis (deterministic output, browser WASM verified in Chromium, full
   protocol/covariate tooling, typed errors), not to raw forecasting accuracy.

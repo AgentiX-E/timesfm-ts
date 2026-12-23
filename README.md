@@ -53,7 +53,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 
 Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/browser` (browser-safe entry without Node built-ins), `/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
 
-> **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback) and downloaded on demand through one shared download engine.
+> **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback; Chronos-3: `chronos3-<size>-latest/chronos-3-<size>-onnx.zip`; Toto-2: `toto2-<size>-latest/toto-2.0-<size>-onnx.zip`) and downloaded on demand through one shared download engine.
 
 ## Quick Start
 
@@ -280,7 +280,10 @@ patch size 32, levels 0.1–0.9). The exporter verifies PyTorch vs ONNX Runtime
 parity on CPU and casts `GatherND` indices to int64 for the CPU provider.
 `Toto-2 Model Release` publishes `toto2-<size>-<sha>` and
 `toto2-<size>-latest` assets for 4m/22m/313m; 1B/2.5B exceed the 2 GiB
-release-asset limit on GitHub-hosted runners.
+release-asset limit on GitHub-hosted runners. On the 940-window GIFT-Eval
+subset, Toto-2 313m at its native 4096 context scores normMASE 0.6415 / WQL
+0.1803 / MAE 150.96 (vs Chronos-3 Small cross-learning 0.6153 / 0.1725 /
+142.70), so it remains an evaluated export rather than a runtime backend.
 
 The same forecasters run in the browser through `@agentix-e/timesfm-web`,
 which wires the engine-agnostic core implementations to `onnxruntime-web`:

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Toto-2 ONNX evaluation and standardized model releases**
+  (`scripts/benchmark-toto2-onnx.py`): the exported Toto-2 graphs are scored
+  on the 940-window GIFT-Eval subset with the same metric code path as the
+  TypeScript benchmark. Toto-2 313m at native 4096 context reaches normMASE
+  0.6415 / WQL 0.1803 / MAE 150.96 (4m: 0.6841 / 0.1915 / 153.02), beating
+  Chronos-3 Tiny on normMASE but trailing Chronos-3 Small cross-learning
+  (0.6153 / 0.1725 / 142.70), so it is not added as a runtime backend.
+  GitHub Releases now contain validated `chronos3-<size>-onnx.zip` and
+  `toto2-<size>-onnx.zip` assets published by the workflows, matching the
+  downloader channels (`chronos3-<size>-latest`, `toto2-<size>-latest`).
 - **Chronos-3 downloader/release pipeline and Toto-2 ONNX export**
   (`packages/timesfm-node/src/chronos3-downloader.ts`,
   `scripts/download-chronos3-model.mts`,
