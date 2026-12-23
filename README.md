@@ -260,6 +260,28 @@ MAE 145.89 (8-row batches, 949 s, ~3.3 GB RSS). `--fp32-only` gives an exact
 fp32 promotion (Tiny max abs diff 0.0). Small cross-learning remains the best
 CPU point; a matched 8-row-batch control on Small reaches 0.6197.
 
+Exported checkpoints are standardized like TimesFM 2.5: the
+`Chronos-3 Model Release` workflow (`workflow_dispatch`, input `size`) exports
+or quantizes the selected checkpoint on a GitHub-hosted runner, writes a
+descriptor (`chronos-3-<size>-descriptor.json`), packages
+`chronos-3-<size>-onnx.zip` (< 2 GiB), validates the zip through the
+downloader on the same runner, and publishes `chronos3-<size>-<sha>` plus the
+rolling `chronos3-<size>-latest` release. Download a published package with
+`downloadChronos3Model()` or `timesfm chronos3 setup --size <size>`; the
+downloader verifies the packaged descriptor and an optional caller checksum,
+then caches under `$XDG_CACHE_HOME/timesfm-ts/chronos-3-<size>.onnx`.
+`--source custom --url` accepts mirror zips or raw ONNX files (raw files need
+`--sha256`).
+
+Toto-2.0 (`Datadog/Toto-2.0-*`, Apache-2.0) is exported by
+`scripts/export-toto2-onnx.py` to a dynamic univariate ONNX graph (`target`,
+`target_mask`, `series_ids`, `future_placeholder` → `quantiles [9,B,1,H]`,
+patch size 32, levels 0.1–0.9). The exporter verifies PyTorch vs ONNX Runtime
+parity on CPU and casts `GatherND` indices to int64 for the CPU provider.
+`Toto-2 Model Release` publishes `toto2-<size>-<sha>` and
+`toto2-<size>-latest` assets for 4m/22m/313m; 1B/2.5B exceed the 2 GiB
+release-asset limit on GitHub-hosted runners.
+
 The same forecasters run in the browser through `@agentix-e/timesfm-web`,
 which wires the engine-agnostic core implementations to `onnxruntime-web`:
 
@@ -673,6 +695,12 @@ pnpm run test:e2e
 # Download & verify the optional Chronos-2 ONNX graph
 # (source selector: auto | github | huggingface | custom)
 pnpm run download:chronos2-model -- --source auto
+
+# Download & verify a published Chronos-3 release package (tiny..large)
+pnpm run download:chronos3-model -- --size small
+
+# Export a Toto-2.0 checkpoint (Python >= 3.12, pip install toto-2)
+pnpm run export:toto2 -- --size 313m --output models/toto-2.0-313m.onnx
 
 # Export the optional Chronos-3 ONNX graph (Apache-2.0 weights; needs Python deps)
 # Defaults to Tiny; pass --model amazon/chronos-3-mini|small|base|large --output models/chronos-3-<size>.onnx

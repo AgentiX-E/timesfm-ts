@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Chronos-3 downloader/release pipeline and Toto-2 ONNX export**
+  (`packages/timesfm-node/src/chronos3-downloader.ts`,
+  `scripts/download-chronos3-model.mts`,
+  `packages/timesfm-node/src/chronos3.ts`,
+  `scripts/export-toto2-onnx.py`): Chronos-3 checkpoints (`tiny`, `mini`,
+  `small`, `base`, `large`) now have a verified release-asset downloader
+  (`chronos3-<size>-latest/chronos-3-<size>-onnx.zip` with a packaged
+  descriptor, optional custom mirror zips or raw ONNX with explicit SHA-256,
+  sidecar-backed cache reuse) exposed as `downloadChronos3Model()`,
+  `pnpm download:chronos3-model` and `timesfm chronos3 setup --size <size>`.
+  Toto-2.0 (`Datadog/Toto-2.0-*`, Apache-2.0) gained a dynamic univariate ONNX
+  exporter with symbolic `batch`/`ctx`/`pred`, int64 `GatherND` casting for
+  ONNX Runtime CPU, external data for 313m+, and PyTorch/ORT parity checks
+  (wrapper vs `forecast` maxdiff 0.0; ORT diff ~1e-6 on 4m and 313m). New
+  `Chronos-3 Model Release` and `Toto-2 Model Release` workflows standardize
+  export, zip packaging (< 2 GiB asset limit), validation and immutable +
+  rolling `-latest` GitHub Releases on GitHub-hosted runners instead of the
+  8 GB sandbox.
 - **Chronos-3 Large fp16/int8 CPU path, third-party ONNX survey and agentic forecast advisor**
   (`scripts/export-chronos3-onnx.py`, `scripts/quantize-chronos3-onnx.py`,
   `packages/timesfm-core/src/forecast-advisor.ts`): the exporter gains

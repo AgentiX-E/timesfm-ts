@@ -197,6 +197,25 @@ Mini reaches independent WQL 0.1774 / MASE 3.100 / normMASE 0.6448 / MAE
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md)). TimesFM-3 is
 intentionally not supported because its license restricts redistribution.
 
+Published Chronos-3 packages (`chronos3-<size>-latest/chronos-3-<size>-onnx.zip`,
+containing `chronos-3-<size>.onnx` + `chronos-3-<size>-descriptor.json`) are
+fetched by `downloadChronos3Model()`:
+
+```bash
+pnpm download:chronos3-model -- --size small
+npx timesfm chronos3 setup --size small
+npx timesfm chronos3 setup --size large --source custom --url https://mirror.internal/chronos-3-large-onnx.zip
+```
+
+Sizes are `tiny`, `mini`, `small` (default) and `base`; `large` uses the
+int8-quantized graph published by the release workflow. `source` selects
+`auto`/`github` (release zip) or `custom` (explicit `url`; raw ONNX requires
+`--sha256`), and `TIMESFM_CHRONOS3_DOWNLOAD_SOURCE` / `TIMESFM_CHRONOS3_MODEL_SIZE`
+provide the same defaults. The downloader verifies the zip's packaged
+descriptor (size label, SHA-256, byte size) and optional caller checksum/size,
+streams to a `.partial` file, extracts in private staging, atomically replaces
+the target, and reuses a sidecar-verified cache across calls.
+
 ## Execution Providers
 
 | Provider | Description                                                |

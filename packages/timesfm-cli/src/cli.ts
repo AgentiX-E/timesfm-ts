@@ -37,7 +37,11 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { csvForecast, type CSVForecastOptions } from './csv-forecast.js';
 import type { ProxyConfig, DownloadOptions, TimesFMDownloadSource } from '@agentix-e/timesfm-core';
-import type { Chronos2DownloadSource } from '@agentix-e/timesfm-node';
+import type {
+  Chronos2DownloadSource,
+  Chronos3DownloadSource,
+  Chronos3ModelSize,
+} from '@agentix-e/timesfm-node';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
@@ -219,6 +223,72 @@ chronos2
         })(),
       });
       console.log(`\nChronos-2 model ready: ${dest}`);
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+// ─── chronos3 — optional univariate cross-learning backend ─────────────────
+
+const chronos3 = program
+  .command('chronos3')
+  .description('Chronos-3 univariate ONNX backend utilities (Apache-2.0 export)');
+
+chronos3
+  .command('setup')
+  .description('Download a Chronos-3 ONNX model from GitHub Releases (tiny|mini|small|base|large)')
+  .option('-f, --force', 'Force re-download even if already cached')
+  .option(
+    '-o, --output <path>',
+    'Custom output path (default: ~/.cache/timesfm-ts/chronos-3-<size>.onnx)',
+  )
+  .option(
+    '--size <tiny|mini|small|base|large>',
+    'Model size (default: small; large is int8 quantized)',
+    'small',
+  )
+  .option(
+    '--source <auto|github|custom>',
+    'Download source (env: TIMESFM_CHRONOS3_DOWNLOAD_SOURCE; default: auto)',
+  )
+  .option('--url <url>', 'Custom source URL (zip or raw ONNX; required for --source custom)')
+  .option('--proxy-url <url>', 'Proxy URL for downloading through corporate firewall')
+  .option('--proxy-username <user>', 'Proxy authentication username')
+  .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
+  .action(async (options: Record<string, unknown>) => {
+    try {
+      const node = await import('@agentix-e/timesfm-node');
+      const proxyUrl = (options.proxyUrl as string) || process.env.TIMESFM_PROXY_URL || undefined;
+      const proxyUsername =
+        (options.proxyUsername as string) || process.env.TIMESFM_PROXY_USERNAME || undefined;
+      const proxyPassword =
+        (options.proxyPassword as string) || process.env.TIMESFM_PROXY_PASSWORD || undefined;
+      const proxyConfig = proxyUrl
+        ? { url: proxyUrl, username: proxyUsername, password: proxyPassword }
+        : undefined;
+      const size = ((options.size as string) || 'small') as Chronos3ModelSize;
+      const dest = await node.downloadChronos3Model({
+        outputPath: options.output as string | undefined,
+        force: options.force === true,
+        source: options.source as Chronos3DownloadSource | undefined,
+        size,
+        url: options.url as string | undefined,
+        proxy: proxyConfig,
+        onProgress: (() => {
+          let lastBucket = -1;
+          return (received: number, total: number | null) => {
+            if (total === null || total <= 0) return;
+            const percent = Math.min(100, Math.floor((received / total) * 100));
+            const bucket = Math.floor(percent / 10);
+            if (bucket !== lastBucket) {
+              lastBucket = bucket;
+              console.log(`  ${percent}% (${received}/${total} bytes)`);
+            }
+          };
+        })(),
+      });
+      console.log(`\nChronos-3 ${size} model ready: ${dest}`);
     } catch (err) {
       console.error('Error:', err instanceof Error ? err.message : String(err));
       process.exit(1);

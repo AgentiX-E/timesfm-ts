@@ -74,3 +74,19 @@ export {
   downloadChronos2Model,
 } from './chronos2-downloader.js';
 export type { Chronos2DownloadOptions, Chronos2DownloadSource } from './chronos2-downloader.js';
+export {
+  CHRONOS3_DEFAULT_MODEL_SIZE,
+  CHRONOS3_MODEL_SIZES,
+  chronos3DescriptorFilename,
+  chronos3GithubReleaseUrl,
+  chronos3OnnxFilename,
+  chronos3ReleaseAsset,
+  chronos3ReleaseTag,
+  defaultChronos3ModelPath,
+  downloadChronos3Model,
+} from './chronos3-downloader.js';
+export type {
+  Chronos3DownloadOptions,
+  Chronos3DownloadSource,
+  Chronos3ModelSize,
+} from './chronos3-downloader.js';
