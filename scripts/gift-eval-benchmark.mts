@@ -44,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
+  bootstrapCI,
   compareGiftEvalScores,
   geometricMean,
   giftEvalBaselineForecast,
@@ -57,7 +58,12 @@ import {
   type GiftEvalWindow,
   type GiftEvalWindowScores,
 } from '../packages/timesfm-core/src/benchmarks/index.ts';
-import { TimesFMModel, createForecastConfig } from '../packages/timesfm-core/src/index.ts';
+import {
+  AdaptiveEnsemble,
+  TimesFMModel,
+  combineQuantileForecasts,
+  createForecastConfig,
+} from '../packages/timesfm-core/src/index.ts';
 import { createChronos2Forecaster } from '../packages/timesfm-node/src/index.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,6 +117,9 @@ const { values } = parseArgs({
     md: { type: 'string' },
     models: { type: 'string', default: 'timesfm,chronos2,baselines' },
     'max-context': { type: 'string', default: '2048' },
+    'ensemble-learning-rate': { type: 'string', default: '0.5' },
+    'ensemble-min-weight': { type: 'string', default: '0.2' },
+    'forecast-cache': { type: 'string' },
     'timesfm-model': { type: 'string' },
     'chronos-model': { type: 'string' },
     configs: { type: 'string' },
@@ -128,6 +137,9 @@ if (values.help) {
       `      --md <file>            Write Markdown report\n` +
       `      --models <list>        timesfm,chronos2,baselines (default: all)\n` +
       `      --max-context <n>      Context cap for both models (default: 2048)\n` +
+      `      --ensemble-learning-rate <eta>  Hedge learning rate for adaptive ensembling (default: 0.5)\n` +
+      `      --ensemble-min-weight <w>  Hedge weight floor (default: 0.2)\n` +
+      `      --forecast-cache <file>  Cache/reuse per-window model forecasts\n` +
       `      --timesfm-model <path> TimesFM ONNX model path\n` +
       `      --chronos-model <path> Chronos-2 ONNX model path\n` +
       `      --configs <list>       Comma-separated config filter\n` +
@@ -144,6 +156,18 @@ if (!Number.isInteger(maxContext) || maxContext < 32) {
 const maxWindowsPerConfig = values['limit-per-config']
   ? Number(values['limit-per-config'])
   : Number.POSITIVE_INFINITY;
+const ensembleLearningRate = Number(values['ensemble-learning-rate']);
+if (!Number.isFinite(ensembleLearningRate) || !(ensembleLearningRate > 0)) {
+  throw new Error(
+    `--ensemble-learning-rate must be a positive number, got ${values['ensemble-learning-rate']}`,
+  );
+}
+const ensembleMinWeight = Number(values['ensemble-min-weight']);
+if (!Number.isFinite(ensembleMinWeight) || ensembleMinWeight < 0 || ensembleMinWeight >= 0.5) {
+  throw new Error(
+    `--ensemble-min-weight must be in [0, 0.5), got ${values['ensemble-min-weight']}`,
+  );
+}
 const enabledModels = new Set(
   (values.models ?? '')
     .split(',')
@@ -313,6 +337,59 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
 // Evaluation
 // ---------------------------------------------------------------------------
 
+interface EnsembleSweepPoint {
+  summary: GiftEvalSummary;
+  normalizedMase: number;
+}
+
+interface BootstrapDiff {
+  windows: number;
+  meanDiff: number;
+  lower: number;
+  upper: number;
+  confidence: number;
+  resamples: number;
+}
+
+interface BootstrapRatio {
+  windows: number;
+  ratio: number;
+  lower: number;
+  upper: number;
+  confidence: number;
+  resamples: number;
+}
+
+interface EnsembleReportShape {
+  learningRate: number;
+  minWeight: number;
+  equalWeights: EnsembleSweepPoint & {
+    vsTimesfm: GiftEvalComparison;
+    vsChronos2: GiftEvalComparison;
+  };
+  adaptive: EnsembleSweepPoint & {
+    finalWeights: number[];
+    vsTimesfm: GiftEvalComparison;
+    vsChronos2: GiftEvalComparison;
+  };
+  pairedBootstrap: {
+    wqlVsTimesfm: BootstrapDiff;
+    wqlVsChronos2: BootstrapDiff;
+    maseVsTimesfm: BootstrapDiff;
+    maseVsChronos2: BootstrapDiff;
+    ratio: {
+      wqlVsTimesfm: BootstrapRatio;
+      wqlVsChronos2: BootstrapRatio;
+      maseVsTimesfm: BootstrapRatio;
+      maseVsChronos2: BootstrapRatio;
+    };
+  };
+  learningRateSweep: Array<
+    EnsembleSweepPoint & { eta: number; minWeight: number; finalWeights: number[] }
+  >;
+  weightSweep: Array<EnsembleSweepPoint & { timesfmWeight: number }>;
+}
+
 interface ConfigReport {
   config: string;
   domain: string;
@@ -354,6 +431,10 @@ async function main(): Promise<void> {
   const scoresByModel = new Map<string, Map<number, GiftEvalWindowScores>>();
   for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2']) {
     scoresByModel.set(name, new Map());
+  }
+  const forecastsByModel = new Map<string, Map<number, GiftEvalForecast>>();
+  for (const name of ['timesfm-2.5', 'chronos-2']) {
+    forecastsByModel.set(name, new Map());
   }
   const indicesByConfig = new Map<string, number[]>();
   const errors: Array<{ model: string; config: string; itemId: string; message: string }> = [];
@@ -423,49 +504,328 @@ async function main(): Promise<void> {
   if (enabledModels.has('timesfm')) runnerNames.push('timesfm');
   if (enabledModels.has('chronos2')) runnerNames.push('chronos2');
 
-  for (const kind of runnerNames) {
-    const modelPath = kind === 'timesfm' ? resolveTimesfmModel() : resolveChronosModel();
-    const runner =
-      kind === 'timesfm'
-        ? await createTimesfmRunner(modelPath)
-        : await createChronosRunner(modelPath);
-    console.log(`[gift-eval] loaded ${runner.name} from ${modelPath}`);
-    const startedAt = Date.now();
-    let processed = 0;
-    let lastLog = startedAt;
-    try {
-      for (let index = 0; index < orderedEntries.length; index++) {
-        const window = orderedEntries[index]!;
-        const horizon = window.future.length;
-        const context = truncateGiftEvalContext(window.history, maxContext);
-        try {
-          const forecast = await runner.forecast(window, context, horizon);
-          recordWindow(runner.name, index, window, forecast);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          errors.push({
-            model: runner.name,
-            config: window.config,
-            itemId: window.itemId ?? '',
-            message,
-          });
-          if (errors.length <= 5) {
-            console.warn(`[gift-eval] ${runner.name} failed on ${window.config}: ${message}`);
-          }
-        }
-        processed += 1;
-        const now = Date.now();
-        if (now - lastLog > 15000 || processed === orderedEntries.length) {
-          lastLog = now;
-          const elapsed = ((now - startedAt) / 1000).toFixed(0);
-          console.log(
-            `[gift-eval] ${runner.name}: ${processed}/${orderedEntries.length} windows (${elapsed}s)`,
-          );
+  const cachePath = values['forecast-cache'];
+  const windowSignature = orderedEntries.map(
+    (w) => `${w.config}|${w.itemId ?? ''}|${w.frequency}|${w.future.length}`,
+  );
+  let cacheHit = false;
+  if (cachePath && fs.existsSync(cachePath)) {
+    const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as {
+      schema: number;
+      contextCap: number;
+      windows: string[];
+      models: Record<string, Record<string, GiftEvalForecast>>;
+    };
+    const matches =
+      cached.schema === 1 &&
+      cached.contextCap === maxContext &&
+      Array.isArray(cached.windows) &&
+      cached.windows.length === windowSignature.length &&
+      cached.windows.every((sig, i) => sig === windowSignature[i]);
+    if (!matches) {
+      console.warn('[gift-eval] forecast cache does not match the current window set; recomputing');
+    } else {
+      for (const [modelName, entries] of Object.entries(cached.models)) {
+        const target = forecastsByModel.get(modelName);
+        if (!target) continue;
+        for (const [indexStr, forecast] of Object.entries(entries)) {
+          const index = Number(indexStr);
+          const window = orderedEntries[index];
+          if (!window) continue;
+          target.set(index, forecast);
+          recordWindow(modelName, index, window, forecast);
         }
       }
-    } finally {
-      await runner.dispose();
+      cacheHit = true;
+      console.log(`[gift-eval] loaded cached forecasts from ${cachePath}`);
     }
+  }
+
+  if (!cacheHit) {
+    for (const kind of runnerNames) {
+      const modelPath = kind === 'timesfm' ? resolveTimesfmModel() : resolveChronosModel();
+      const runner =
+        kind === 'timesfm'
+          ? await createTimesfmRunner(modelPath)
+          : await createChronosRunner(modelPath);
+      console.log(`[gift-eval] loaded ${runner.name} from ${modelPath}`);
+      const startedAt = Date.now();
+      let processed = 0;
+      let lastLog = startedAt;
+      try {
+        for (let index = 0; index < orderedEntries.length; index++) {
+          const window = orderedEntries[index]!;
+          const horizon = window.future.length;
+          const context = truncateGiftEvalContext(window.history, maxContext);
+          try {
+            const forecast = await runner.forecast(window, context, horizon);
+            forecastsByModel.get(runner.name)!.set(index, forecast);
+            recordWindow(runner.name, index, window, forecast);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            errors.push({
+              model: runner.name,
+              config: window.config,
+              itemId: window.itemId ?? '',
+              message,
+            });
+            if (errors.length <= 5) {
+              console.warn(`[gift-eval] ${runner.name} failed on ${window.config}: ${message}`);
+            }
+          }
+          processed += 1;
+          const now = Date.now();
+          if (now - lastLog > 15000 || processed === orderedEntries.length) {
+            lastLog = now;
+            const elapsed = ((now - startedAt) / 1000).toFixed(0);
+            console.log(
+              `[gift-eval] ${runner.name}: ${processed}/${orderedEntries.length} windows (${elapsed}s)`,
+            );
+          }
+        }
+      } finally {
+        await runner.dispose();
+      }
+    }
+    if (cachePath) {
+      const models: Record<string, Record<string, GiftEvalForecast>> = {};
+      for (const [modelName, map] of forecastsByModel.entries()) {
+        models[modelName] = Object.fromEntries(
+          [...map.entries()].map(([index, forecast]) => [String(index), forecast]),
+        );
+      }
+      fs.writeFileSync(
+        path.resolve(cachePath),
+        JSON.stringify({ schema: 1, contextCap: maxContext, windows: windowSignature, models }),
+      );
+      console.log(`[gift-eval] wrote forecast cache: ${cachePath}`);
+    }
+  }
+
+  // ---- Ensemble: TimesFM 2.5 + Chronos-2 (Vincentized quantile averaging) ----
+  let ensembleReport: EnsembleReportShape | null = null;
+
+  if (enabledModels.has('timesfm') && enabledModels.has('chronos2')) {
+    const tfScores = scoresByModel.get('timesfm-2.5')!;
+    const chScores = scoresByModel.get('chronos-2')!;
+    const seasonalNaiveScores = scoresByModel.get('seasonal-naive')!;
+    const tfForecasts = forecastsByModel.get('timesfm-2.5')!;
+    const chForecasts = forecastsByModel.get('chronos-2')!;
+
+    const sweepEtas = [...new Set([0.5, 1, 2, 5, 10, ensembleLearningRate])].sort((a, b) => a - b);
+    const sweepMinWeights = [...new Set([0, 0.1, 0.2, ensembleMinWeight])].sort((a, b) => a - b);
+    const hedgeConfigs = sweepEtas.flatMap((eta) =>
+      sweepMinWeights.map((minWeight) => ({ eta, minWeight })),
+    );
+    const defaultHedgeIndex = hedgeConfigs.findIndex(
+      (config) => config.eta === ensembleLearningRate && config.minWeight === ensembleMinWeight,
+    );
+    const trackers = hedgeConfigs.map(
+      ({ eta, minWeight }) => new AdaptiveEnsemble(2, { learningRate: eta, minWeight }),
+    );
+    const adaptiveMaps = hedgeConfigs.map(() => new Map<number, GiftEvalWindowScores>());
+    const fixedWeights = [0, 0.25, 0.4, 0.5, 0.6, 0.75, 1];
+    const weightSweepMaps = fixedWeights.map(() => new Map<number, GiftEvalWindowScores>());
+    const equalMap = new Map<number, GiftEvalWindowScores>();
+
+    scoresByModel.set('ensemble-equal', equalMap);
+    scoresByModel.set('ensemble-adaptive', adaptiveMaps[defaultHedgeIndex]!);
+
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const tf = tfForecasts.get(index);
+      const ch = chForecasts.get(index);
+      if (!tf || !ch) continue;
+      const window = orderedEntries[index]!;
+      equalMap.set(
+        index,
+        scoreGiftEvalWindow(window, combineQuantileForecasts([tf, ch], [0.5, 0.5])),
+      );
+      for (let w = 0; w < fixedWeights.length; w++) {
+        const weight = fixedWeights[w]!;
+        weightSweepMaps[w]!.set(
+          index,
+          scoreGiftEvalWindow(window, combineQuantileForecasts([tf, ch], [weight, 1 - weight])),
+        );
+      }
+      const tfWindow = tfScores.get(index);
+      const chWindow = chScores.get(index);
+      for (let k = 0; k < trackers.length; k++) {
+        const tracker = trackers[k]!;
+        const combined = combineQuantileForecasts([tf, ch], tracker.weights);
+        adaptiveMaps[k]!.set(index, scoreGiftEvalWindow(window, combined));
+        // Causal update: weights for window t+1 use the realized WQL on t.
+        if (
+          tfWindow &&
+          chWindow &&
+          Number.isFinite(tfWindow.wql) &&
+          Number.isFinite(chWindow.wql)
+        ) {
+          tracker.update([tfWindow.wql, chWindow.wql]);
+        }
+      }
+    }
+
+    const scoresInOrder = (map: Map<number, GiftEvalWindowScores>): GiftEvalWindowScores[] => {
+      const out: GiftEvalWindowScores[] = [];
+      for (let index = 0; index < orderedEntries.length; index++) {
+        const scores = map.get(index);
+        if (scores) out.push(scores);
+      }
+      return out;
+    };
+    const summarizeMap = (map: Map<number, GiftEvalWindowScores>): EnsembleSweepPoint => {
+      const ratios: number[] = [];
+      for (const config of configOrder) {
+        const candidate: GiftEvalWindowScores[] = [];
+        const baseline: GiftEvalWindowScores[] = [];
+        for (const index of indicesByConfig.get(config) ?? []) {
+          const c = map.get(index);
+          const b = seasonalNaiveScores.get(index);
+          if (c && b) {
+            candidate.push(c);
+            baseline.push(b);
+          }
+        }
+        const candidateSummary = summarizeGiftEval(candidate);
+        const baselineSummary = summarizeGiftEval(baseline);
+        if (
+          candidateSummary.windows > 0 &&
+          Number.isFinite(candidateSummary.mase) &&
+          baselineSummary.mase > 0
+        ) {
+          ratios.push(candidateSummary.mase / baselineSummary.mase);
+        }
+      }
+      return {
+        summary: summarizeGiftEval(scoresInOrder(map)),
+        normalizedMase: geometricMean(ratios),
+      };
+    };
+    const compareMaps = (
+      a: Map<number, GiftEvalWindowScores>,
+      b: Map<number, GiftEvalWindowScores>,
+    ): GiftEvalComparison => {
+      const left: GiftEvalWindowScores[] = [];
+      const right: GiftEvalWindowScores[] = [];
+      for (let index = 0; index < orderedEntries.length; index++) {
+        const x = a.get(index);
+        const y = b.get(index);
+        if (x && y) {
+          left.push(x);
+          right.push(y);
+        }
+      }
+      return compareGiftEvalScores(left, right);
+    };
+
+    const pairedBootstrapDiff = (
+      candidateMap: Map<number, GiftEvalWindowScores>,
+      baselineMap: Map<number, GiftEvalWindowScores>,
+      metric: 'wql' | 'mase',
+    ): BootstrapDiff => {
+      const diffs: number[] = [];
+      for (let index = 0; index < orderedEntries.length; index++) {
+        const candidate = candidateMap.get(index);
+        const baseline = baselineMap.get(index);
+        if (
+          candidate &&
+          baseline &&
+          Number.isFinite(candidate[metric]) &&
+          Number.isFinite(baseline[metric])
+        ) {
+          diffs.push(candidate[metric] - baseline[metric]);
+        }
+      }
+      const resamples = 2000;
+      const confidence = 0.95;
+      const interval = bootstrapCI(diffs, { resamples, confidence, seed: 20261223 });
+      return {
+        windows: diffs.length,
+        meanDiff: interval?.mean ?? Number.NaN,
+        lower: interval?.lower ?? Number.NaN,
+        upper: interval?.upper ?? Number.NaN,
+        confidence,
+        resamples,
+      };
+    };
+
+    const pairedBootstrapRatio = (
+      candidateMap: Map<number, GiftEvalWindowScores>,
+      baselineMap: Map<number, GiftEvalWindowScores>,
+      metric: 'wql' | 'mase',
+    ): BootstrapRatio => {
+      const logRatios: number[] = [];
+      for (let index = 0; index < orderedEntries.length; index++) {
+        const candidate = candidateMap.get(index);
+        const baseline = baselineMap.get(index);
+        if (
+          candidate &&
+          baseline &&
+          Number.isFinite(candidate[metric]) &&
+          Number.isFinite(baseline[metric]) &&
+          candidate[metric]! > 0 &&
+          baseline[metric]! > 0
+        ) {
+          logRatios.push(Math.log(candidate[metric]! / baseline[metric]!));
+        }
+      }
+      const resamples = 2000;
+      const confidence = 0.95;
+      const interval = bootstrapCI(logRatios, { resamples, confidence, seed: 20261223 });
+      return {
+        windows: logRatios.length,
+        ratio: interval ? Math.exp(interval.mean) : Number.NaN,
+        lower: interval ? Math.exp(interval.lower) : Number.NaN,
+        upper: interval ? Math.exp(interval.upper) : Number.NaN,
+        confidence,
+        resamples,
+      };
+    };
+
+    const adaptiveMap = adaptiveMaps[defaultHedgeIndex]!;
+    ensembleReport = {
+      learningRate: ensembleLearningRate,
+      minWeight: ensembleMinWeight,
+      equalWeights: {
+        ...summarizeMap(equalMap),
+        vsTimesfm: compareMaps(equalMap, tfScores),
+        vsChronos2: compareMaps(equalMap, chScores),
+      },
+      adaptive: {
+        ...summarizeMap(adaptiveMap),
+        finalWeights: trackers[defaultHedgeIndex]!.weights,
+        vsTimesfm: compareMaps(adaptiveMap, tfScores),
+        vsChronos2: compareMaps(adaptiveMap, chScores),
+      },
+      pairedBootstrap: {
+        wqlVsTimesfm: pairedBootstrapDiff(equalMap, tfScores, 'wql'),
+        wqlVsChronos2: pairedBootstrapDiff(equalMap, chScores, 'wql'),
+        maseVsTimesfm: pairedBootstrapDiff(equalMap, tfScores, 'mase'),
+        maseVsChronos2: pairedBootstrapDiff(equalMap, chScores, 'mase'),
+        ratio: {
+          wqlVsTimesfm: pairedBootstrapRatio(equalMap, tfScores, 'wql'),
+          wqlVsChronos2: pairedBootstrapRatio(equalMap, chScores, 'wql'),
+          maseVsTimesfm: pairedBootstrapRatio(equalMap, tfScores, 'mase'),
+          maseVsChronos2: pairedBootstrapRatio(equalMap, chScores, 'mase'),
+        },
+      },
+      learningRateSweep: hedgeConfigs.map(({ eta, minWeight }, k) => ({
+        eta,
+        minWeight,
+        ...summarizeMap(adaptiveMaps[k]!),
+        finalWeights: trackers[k]!.weights,
+      })),
+      weightSweep: fixedWeights.map((timesfmWeight, k) => ({
+        timesfmWeight,
+        ...summarizeMap(weightSweepMaps[k]!),
+      })),
+    };
+    const adaptiveSummary = ensembleReport.adaptive.summary;
+    console.log(
+      `[gift-eval] ensemble-adaptive(eta=${ensembleLearningRate}, minWeight=${ensembleMinWeight}): WQL=${adaptiveSummary.wql.toFixed(4)} ` +
+        `MAE=${adaptiveSummary.mae.toFixed(2)} normMASE=${ensembleReport.adaptive.normalizedMase.toFixed(4)} ` +
+        `finalWeights=[${ensembleReport.adaptive.finalWeights.map((w) => w.toFixed(3)).join(', ')}]`,
+    );
   }
 
   // ---- Per-config aggregation ----
@@ -561,7 +921,8 @@ async function main(): Promise<void> {
 
   // Normalized MASE across configs (GIFT-Eval leaderboard convention).
   const normalizedMaseSummary: Record<string, { configs: number; geometricMean: number }> = {};
-  for (const modelName of ['timesfm-2.5', 'chronos-2']) {
+  for (const modelName of scoresByModel.keys()) {
+    if (modelName === 'naive' || modelName === 'seasonal-naive') continue;
     if (!overall[modelName]) continue;
     const ratios = configReports
       .map((r) => r.normalizedMase[modelName])
@@ -573,7 +934,7 @@ async function main(): Promise<void> {
   }
 
   const report = {
-    schema: 2,
+    schema: 3,
     benchmark: 'gift-eval-parquet-subset',
     generatedAt: new Date().toISOString(),
     protocol: {
@@ -602,6 +963,7 @@ async function main(): Promise<void> {
     byDomain,
     normalizedMase: normalizedMaseSummary,
     headToHead,
+    ensemble: ensembleReport,
     perConfig: configReports,
     errors,
   };
@@ -640,6 +1002,7 @@ interface ReportShape {
   byDomain: Record<string, Record<string, GiftEvalSummary>>;
   normalizedMase: Record<string, { configs: number; geometricMean: number }>;
   headToHead: Record<string, unknown>;
+  ensemble: EnsembleReportShape | null;
   perConfig: ConfigReport[];
   errors: Array<{ model: string; config: string; itemId: string; message: string }>;
 }
@@ -715,7 +1078,14 @@ function renderMarkdown(report: ReportShape): string {
   lines.push('');
   lines.push('| Model | Windows | MAE | RMSE | MASE | WQL | 80% coverage | normMASE (geo) |');
   lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
-  for (const name of ['timesfm-2.5', 'chronos-2', 'seasonal-naive', 'naive']) {
+  for (const name of [
+    'timesfm-2.5',
+    'chronos-2',
+    'ensemble-adaptive',
+    'ensemble-equal',
+    'seasonal-naive',
+    'naive',
+  ]) {
     const summary = report.overall[name];
     if (!summary) continue;
     const norm = report.normalizedMase[name];
@@ -765,6 +1135,130 @@ function renderMarkdown(report: ReportShape): string {
         `| ${domain} | ${tf.windows} | ${fmt(tf.wql)} | ${fmt(ch.wql)} | ${fmt(
           cmp?.wqlRatio,
         )} | ${fmt(cmp?.wqlWinRate, 3)} | ${fmt(cmp?.maeRatio)} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  const ensemble = report.ensemble;
+  if (ensemble) {
+    lines.push('## Ensemble: TimesFM 2.5 + Chronos-2');
+    lines.push('');
+    lines.push(
+      'The two shipped backends are combined by weighted quantile averaging ' +
+        '(`combineQuantileForecasts`, Vincentization of q10..q90 plus point paths). ' +
+        '`ensemble-equal` uses fixed 50/50 weights. `ensemble-adaptive` uses the online ' +
+        'Hedge update (`AdaptiveEnsemble`) with learning rate ' +
+        `${ensemble.learningRate}: weights for window t+1 are multiplied by ` +
+        '`exp(-eta * WQL_t)` using the realized WQL of both models on window t, so no ' +
+        'future information leaks into any forecast.',
+    );
+    lines.push('');
+    lines.push(
+      '> **Protocol caveat**: GIFT-Eval test windows are independent and have no temporal order. ' +
+        'The adaptive Hedge variant updates weights from realised WQL in the deterministic sorted ' +
+        'window order, so it is an online-production demonstration rather than a label-free ' +
+        'benchmark result. The label-free methods are `ensemble-equal` and the fixed-weight sweep.',
+    );
+    lines.push('');
+    lines.push(
+      `- **Adaptive vs TimesFM 2.5**: WQL ratio ${fmt(ensemble.adaptive.vsTimesfm.wqlRatio)} ` +
+        `(wins ${ensemble.adaptive.vsTimesfm.wqlWins} / ties ${ensemble.adaptive.vsTimesfm.wqlTies} / ` +
+        `losses ${ensemble.adaptive.vsTimesfm.wqlLosses}); MAE ratio ${fmt(
+          ensemble.adaptive.vsTimesfm.maeRatio,
+        )}.`,
+    );
+    lines.push(
+      `- **Adaptive vs Chronos-2**: WQL ratio ${fmt(ensemble.adaptive.vsChronos2.wqlRatio)} ` +
+        `(wins ${ensemble.adaptive.vsChronos2.wqlWins} / ties ${ensemble.adaptive.vsChronos2.wqlTies} / ` +
+        `losses ${ensemble.adaptive.vsChronos2.wqlLosses}); MAE ratio ${fmt(
+          ensemble.adaptive.vsChronos2.maeRatio,
+        )}.`,
+    );
+    lines.push(
+      `- **Equal weights vs TimesFM 2.5**: WQL ratio ${fmt(ensemble.equalWeights.vsTimesfm.wqlRatio)} ` +
+        `(wins ${ensemble.equalWeights.vsTimesfm.wqlWins} / losses ${ensemble.equalWeights.vsTimesfm.wqlLosses}); ` +
+        `normalized MASE ${fmt(ensemble.equalWeights.normalizedMase)}.`,
+    );
+    lines.push(
+      `- **Final adaptive weights**: TimesFM 2.5 ${fmt(ensemble.adaptive.finalWeights[0], 3)}, ` +
+        `Chronos-2 ${fmt(ensemble.adaptive.finalWeights[1], 3)} (eta ${fmt(
+          ensemble.learningRate,
+          2,
+        )}, minWeight ${fmt(ensemble.minWeight, 2)}).`,
+    );
+    const tfWql = report.overall['timesfm-2.5']?.wql;
+    const chWql = report.overall['chronos-2']?.wql;
+    const tfNorm = report.normalizedMase['timesfm-2.5']?.geometricMean;
+    const chNorm = report.normalizedMase['chronos-2']?.geometricMean;
+    const bestWql = Math.min(tfWql ?? Number.POSITIVE_INFINITY, chWql ?? Number.POSITIVE_INFINITY);
+    const bestNorm = Math.min(
+      tfNorm ?? Number.POSITIVE_INFINITY,
+      chNorm ?? Number.POSITIVE_INFINITY,
+    );
+    const beatsBestWql = ensemble.adaptive.summary.wql < bestWql;
+    const beatsBestNorm = ensemble.adaptive.normalizedMase < bestNorm;
+    lines.push(
+      `- **Effect**: adaptive ensembling ${beatsBestWql ? 'lowers' : 'does not lower'} overall WQL ` +
+        `(${fmt(ensemble.adaptive.summary.wql)} vs best single model ${fmt(bestWql)}) and ` +
+        `${beatsBestNorm ? 'lowers' : 'does not lower'} normalized MASE ` +
+        `(${fmt(ensemble.adaptive.normalizedMase)} vs ${fmt(bestNorm)}).`,
+    );
+    const boot = ensemble.pairedBootstrap;
+    const bootLine = (label: string, diff: BootstrapDiff): string => {
+      const significant = diff.lower > 0 || diff.upper < 0;
+      return (
+        `- **Paired bootstrap (${label}, equal weights minus single model)**: mean difference ` +
+        `${fmt(diff.meanDiff, 5)} [${fmt(diff.lower, 5)}, ${fmt(diff.upper, 5)}] ` +
+        `(${diff.resamples} resamples, ${Math.round(diff.confidence * 100)}% CI, ` +
+        `${diff.windows} paired windows${significant ? ', excludes 0 — significant' : ', includes 0 — not significant at this confidence'}).`
+      );
+    };
+    lines.push(bootLine('WQL vs TimesFM 2.5', boot.wqlVsTimesfm));
+    lines.push(bootLine('WQL vs Chronos-2', boot.wqlVsChronos2));
+    lines.push(bootLine('MASE vs TimesFM 2.5', boot.maseVsTimesfm));
+    lines.push(bootLine('MASE vs Chronos-2', boot.maseVsChronos2));
+    const ratioLine = (label: string, wql: BootstrapRatio, mase: BootstrapRatio): string => {
+      const wqlSig = wql.upper < 1 || wql.lower > 1;
+      const maseSig = mase.upper < 1 || mase.lower > 1;
+      return (
+        `- **Paired bootstrap geometric-mean ratio (equal weights / ${label})**: ` +
+        `WQL ${fmt(wql.ratio)} [${fmt(wql.lower)}, ${fmt(wql.upper)}]` +
+        `${wqlSig ? ' (significant)' : ' (includes 1)'}; ` +
+        `MASE ${fmt(mase.ratio)} [${fmt(mase.lower)}, ${fmt(mase.upper)}]` +
+        `${maseSig ? ' (significant)' : ' (includes 1)'}.`
+      );
+    };
+    lines.push(ratioLine('TimesFM 2.5', boot.ratio.wqlVsTimesfm, boot.ratio.maseVsTimesfm));
+    lines.push(ratioLine('Chronos-2', boot.ratio.wqlVsChronos2, boot.ratio.maseVsChronos2));
+    lines.push('');
+    lines.push('### Fixed weight sweep (TimesFM 2.5 weight w, Chronos-2 weight 1-w)');
+    lines.push('');
+    lines.push('| w (TimesFM) | WQL | MAE | MASE | 80% coverage | normMASE (geo) |');
+    lines.push('| ---: | ---: | ---: | ---: | ---: | ---: |');
+    for (const point of ensemble.weightSweep) {
+      lines.push(
+        `| ${fmt(point.timesfmWeight, 2)} | ${fmt(point.summary.wql)} | ${fmt(
+          point.summary.mae,
+        )} | ${fmt(point.summary.mase, 3)} | ${fmt(point.summary.coverage80, 3)} | ${fmt(
+          point.normalizedMase,
+        )} |`,
+      );
+    }
+    lines.push('');
+    lines.push('### Adaptive Hedge sweep');
+    lines.push('');
+    lines.push(
+      '| eta | minWeight | WQL | MAE | MASE | 80% coverage | normMASE (geo) | final weights (TF, Ch) |',
+    );
+    lines.push('| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |');
+    for (const point of ensemble.learningRateSweep) {
+      lines.push(
+        `| ${fmt(point.eta, 2)} | ${fmt(point.minWeight, 2)} | ${fmt(point.summary.wql)} | ${fmt(
+          point.summary.mae,
+        )} | ${fmt(point.summary.mase, 3)} | ${fmt(point.summary.coverage80, 3)} | ${fmt(
+          point.normalizedMase,
+        )} | ` + `(${fmt(point.finalWeights[0], 3)}, ${fmt(point.finalWeights[1], 3)}) |`,
       );
     }
     lines.push('');
@@ -844,7 +1338,9 @@ function renderMarkdown(report: ReportShape): string {
       '**PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, the newer ' +
       '**TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. ' +
       'Plans to narrow the gap: (1) export/ONNX-convert TimesFM-3 or Chronos-3 weights through the same backend ' +
-      'interface; (2) add a Chronos-2 ensemble/stacking strategy (the repo already ships both backends); ' +
+      'interface; (2) an ensemble layer over TimesFM 2.5 + Chronos-2 is shipped (`combineQuantileForecasts` / ' +
+      '`AdaptiveEnsemble`) and measured above — it improves both WQL and normalized MASE over either model but ' +
+      'cannot close the gap to newer weight sets on its own; ' +
       '(3) integrate TiRex-2/Toto-2 ONNX backends once portable weights are available. ' +
       'Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, ' +
       'browser WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.',

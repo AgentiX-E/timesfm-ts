@@ -40,7 +40,7 @@ import {
   type BatchForecastRequest,
 } from './types.js';
 import { ModelNotFoundError, ModelNotCompiledError, RuntimeUnavailableError } from './errors.js';
-import { validateAndNormalizeConfig } from './config.js';
+import { createForecastConfig, validateAndNormalizeConfig } from './config.js';
 import { assertForecastable } from './validation.js';
 import { preprocess } from './preprocessor.js';
 import { decode } from './inference/decode-loop.js';
@@ -209,6 +209,22 @@ export class TimesFMModel implements ITimesFMModel {
     this._globalBatchSize = normalized.perCoreBatchSize;
     this._compiled = true;
     return this;
+  }
+
+  /**
+   * Build a forecast configuration validated against this model's descriptor.
+   *
+   * Use this instead of the free function `createForecastConfig()` when the
+   * model was exported with a non-default layout (for example a dynamic
+   * sequence model with 512 patches instead of the canonical 16-patch fixed
+   * graph): capacity and horizon bounds are checked against the descriptor
+   * actually loaded with this model.
+   *
+   * @param overrides  Optional partial forecast configuration.
+   * @returns Normalized configuration ready for {@link compile}.
+   */
+  createForecastConfig(overrides: Partial<ForecastConfig> = {}): ForecastConfig {
+    return createForecastConfig(overrides, this._config);
   }
 
   get isCompiled(): boolean {

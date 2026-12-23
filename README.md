@@ -34,6 +34,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Covariate support** — dynamic/static numerical & categorical exogenous variables (XReg, Ridge + OneHot)
 - **Hierarchical reconciliation** — bottom-up, OLS, WLS and MinT coherent forecasts
 - **Joint multivariate forecasting** — residual copula/VAR dependence layer over TimesFM marginals (deterministic joint samples, aggregate quantiles, event probabilities) and a native Chronos-2 ONNX backend with joint attention and known-future covariates (with a verified model downloader and CI cache)
+- **Forecast ensembling** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization) and `AdaptiveEnsemble` (online Hedge weights with optional floor) for blending probabilistic backends; equal-weight TimesFM 2.5 + Chronos-2 blending improves GIFT-Eval subset WQL 0.3251 → **0.3219** and normalized MASE 0.6631 → **0.6587**
 - **Benchmark protocol adapters** — fev-bench, GIFT-Eval and ProbTS loaders, metrics, joint scoring rules and bootstrap suite evaluation
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
@@ -71,13 +72,14 @@ npx timesfm forecast --horizon 24 data.csv
 ### Option 2 — Programmatic usage
 
 ```typescript
-import { TimesFMModel, downloadModel, createForecastConfig } from '@agentix-e/timesfm-core';
+import { TimesFMModel, downloadModel } from '@agentix-e/timesfm-core';
 
 // Auto download model (first time only, cached thereafter)
 const modelPath = await downloadModel();
 
 const model = await TimesFMModel.fromPretrained({ modelPath });
-model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+// Validate against the loaded descriptor (works for 16-patch and dynamic models)
+model.compile(model.createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
 
 const { pointForecast, quantileForecast } = await model.forecast(24, [
   new Float32Array([1, 2, 3 /* ... */]),
@@ -309,16 +311,21 @@ GIFT-Eval domains, 940 windows) with the leaderboard metric definitions
 comparisons. Full methodology and tables: [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md)
 and [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md).
 
-| Model          | Windows |  MASE |    WQL | 80% coverage | normMASE (geo) |
-| -------------- | ------: | ----: | -----: | -----------: | -------------: |
-| TimesFM 2.5    |     940 | 3.364 | 0.3296 |        0.802 |         0.6766 |
-| Chronos-2      |     940 | 3.268 | 0.3251 |        0.769 |         0.6631 |
-| Seasonal naive |     940 | 4.402 | 0.5018 |        0.129 |          1.000 |
+| Model            | Windows |  MASE |    WQL | 80% coverage | normMASE (geo) |
+| ---------------- | ------: | ----: | -----: | -----------: | -------------: |
+| TimesFM 2.5      |     940 | 3.364 | 0.3296 |        0.802 |         0.6766 |
+| Chronos-2        |     940 | 3.268 | 0.3251 |        0.769 |         0.6631 |
+| Ensemble (equal) |     940 | 3.260 | 0.3219 |        0.787 |         0.6587 |
+| Seasonal naive   |     940 | 4.402 | 0.5018 |        0.129 |          1.000 |
 
-Paired head-to-head: Chronos-2 has lower WQL (ratio TF/Ch = 1.0305, wins 488 of
-940 windows) while TimesFM 2.5 has slightly lower MAE (ratio 0.9841, wins 485 of
-940). On the public 97-config leaderboard neither shipped weight set is SOTA;
-the report lists the current leaders and the roadmap to close the gap.
+Paired head-to-head: Chronos-2 has lower WQL than TimesFM 2.5 (ratio TF/Ch =
+1.0305, wins 488 of 940 windows) while TimesFM 2.5 has slightly lower MAE
+(ratio 0.9841, wins 485 of 940). Equal-weight quantile averaging of both
+backends lowers WQL to **0.3219** and normalized MASE to **0.6587**; the paired
+bootstrap geometric-mean WQL ratio vs TimesFM 2.5 is 0.9726 [0.9613, 0.9850]
+(significant at 95%), vs Chronos-2 1.0023 [0.9901, 1.0144] (not significant).
+On the public 97-config leaderboard neither shipped weight set is SOTA; the
+report lists the current leaders and the roadmap to close the gap.
 
 ## ForecastConfig Reference
 
@@ -333,6 +340,15 @@ the report lists the current leaders and the roadmap to close the gap.
 | `fixQuantileCrossing`       | boolean | true    | Ensure monotonic quantiles                                                   |
 | `returnBackcast`            | boolean | false   | Return input reconstruction                                                  |
 | `perCoreBatchSize`          | number  | 1       | Number of series processed per batch (higher = more throughput, more memory) |
+
+`model.createForecastConfig(overrides)` builds the same configuration validated
+against the descriptor loaded with that model — use it when the model was
+exported with a non-default layout (for example dynamic-sequence models with a
+larger patch capacity than the canonical 16-patch graph).
+
+`createForecastConfig` / `validateAndNormalizeConfig` accept an optional
+`ModelConfig` second argument; the default is the canonical TimesFM 2.5
+descriptor.
 
 ## Output Shape Reference
 

@@ -57,9 +57,10 @@ The project follows a strict layered architecture with dependency injection:
 - Exogenous covariates (XReg, subpath `./xreg`): `forecastWithCovariates`, `OneHotEncoder`, Ridge + OneHot, `xreg + timesfm` / `timesfm + xreg` modes, explicit `horizon` validation
 - Hierarchical reconciliation (subpath `./hierarchical`): `reconcileForecast`, `reconcileBaseForecasts`, `buildSummingMatrix`, `computeProjectionMatrix` (bottom-up, OLS, WLS, MinT)
 - Multivariate dependence layer (subpath `./multivariate`): `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `energyScore`, `variogramScore`, `serializeDependenceModel`/`deserializeDependenceModel`
+- Forecast ensembling: `combineQuantileForecasts` (weighted quantile averaging over point + q10..q90 with finite-value renormalization), `normalizeEnsembleWeights`, `AdaptiveEnsemble` (online Hedge `w_i *= exp(-eta * loss_i)`, `minWeight` floor, custom initial weights, `reset()`) — e.g. TimesFM 2.5 + Chronos-2 equal-weight blend: WQL 0.3219 / normMASE 0.6587 vs 0.3296/0.6766 and 0.3251/0.6631
 - Benchmark protocol adapters (subpath `./benchmarks`): `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 - Rolling-origin accuracy suite (subpath `./benchmarks`): `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `evaluateAccuracySuite`, `ACCURACY_BASELINES` — strictly causal windows, naive/seasonal-naive/mean baselines with empirical residual quantile bands, GIFT-Eval metrics (MAE/RMSE/MASE/WQL), empirical 80% coverage, and `ratios` (`mae_vs_naive`, `wql_vs_naive`, …) for CI accuracy gates (`pnpm benchmark:accuracy`, `scripts/accuracy-benchmark.mts --check`)
-- GIFT-Eval head-to-head (subpath `./benchmarks`, `scripts/gift-eval-benchmark.mts`, `pnpm benchmark:gift-eval`): `scoreGiftEvalWindow` (MASE with GluonTS seasonality from frequency, |y|-normalized WQL q10..q90, MAE/RMSE/coverage80, NaN labels masked, finite forecasts required), `summarizeGiftEval`, `compareGiftEvalScores` (paired geometric-mean ratios + win/tie/loss), `giftEvalBaselineForecast`, `truncateGiftEvalContext`; deterministic subset built by `scripts/prepare-gift-eval-subset.py`; report `docs/benchmark/gift-eval-head-to-head.{json,md}` (21 configs / 940 windows: TimesFM 2.5 normMASE 0.6766, Chronos-2 0.6631, WQL ratio 1.0305, MAE ratio 0.9841; protocol in `docs/benchmark/GIFT-EVAL.md`)
+- GIFT-Eval head-to-head (subpath `./benchmarks`, `scripts/gift-eval-benchmark.mts`, `pnpm benchmark:gift-eval`): `scoreGiftEvalWindow` (MASE with GluonTS seasonality from frequency, |y|-normalized WQL q10..q90, MAE/RMSE/coverage80, NaN labels masked, finite forecasts required), `summarizeGiftEval`, `compareGiftEvalScores` (paired geometric-mean ratios + win/tie/loss), `giftEvalBaselineForecast`, `truncateGiftEvalContext`; deterministic subset built by `scripts/prepare-gift-eval-subset.py`; report `docs/benchmark/gift-eval-head-to-head.{json,md}` (21 configs / 940 windows: TimesFM 2.5 normMASE 0.6766, Chronos-2 0.6631, ensemble-equal 0.6587, ensemble-adaptive 0.6582; WQL 0.3296 / 0.3251 / 0.3219; paired bootstrap WQL ratio ensemble-equal vs TimesFM 0.9726 [0.9613, 0.9850]; `--forecast-cache`, `--ensemble-learning-rate`, `--ensemble-min-weight`; protocol in `docs/benchmark/GIFT-EVAL.md`)
 
 ### Layer 2: Inference Engines
 
@@ -168,8 +169,8 @@ const model = await TimesFMModel.fromPretrained({
   skipWarmup: false,             // true for benchmarking
 });
 
-// 2. Compile (chainable)
-model.compile(createForecastConfig({
+// 2. Compile (chainable) — or equivalent to createForecastConfig(overrides, model.modelConfig)
+model.compile(model.createForecastConfig({
   maxContext: 512,
   maxHorizon: 256,
 }));

@@ -79,6 +79,7 @@ Key exports:
 - XReg: `forecastWithCovariates`, `OneHotEncoder` (or call `model.forecastWithCovariates(params)`)
 - Hierarchical: `reconcileForecast`, `reconcileBaseForecasts`, `computeProjectionMatrix`, `buildSummingMatrix`
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
+- Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble` — weighted quantile averaging (Vincentization) and online Hedge weights for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 
 ## Deterministic Forecasting & Host Integration
@@ -183,6 +184,42 @@ const joint = await forecastJoint(
 const sumQuantiles = aggregateSampleQuantiles(joint.samples, [0.5, 0.5]);
 const scores = evaluateJointForecast(joint.samples, joint.pointForecast, observations);
 ```
+
+## Forecast Ensembling
+
+`combineQuantileForecasts()` averages probabilistic forecasts by weighted
+quantile averaging (Vincentization): point paths and each quantile path
+(q10..q90) are blended with the same normalized weights, and missing values are
+renormalized position-by-position over the finite contributors.
+`AdaptiveEnsemble` implements the online Hedge update (`w_i <- w_i * exp(-eta *
+loss_i)`, optional `minWeight` floor) for settings where realised losses become
+available sequentially.
+
+```typescript
+import { combineQuantileForecasts, AdaptiveEnsemble } from '@agentix-e/timesfm-core';
+
+// Blend two backends that share the same horizon, e.g. TimesFM 2.5 + Chronos-2
+const timesfm = await model.forecast(24, [history]);
+const chronos = await chronosForecaster.forecast({ targets: [history], horizon: 24 });
+const blended = combineQuantileForecasts(
+  [
+    { point: timesfm.pointForecast[0]!, quantiles: timesfm.quantileForecast[0]!.slice(1) },
+    { point: chronos.pointForecast[0]!, quantiles: chronos.quantileForecast[0]!.slice(1) },
+  ],
+  [0.5, 0.5],
+);
+// blended.point -> number[24], blended.quantiles -> 9 x number[24] (q10..q90)
+
+// Online weight adaptation from realised losses (causal feedback)
+const weights = new AdaptiveEnsemble(2, { learningRate: 0.5, minWeight: 0.2 });
+const next = combineQuantileForecasts([componentA, componentB], weights.weights);
+weights.update([wqlA, wqlB]); // uses only past observations
+```
+
+On the shipped GIFT-Eval subset (940 windows, 21 configs) equal-weight blending
+lowers WQL from 0.3296 (TimesFM 2.5) / 0.3251 (Chronos-2) to **0.3219** and
+normalized MASE from 0.6766 / 0.6631 to **0.6587**; see
+[`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md).
 
 ## Benchmark Protocol Adapters
 

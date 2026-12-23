@@ -1,7 +1,7 @@
 {
-  "schema": 2,
+  "schema": 3,
   "benchmark": "gift-eval-parquet-subset",
-  "generatedAt": "2026-12-23T06:06:01.272Z",
+  "generatedAt": "2026-12-23T06:43:09.442Z",
   "protocol": {
     "dataSource": "Salesforce/GiftEvalParquet (short-term configs)",
     "dataPath": "gifteval-subset-50.jsonl",
@@ -244,6 +244,22 @@
       "mase": 3.2683757673415403,
       "wql": 0.3251092984989959,
       "coverage80": 0.7693986081885014
+    },
+    "ensemble-equal": {
+      "windows": 940,
+      "mae": 160.83320270244468,
+      "rmse": 195.9298245020863,
+      "mase": 3.260117826739376,
+      "wql": 0.3218990681233734,
+      "coverage80": 0.787240975631933
+    },
+    "ensemble-adaptive": {
+      "windows": 940,
+      "mae": 163.41605075075017,
+      "rmse": 199.25004698940822,
+      "mase": 3.2813897906088174,
+      "wql": 0.32287194632154914,
+      "coverage80": 0.7845102843374108
     }
   },
   "byDomain": {
@@ -279,6 +295,22 @@
         "mase": 1.9756126059594634,
         "wql": 0.07968653073169929,
         "coverage80": 0.7491989723239729
+      },
+      "ensemble-equal": {
+        "windows": 300,
+        "mae": 459.9381761488385,
+        "rmse": 555.0857668539414,
+        "mase": 1.9391267267163217,
+        "wql": 0.08009829572306303,
+        "coverage80": 0.7873272792022794
+      },
+      "ensemble-adaptive": {
+        "windows": 300,
+        "mae": 468.1349934480609,
+        "rmse": 565.9708480616058,
+        "mase": 1.9457762928680566,
+        "wql": 0.07951558739077239,
+        "coverage80": 0.7741877798127803
       }
     },
     "Energy": {
@@ -313,6 +345,22 @@
         "mase": 0.8351064651437996,
         "wql": 0.47427046271875467,
         "coverage80": 0.7817496229260931
+      },
+      "ensemble-equal": {
+        "windows": 221,
+        "mae": 16.38521690664291,
+        "rmse": 20.373498554072032,
+        "mase": 0.8803215869320403,
+        "wql": 0.48102784837886237,
+        "coverage80": 0.7829751131221718
+      },
+      "ensemble-adaptive": {
+        "windows": 221,
+        "mae": 16.6562633264418,
+        "rmse": 20.642546420054465,
+        "mase": 0.8525484996776335,
+        "wql": 0.4766555539098662,
+        "coverage80": 0.7922322775263948
       }
     },
     "Healthcare": {
@@ -347,6 +395,22 @@
         "mase": 18.35170642833604,
         "wql": 0.09825132266727886,
         "coverage80": 0.7681944444444444
+      },
+      "ensemble-equal": {
+        "windows": 120,
+        "mae": 67.72271806358685,
+        "rmse": 91.96758850193142,
+        "mase": 18.311521338535886,
+        "wql": 0.09721054564350139,
+        "coverage80": 0.8009722222222222
+      },
+      "ensemble-adaptive": {
+        "windows": 120,
+        "mae": 66.62312873647599,
+        "rmse": 89.92772962084841,
+        "mase": 18.517161604626622,
+        "wql": 0.09724881536011494,
+        "coverage80": 0.7951388888888888
       }
     },
     "Nature": {
@@ -381,6 +445,22 @@
         "mase": 0.6097384333416787,
         "wql": 0.7736309430860068,
         "coverage80": 0.7753504672897192
+      },
+      "ensemble-equal": {
+        "windows": 107,
+        "mae": 7.0458474123951955,
+        "rmse": 10.520316814810487,
+        "mase": 0.6015327101935659,
+        "wql": 0.7386448519155192,
+        "coverage80": 0.7701323987538937
+      },
+      "ensemble-adaptive": {
+        "windows": 107,
+        "mae": 7.422506742228171,
+        "rmse": 10.898419936155344,
+        "mase": 0.605192057380448,
+        "wql": 0.7581247076629216,
+        "coverage80": 0.7805295950155758
       }
     },
     "Sales": {
@@ -415,6 +495,22 @@
         "mase": 0.7254074683615651,
         "wql": 0.6753170849025326,
         "coverage80": 0.7966666666666665
+      },
+      "ensemble-equal": {
+        "windows": 100,
+        "mae": 4.30704216689357,
+        "rmse": 6.370450291081878,
+        "mase": 0.7267132690003503,
+        "wql": 0.6702425488925453,
+        "coverage80": 0.79625
+      },
+      "ensemble-adaptive": {
+        "windows": 100,
+        "mae": 4.312940054526551,
+        "rmse": 6.372836390616047,
+        "mase": 0.7280382359572231,
+        "wql": 0.6705428374335581,
+        "coverage80": 0.7966666666666667
       }
     },
     "Transport": {
@@ -449,6 +545,22 @@
         "mase": 0.5289896513919674,
         "wql": 0.23277048491770305,
         "coverage80": 0.7704166666666667
+      },
+      "ensemble-equal": {
+        "windows": 50,
+        "mae": 1.801877706994904,
+        "rmse": 2.422566732519913,
+        "mase": 0.5264741086796473,
+        "wql": 0.23190103378540708,
+        "coverage80": 0.8058333333333334
+      },
+      "ensemble-adaptive": {
+        "windows": 50,
+        "mae": 1.8039192564871174,
+        "rmse": 2.4257637792388054,
+        "mase": 0.52743698178275,
+        "wql": 0.23213101925996377,
+        "coverage80": 0.7837500000000002
       }
     },
     "Web/CloudOps": {
@@ -483,6 +595,22 @@
         "mase": 0.4546162263990406,
         "wql": 0.22655344793331228,
         "coverage80": 0.7708333333333334
+      },
+      "ensemble-equal": {
+        "windows": 42,
+        "mae": 4.266543249587625,
+        "rmse": 5.376283575665455,
+        "mase": 0.42353563166374947,
+        "wql": 0.21746789572686978,
+        "coverage80": 0.7698412698412701
+      },
+      "ensemble-adaptive": {
+        "windows": 42,
+        "mae": 4.263853287399955,
+        "rmse": 5.375158977043357,
+        "mase": 0.4234360092252868,
+        "wql": 0.21780339389516615,
+        "coverage80": 0.7693452380952382
       }
     }
   },
@@ -494,6 +622,14 @@
     "chronos-2": {
       "configs": 21,
       "geometricMean": 0.663051650809235
+    },
+    "ensemble-equal": {
+      "configs": 21,
+      "geometricMean": 0.658669042494854
+    },
+    "ensemble-adaptive": {
+      "configs": 21,
+      "geometricMean": 0.658226640872748
     }
   },
   "headToHead": {
@@ -922,6 +1058,455 @@
       }
     }
   },
+  "ensemble": {
+    "learningRate": 0.5,
+    "minWeight": 0.2,
+    "equalWeights": {
+      "summary": {
+        "windows": 940,
+        "mae": 160.83320270244468,
+        "rmse": 195.9298245020863,
+        "mase": 3.260117826739376,
+        "wql": 0.3218990681233734,
+        "coverage80": 0.787240975631933
+      },
+      "normalizedMase": 0.658669042494854,
+      "vsTimesfm": {
+        "windows": 940,
+        "maeRatio": 1.0039156977978925,
+        "maseRatio": 1.0039156977978925,
+        "wqlRatio": 0.9726377348842078,
+        "wqlWinRate": 0.5995599559955995,
+        "maeWinRate": 0.551063829787234,
+        "wqlWins": 545,
+        "wqlTies": 0,
+        "wqlLosses": 364,
+        "maeWins": 518,
+        "maeTies": 0,
+        "maeLosses": 422
+      },
+      "vsChronos2": {
+        "windows": 940,
+        "maeRatio": 0.9837110845875873,
+        "maseRatio": 0.9879968455828301,
+        "wqlRatio": 1.0022840058907647,
+        "wqlWinRate": 0.5324532453245324,
+        "maeWinRate": 0.5553191489361702,
+        "wqlWins": 484,
+        "wqlTies": 0,
+        "wqlLosses": 425,
+        "maeWins": 522,
+        "maeTies": 0,
+        "maeLosses": 418
+      }
+    },
+    "adaptive": {
+      "summary": {
+        "windows": 940,
+        "mae": 163.41605075075017,
+        "rmse": 199.25004698940822,
+        "mase": 3.2813897906088174,
+        "wql": 0.32287194632154914,
+        "coverage80": 0.7845102843374108
+      },
+      "normalizedMase": 0.658226640872748,
+      "finalWeights": [0.16666666666666669, 0.8333333333333334],
+      "vsTimesfm": {
+        "windows": 940,
+        "maeRatio": 0.9993237614136183,
+        "maseRatio": 0.9993237614136183,
+        "wqlRatio": 0.9655257837954561,
+        "wqlWinRate": 0.5797579757975797,
+        "maeWinRate": 0.5287234042553192,
+        "wqlWins": 527,
+        "wqlTies": 0,
+        "wqlLosses": 382,
+        "maeWins": 497,
+        "maeTies": 0,
+        "maeLosses": 443
+      },
+      "vsChronos2": {
+        "windows": 940,
+        "maeRatio": 0.9758141135862929,
+        "maseRatio": 0.9834777224405866,
+        "wqlRatio": 0.9949552805377617,
+        "wqlWinRate": 0.5500550055005501,
+        "maeWinRate": 0.5723404255319149,
+        "wqlWins": 500,
+        "wqlTies": 0,
+        "wqlLosses": 409,
+        "maeWins": 538,
+        "maeTies": 0,
+        "maeLosses": 402
+      }
+    },
+    "pairedBootstrap": {
+      "wqlVsTimesfm": {
+        "windows": 909,
+        "meanDiff": -0.007748089823018592,
+        "lower": -0.016950207460966604,
+        "upper": 0.00272553177756021,
+        "confidence": 0.95,
+        "resamples": 2000
+      },
+      "wqlVsChronos2": {
+        "windows": 909,
+        "meanDiff": -0.00321023037562291,
+        "lower": -0.014834082596315627,
+        "upper": 0.006084026270927324,
+        "confidence": 0.95,
+        "resamples": 2000
+      },
+      "maseVsTimesfm": {
+        "windows": 934,
+        "meanDiff": -0.10400261140792895,
+        "lower": -0.2692741381520217,
+        "upper": 0.01649867689145537,
+        "confidence": 0.95,
+        "resamples": 2000
+      },
+      "maseVsChronos2": {
+        "windows": 934,
+        "meanDiff": -0.008257940602172545,
+        "lower": -0.10428597652977896,
+        "upper": 0.1126443779302887,
+        "confidence": 0.95,
+        "resamples": 2000
+      },
+      "ratio": {
+        "wqlVsTimesfm": {
+          "windows": 909,
+          "ratio": 0.9726377348842078,
+          "lower": 0.9612792882354225,
+          "upper": 0.9850031394340745,
+          "confidence": 0.95,
+          "resamples": 2000
+        },
+        "wqlVsChronos2": {
+          "windows": 909,
+          "ratio": 1.0022840058907647,
+          "lower": 0.9901222555316338,
+          "upper": 1.0144072690701322,
+          "confidence": 0.95,
+          "resamples": 2000
+        },
+        "maseVsTimesfm": {
+          "windows": 934,
+          "ratio": 1.0039156977978925,
+          "lower": 0.9838225774803125,
+          "upper": 1.0252611620630954,
+          "confidence": 0.95,
+          "resamples": 2000
+        },
+        "maseVsChronos2": {
+          "windows": 934,
+          "ratio": 0.9879968455828301,
+          "lower": 0.9718561187805986,
+          "upper": 1.004587995596786,
+          "confidence": 0.95,
+          "resamples": 2000
+        }
+      }
+    },
+    "learningRateSweep": [
+      {
+        "eta": 0.5,
+        "minWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 163.4306999311047,
+          "rmse": 199.26423717171866,
+          "mase": 3.2800981251596384,
+          "wql": 0.3246106571766765,
+          "coverage80": 0.785259397812588
+        },
+        "normalizedMase": 0.6574089134941469,
+        "finalWeights": [0.11279969758326318, 0.8872003024167369]
+      },
+      {
+        "eta": 0.5,
+        "minWeight": 0.1,
+        "summary": {
+          "windows": 940,
+          "mae": 163.4319888833371,
+          "rmse": 199.26549970445913,
+          "mase": 3.280545154704554,
+          "wql": 0.32357779395674535,
+          "coverage80": 0.7848161354012407
+        },
+        "normalizedMase": 0.6577313913768708,
+        "finalWeights": [0.11279969758326318, 0.8872003024167369]
+      },
+      {
+        "eta": 0.5,
+        "minWeight": 0.2,
+        "summary": {
+          "windows": 940,
+          "mae": 163.41605075075017,
+          "rmse": 199.25004698940822,
+          "mase": 3.2813897906088174,
+          "wql": 0.32287194632154914,
+          "coverage80": 0.7845102843374108
+        },
+        "normalizedMase": 0.658226640872748,
+        "finalWeights": [0.16666666666666669, 0.8333333333333334]
+      },
+      {
+        "eta": 1,
+        "minWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 165.82655453495875,
+          "rmse": 202.08388326213634,
+          "mase": 3.305647564156979,
+          "wql": 0.32474193710546384,
+          "coverage80": 0.7792239660457736
+        },
+        "normalizedMase": 0.6608974200372635,
+        "finalWeights": [0.01590773423755032, 0.9840922657624497]
+      },
+      {
+        "eta": 1,
+        "minWeight": 0.1,
+        "summary": {
+          "windows": 940,
+          "mae": 165.76980439647122,
+          "rmse": 202.01702905445376,
+          "mase": 3.3062081763658475,
+          "wql": 0.32378847118879217,
+          "coverage80": 0.7788693561166955
+        },
+        "normalizedMase": 0.6613094413090369,
+        "finalWeights": [0.09090909090909091, 0.9090909090909091]
+      },
+      {
+        "eta": 1,
+        "minWeight": 0.2,
+        "summary": {
+          "windows": 940,
+          "mae": 164.69387117164064,
+          "rmse": 200.74640270433164,
+          "mase": 3.2994119795647143,
+          "wql": 0.3229994827050054,
+          "coverage80": 0.7818764613046518
+        },
+        "normalizedMase": 0.6606181515199054,
+        "finalWeights": [0.16666666666666669, 0.8333333333333334]
+      },
+      {
+        "eta": 2,
+        "minWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 167.5729473478163,
+          "rmse": 204.01145807475436,
+          "mase": 3.3285860962636935,
+          "wql": 0.32534613219351227,
+          "coverage80": 0.7757310744810735
+        },
+        "normalizedMase": 0.6644330624519683,
+        "finalWeights": [0.00026123511180744374, 0.9997387648881927]
+      },
+      {
+        "eta": 2,
+        "minWeight": 0.1,
+        "summary": {
+          "windows": 940,
+          "mae": 166.03780746442052,
+          "rmse": 202.31270844181506,
+          "mase": 3.313794844170423,
+          "wql": 0.3240297413323304,
+          "coverage80": 0.7782125483854194
+        },
+        "normalizedMase": 0.662651460380479,
+        "finalWeights": [0.09090909090909091, 0.9090909090909091]
+      },
+      {
+        "eta": 2,
+        "minWeight": 0.2,
+        "summary": {
+          "windows": 940,
+          "mae": 164.74601943613203,
+          "rmse": 200.8078613268324,
+          "mase": 3.300064596349233,
+          "wql": 0.3230795004325838,
+          "coverage80": 0.781787808822382
+        },
+        "normalizedMase": 0.6610853734364109,
+        "finalWeights": [0.16666666666666669, 0.8333333333333334]
+      },
+      {
+        "eta": 5,
+        "minWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 167.89393374116344,
+          "rmse": 204.36599801889253,
+          "mase": 3.335737935491339,
+          "wql": 0.3260048532833397,
+          "coverage80": 0.775329459252331
+        },
+        "normalizedMase": 0.6659994270559424,
+        "finalWeights": [1.1037292215439205e-9, 0.9999999988962707]
+      },
+      {
+        "eta": 5,
+        "minWeight": 0.1,
+        "summary": {
+          "windows": 940,
+          "mae": 166.04566043074666,
+          "rmse": 202.3221915141788,
+          "mase": 3.314533974353486,
+          "wql": 0.3243437570516932,
+          "coverage80": 0.7781903852648523
+        },
+        "normalizedMase": 0.6632433625133749,
+        "finalWeights": [0.09090909090909091, 0.9090909090909091]
+      },
+      {
+        "eta": 5,
+        "minWeight": 0.2,
+        "summary": {
+          "windows": 940,
+          "mae": 164.74899283091378,
+          "rmse": 200.81172155531198,
+          "mase": 3.3004425571485037,
+          "wql": 0.323358801106762,
+          "coverage80": 0.7819429506663538
+        },
+        "normalizedMase": 0.6614105987022101,
+        "finalWeights": [0.16666666666666669, 0.8333333333333334]
+      },
+      {
+        "eta": 10,
+        "minWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 167.90002573363353,
+          "rmse": 204.3729070409874,
+          "mase": 3.3361771588938667,
+          "wql": 0.3262930713645623,
+          "coverage80": 0.77550676421687
+        },
+        "normalizedMase": 0.6663842609220656,
+        "finalWeights": [1.2182181971796689e-18, 1]
+      },
+      {
+        "eta": 10,
+        "minWeight": 0.1,
+        "summary": {
+          "windows": 940,
+          "mae": 166.04601726955312,
+          "rmse": 202.32274313858272,
+          "mase": 3.3146073222599743,
+          "wql": 0.32452324884684836,
+          "coverage80": 0.7781017327825828
+        },
+        "normalizedMase": 0.663346167634961,
+        "finalWeights": [0.09090909090909091, 0.9090909090909091]
+      },
+      {
+        "eta": 10,
+        "minWeight": 0.2,
+        "summary": {
+          "windows": 940,
+          "mae": 164.74847549982567,
+          "rmse": 200.81151365871403,
+          "mase": 3.3004174266016997,
+          "wql": 0.32340608699507123,
+          "coverage80": 0.7818321350635169
+        },
+        "normalizedMase": 0.6613718061519216,
+        "finalWeights": [0.16666666666666669, 0.8333333333333334]
+      }
+    ],
+    "weightSweep": [
+      {
+        "timesfmWeight": 0,
+        "summary": {
+          "windows": 940,
+          "mae": 168.49212455014168,
+          "rmse": 204.9992713911589,
+          "mase": 3.2683757673415403,
+          "wql": 0.3251092984989959,
+          "coverage80": 0.7693986081885014
+        },
+        "normalizedMase": 0.663051650809235
+      },
+      {
+        "timesfmWeight": 0.25,
+        "summary": {
+          "windows": 940,
+          "mae": 163.7590518205597,
+          "rmse": 199.66827244290732,
+          "mase": 3.2434090093409944,
+          "wql": 0.3219020656208934,
+          "coverage80": 0.7816845920037403
+        },
+        "normalizedMase": 0.6578288827676387
+      },
+      {
+        "timesfmWeight": 0.4,
+        "summary": {
+          "windows": 940,
+          "mae": 161.8099151575012,
+          "rmse": 197.2343460194436,
+          "mase": 3.2492659974578295,
+          "wql": 0.3215750335406404,
+          "coverage80": 0.7865263814199978
+        },
+        "normalizedMase": 0.6577344587274762
+      },
+      {
+        "timesfmWeight": 0.5,
+        "summary": {
+          "windows": 940,
+          "mae": 160.83320270244468,
+          "rmse": 195.9298245020863,
+          "mase": 3.260117826739376,
+          "wql": 0.3218990681233734,
+          "coverage80": 0.787240975631933
+        },
+        "normalizedMase": 0.658669042494854
+      },
+      {
+        "timesfmWeight": 0.6,
+        "summary": {
+          "windows": 940,
+          "mae": 160.0603486896406,
+          "rmse": 194.9014340179607,
+          "mase": 3.2735197765839703,
+          "wql": 0.3226192848878782,
+          "coverage80": 0.7863798612734781
+        },
+        "normalizedMase": 0.6603520651767706
+      },
+      {
+        "timesfmWeight": 0.75,
+        "summary": {
+          "windows": 940,
+          "mae": 159.3639696081455,
+          "rmse": 193.97404094916766,
+          "mase": 3.3002821320538653,
+          "wql": 0.324378482236153,
+          "coverage80": 0.784028898111345
+        },
+        "normalizedMase": 0.664568589123756
+      },
+      {
+        "timesfmWeight": 1,
+        "summary": {
+          "windows": 940,
+          "mae": 160.609834233697,
+          "rmse": 194.92217978506176,
+          "mase": 3.364120438147307,
+          "wql": 0.32964715794639204,
+          "coverage80": 0.8022395143272792
+        },
+        "normalizedMase": 0.6765940197565949
+      }
+    ]
+  },
   "perConfig": [
     {
       "config": "bizitobs_l2c_H_short",
@@ -962,11 +1547,29 @@
           "mase": 0.4546162263990406,
           "wql": 0.22655344793331228,
           "coverage80": 0.7708333333333334
+        },
+        "ensemble-equal": {
+          "windows": 42,
+          "mae": 4.266543249587625,
+          "rmse": 5.376283575665455,
+          "mase": 0.42353563166374947,
+          "wql": 0.21746789572686978,
+          "coverage80": 0.7698412698412701
+        },
+        "ensemble-adaptive": {
+          "windows": 42,
+          "mae": 4.263853287399955,
+          "rmse": 5.375158977043357,
+          "mase": 0.4234360092252868,
+          "wql": 0.21780339389516615,
+          "coverage80": 0.7693452380952382
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.34333843065500236,
-        "chronos-2": 0.3744581634690954
+        "chronos-2": 0.3744581634690954,
+        "ensemble-equal": 0.34885770807776334,
+        "ensemble-adaptive": 0.34877565109611414
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -996,6 +1599,34 @@
           "maeWins": 40,
           "maeTies": 0,
           "maeLosses": 2
+        },
+        "ensemble-equal": {
+          "windows": 42,
+          "maeRatio": 0.2902234397880084,
+          "maseRatio": 0.2902234397880084,
+          "wqlRatio": 0.22740813056016468,
+          "wqlWinRate": 0.9761904761904762,
+          "maeWinRate": 0.9761904761904762,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 41,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "ensemble-adaptive": {
+          "windows": 42,
+          "maeRatio": 0.29049558729587033,
+          "maseRatio": 0.29049558729587033,
+          "wqlRatio": 0.22759582873573922,
+          "wqlWinRate": 0.9761904761904762,
+          "maeWinRate": 0.9761904761904762,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 41,
+          "maeTies": 0,
+          "maeLosses": 1
         }
       }
     },
@@ -1038,11 +1669,29 @@
           "mase": 0.7096963766105633,
           "wql": 1.0254800649407554,
           "coverage80": 0.8533333333333333
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 0.5183520072795728,
+          "rmse": 0.7948400806853168,
+          "mase": 0.713535252047942,
+          "wql": 1.001054026405736,
+          "coverage80": 0.84
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 0.5217685747679305,
+          "rmse": 0.7914288200831884,
+          "mase": 0.7158833098231772,
+          "wql": 1.000523057965113,
+          "coverage80": 0.8383333333333334
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.6758628001998315,
-        "chronos-2": 0.6685330679966717
+        "chronos-2": 0.6685330679966717,
+        "ensemble-equal": 0.6721492836888875,
+        "ensemble-adaptive": 0.6743611510733716
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1072,6 +1721,34 @@
           "maeWins": 38,
           "maeTies": 0,
           "maeLosses": 12
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.4998867061146877,
+          "maseRatio": 0.4998867061146877,
+          "wqlRatio": 0.6091336263444451,
+          "wqlWinRate": 0.9047619047619048,
+          "maeWinRate": 0.76,
+          "wqlWins": 38,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 38,
+          "maeTies": 0,
+          "maeLosses": 12
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.5048045803913216,
+          "maseRatio": 0.5048045803913216,
+          "wqlRatio": 0.6082760184611572,
+          "wqlWinRate": 0.9047619047619048,
+          "maeWinRate": 0.74,
+          "wqlWins": 38,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 37,
+          "maeTies": 0,
+          "maeLosses": 13
         }
       }
     },
@@ -1114,11 +1791,29 @@
           "mase": 46.456533444058294,
           "wql": 0.08704913604001133,
           "coverage80": 0.7526666666666665
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 37.26053552355905,
+          "rmse": 43.51395093747709,
+          "mase": 46.36464193169566,
+          "wql": 0.08428140717651095,
+          "coverage80": 0.8039999999999999
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 33.09142869487715,
+          "rmse": 39.00177176706619,
+          "mase": 46.8945468966871,
+          "wql": 0.08467887277971141,
+          "coverage80": 0.7993333333333332
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.756462018693751,
-        "chronos-2": 0.7351364521190733
+        "chronos-2": 0.7351364521190733,
+        "ensemble-equal": 0.733682344475431,
+        "ensemble-adaptive": 0.7420676549375899
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1148,6 +1843,34 @@
           "maeWins": 24,
           "maeTies": 0,
           "maeLosses": 26
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.4725021116944608,
+          "maseRatio": 0.47250211169446094,
+          "wqlRatio": 0.4223321519899326,
+          "wqlWinRate": 0.6136363636363636,
+          "maeWinRate": 0.52,
+          "wqlWins": 27,
+          "wqlTies": 0,
+          "wqlLosses": 17,
+          "maeWins": 26,
+          "maeTies": 0,
+          "maeLosses": 24
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.45187228739389357,
+          "maseRatio": 0.45187228739389357,
+          "wqlRatio": 0.4134345708588303,
+          "wqlWinRate": 0.6590909090909091,
+          "maeWinRate": 0.52,
+          "wqlWins": 29,
+          "wqlTies": 0,
+          "wqlLosses": 15,
+          "maeWins": 26,
+          "maeTies": 0,
+          "maeLosses": 24
         }
       }
     },
@@ -1190,11 +1913,29 @@
           "mase": 0.6453377681073948,
           "wql": 0.15624316511991532,
           "coverage80": 0.7566666666666664
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 0.9931423254811675,
+          "rmse": 1.2774238738984933,
+          "mase": 0.6536722906948613,
+          "wql": 0.15891184281341486,
+          "coverage80": 0.7624999999999998
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 1.0009510056180093,
+          "rmse": 1.2851271612393724,
+          "mase": 0.6611049434087957,
+          "wql": 0.16111840844512276,
+          "coverage80": 0.7687499999999998
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7266208774316981,
-        "chronos-2": 0.6907204756358659
+        "chronos-2": 0.6907204756358659,
+        "ensemble-equal": 0.6996411148581696,
+        "ensemble-adaptive": 0.7075964611458373
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1224,6 +1965,34 @@
           "maeWins": 43,
           "maeTies": 0,
           "maeLosses": 7
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.672071376350492,
+          "maseRatio": 0.672071376350492,
+          "wqlRatio": 0.532164862568726,
+          "wqlWinRate": 0.98,
+          "maeWinRate": 0.86,
+          "wqlWins": 49,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 43,
+          "maeTies": 0,
+          "maeLosses": 7
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.6837922594976624,
+          "maseRatio": 0.6837922594976624,
+          "wqlRatio": 0.5402710603433181,
+          "wqlWinRate": 0.96,
+          "maeWinRate": 0.84,
+          "wqlWins": 48,
+          "wqlTies": 0,
+          "wqlLosses": 2,
+          "maeWins": 42,
+          "maeTies": 0,
+          "maeLosses": 8
         }
       }
     },
@@ -1266,11 +2035,29 @@
           "mase": 1.6818402772985668,
           "wql": 0.32108221415415317,
           "coverage80": 0.8063492063492065
+        },
+        "ensemble-equal": {
+          "windows": 21,
+          "mae": 137.89485412585353,
+          "rmse": 168.9720819359555,
+          "mase": 1.6730983958657155,
+          "wql": 0.3212520072102657,
+          "coverage80": 0.8142857142857145
+        },
+        "ensemble-adaptive": {
+          "windows": 21,
+          "mae": 141.42805218887426,
+          "rmse": 172.597697227884,
+          "mase": 1.6838654862525222,
+          "wql": 0.32356167656164114,
+          "coverage80": 0.8095238095238096
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.9631429759756999,
-        "chronos-2": 0.9457202204635138
+        "chronos-2": 0.9457202204635138,
+        "ensemble-equal": 0.9408045491316193,
+        "ensemble-adaptive": 0.9468590212665816
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1300,6 +2087,34 @@
           "maeWins": 11,
           "maeTies": 0,
           "maeLosses": 10
+        },
+        "ensemble-equal": {
+          "windows": 21,
+          "maeRatio": 0.990339389402276,
+          "maseRatio": 0.990339389402276,
+          "wqlRatio": 0.7650756010177417,
+          "wqlWinRate": 0.8095238095238095,
+          "maeWinRate": 0.6190476190476191,
+          "wqlWins": 17,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 13,
+          "maeTies": 0,
+          "maeLosses": 8
+        },
+        "ensemble-adaptive": {
+          "windows": 21,
+          "maeRatio": 0.9968572226813438,
+          "maseRatio": 0.9968572226813438,
+          "wqlRatio": 0.7692004722909291,
+          "wqlWinRate": 0.8095238095238095,
+          "maeWinRate": 0.6190476190476191,
+          "wqlWins": 17,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 13,
+          "maeTies": 0,
+          "maeLosses": 8
         }
       }
     },
@@ -1342,11 +2157,29 @@
           "mase": 0.8333720320568248,
           "wql": 0.1688400175064775,
           "coverage80": 0.7758333333333334
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 5.1856185536319375,
+          "rmse": 7.290077345070732,
+          "mase": 0.8390191209711249,
+          "wql": 0.17069643387086397,
+          "coverage80": 0.8100000000000002
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 5.217029170073684,
+          "rmse": 7.3017123446154155,
+          "mase": 0.8432041212364403,
+          "wql": 0.17209566492401185,
+          "coverage80": 0.8120833333333334
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.9014890579060505,
-        "chronos-2": 0.8645400225905661
+        "chronos-2": 0.8645400225905661,
+        "ensemble-equal": 0.8703983117936372,
+        "ensemble-adaptive": 0.874739830448862
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1376,6 +2209,34 @@
           "maeWins": 42,
           "maeTies": 0,
           "maeLosses": 8
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.8655483098091122,
+          "maseRatio": 0.8655483098091122,
+          "wqlRatio": 0.6832432906214784,
+          "wqlWinRate": 0.92,
+          "maeWinRate": 0.84,
+          "wqlWins": 46,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 42,
+          "maeTies": 0,
+          "maeLosses": 8
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.8700348064860153,
+          "maseRatio": 0.8700348064860153,
+          "wqlRatio": 0.6874349042391846,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.82,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 41,
+          "maeTies": 0,
+          "maeLosses": 9
         }
       }
     },
@@ -1418,11 +2279,29 @@
           "mase": 0.7268730203301854,
           "wql": 0.08206315819161338,
           "coverage80": 0.7812500000000001
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 6.204138383070626,
+          "rmse": 7.917768475680427,
+          "mase": 0.7248953025250084,
+          "wql": 0.08243468190931166,
+          "coverage80": 0.8112499999999998
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 6.2079485903329,
+          "rmse": 7.9262750753112,
+          "mase": 0.7256741502989381,
+          "wql": 0.08262046184933526,
+          "coverage80": 0.8124999999999999
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7873858296310268,
-        "chronos-2": 0.7755730827583877
+        "chronos-2": 0.7755730827583877,
+        "ensemble-equal": 0.7734628590300527,
+        "ensemble-adaptive": 0.7742938891441595
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1452,6 +2331,34 @@
           "maeWins": 43,
           "maeTies": 0,
           "maeLosses": 7
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.7714319022062739,
+          "maseRatio": 0.7714319022062739,
+          "wqlRatio": 0.6161914426714513,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.88,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 44,
+          "maeTies": 0,
+          "maeLosses": 6
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.7720744800723076,
+          "maseRatio": 0.7720744800723076,
+          "wqlRatio": 0.6176336079365503,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.88,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 44,
+          "maeTies": 0,
+          "maeLosses": 6
         }
       }
     },
@@ -1494,11 +2401,29 @@
           "mase": 0.7411185601125674,
           "wql": 0.3811801816704253,
           "coverage80": 0.74
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 8.095732326507568,
+          "rmse": 11.946060501478437,
+          "mase": 0.7398912859527584,
+          "wql": 0.3923609077814651,
+          "coverage80": 0.7525
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 8.10411153428517,
+          "rmse": 11.954243961148904,
+          "mase": 0.7401931620912687,
+          "wql": 0.39335945218705204,
+          "coverage80": 0.755
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.6513017060000907,
-        "chronos-2": 0.6471805829249524
+        "chronos-2": 0.6471805829249524,
+        "ensemble-equal": 0.6461088677515621,
+        "ensemble-adaptive": 0.6463724806008511
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1525,6 +2450,34 @@
           "wqlWins": 47,
           "wqlTies": 0,
           "wqlLosses": 3,
+          "maeWins": 34,
+          "maeTies": 0,
+          "maeLosses": 16
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.8207716506504974,
+          "maseRatio": 0.8207716506504974,
+          "wqlRatio": 0.6681198151633965,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.68,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 34,
+          "maeTies": 0,
+          "maeLosses": 16
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.8216705569305627,
+          "maseRatio": 0.8216705569305627,
+          "wqlRatio": 0.6690153128559708,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.68,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
           "maeWins": 34,
           "maeTies": 0,
           "maeLosses": 16
@@ -1570,11 +2523,29 @@
           "mase": 0.8286920673552786,
           "wql": 0.14070709169984513,
           "coverage80": 0.7816666666666666
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 38.046087601184844,
+          "rmse": 44.212253296245656,
+          "mase": 0.8209677364716146,
+          "wql": 0.14078423991745476,
+          "coverage80": 0.7849999999999998
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 38.72461808733541,
+          "rmse": 44.90040644496529,
+          "mase": 0.8222597995917991,
+          "wql": 0.14058548066446766,
+          "coverage80": 0.7916666666666667
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.8662572390965013,
-        "chronos-2": 0.8669440203453664
+        "chronos-2": 0.8669440203453664,
+        "ensemble-equal": 0.8588631387554977,
+        "ensemble-adaptive": 0.8602148427720784
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1604,6 +2575,34 @@
           "maeWins": 35,
           "maeTies": 0,
           "maeLosses": 15
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.854803095306452,
+          "maseRatio": 0.854803095306452,
+          "wqlRatio": 0.6707861065568692,
+          "wqlWinRate": 0.92,
+          "maeWinRate": 0.78,
+          "wqlWins": 46,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 39,
+          "maeTies": 0,
+          "maeLosses": 11
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.8561956840846832,
+          "maseRatio": 0.8561956840846832,
+          "wqlRatio": 0.6725865906319346,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.74,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 37,
+          "maeTies": 0,
+          "maeLosses": 13
         }
       }
     },
@@ -1646,11 +2645,29 @@
           "mase": 0.26845953159020824,
           "wql": 0.6418677205438871,
           "coverage80": 0.8595833333333331
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 9.50580025471333,
+          "rmse": 13.024541832766225,
+          "mase": 0.2622900603636166,
+          "wql": 0.625326178031541,
+          "coverage80": 0.8754166666666668
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 10.312578378977767,
+          "rmse": 13.82097987736493,
+          "mase": 0.2633889957368389,
+          "wql": 0.6287990365488422,
+          "coverage80": 0.8716666666666665
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.3806324349335561,
-        "chronos-2": 0.3736315431902148
+        "chronos-2": 0.3736315431902148,
+        "ensemble-equal": 0.36504511289509783,
+        "ensemble-adaptive": 0.36657456844071107
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1680,6 +2697,34 @@
           "maeWins": 33,
           "maeTies": 0,
           "maeLosses": 17
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.5394075307936379,
+          "maseRatio": 0.5394075307936379,
+          "wqlRatio": 0.490207614693528,
+          "wqlWinRate": 0.8181818181818182,
+          "maeWinRate": 0.7,
+          "wqlWins": 36,
+          "wqlTies": 0,
+          "wqlLosses": 8,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.5332407493237423,
+          "maseRatio": 0.5332407493237423,
+          "wqlRatio": 0.4888056236808638,
+          "wqlWinRate": 0.7954545454545454,
+          "maeWinRate": 0.7,
+          "wqlWins": 35,
+          "wqlTies": 0,
+          "wqlLosses": 9,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
         }
       }
     },
@@ -1722,11 +2767,29 @@
           "mase": 3.7984595783198243,
           "wql": 0.038032194967601164,
           "coverage80": 0.6942857142857143
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 196.30620112827853,
+          "rmse": 231.15131855241086,
+          "mase": 3.657604876153316,
+          "wql": 0.042091672970661874,
+          "coverage80": 0.71
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 197.0991967399087,
+          "rmse": 231.5395498921242,
+          "mase": 3.7025527157680305,
+          "wql": 0.040152967893239834,
+          "coverage80": 0.6957142857142858
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.963348152688035,
-        "chronos-2": 0.9925334028388503
+        "chronos-2": 0.9925334028388503,
+        "ensemble-equal": 0.9557282206420672,
+        "ensemble-adaptive": 0.9674730427951518
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1753,6 +2816,34 @@
           "wqlWins": 44,
           "wqlTies": 0,
           "wqlLosses": 6,
+          "maeWins": 21,
+          "maeTies": 0,
+          "maeLosses": 29
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.9829480312113176,
+          "maseRatio": 0.9829480312113176,
+          "wqlRatio": 0.7865848149936258,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.44,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
+          "maeWins": 22,
+          "maeTies": 0,
+          "maeLosses": 28
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.9870538777118427,
+          "maseRatio": 0.9870538777118427,
+          "wqlRatio": 0.789531614266207,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.42,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
           "maeWins": 21,
           "maeTies": 0,
           "maeLosses": 29
@@ -1798,11 +2889,29 @@
           "mase": 0.8268108610957411,
           "wql": 0.09697208501466897,
           "coverage80": 0.7304166666666668
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 284.71571558982134,
+          "rmse": 353.77421252602346,
+          "mase": 0.7654581649215317,
+          "wql": 0.09707987781185387,
+          "coverage80": 0.8104166666666667
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 348.84230856918293,
+          "rmse": 428.38473761251817,
+          "mase": 0.787470281286916,
+          "wql": 0.09664336651379475,
+          "coverage80": 0.7820833333333332
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.6036269867116311,
-        "chronos-2": 0.6398379152813162
+        "chronos-2": 0.6398379152813162,
+        "ensemble-equal": 0.5923593647879544,
+        "ensemble-adaptive": 0.6093937160632774
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1832,6 +2941,34 @@
           "maeWins": 41,
           "maeTies": 0,
           "maeLosses": 9
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.5326810842586825,
+          "maseRatio": 0.5326810842586825,
+          "wqlRatio": 0.4264230368857375,
+          "wqlWinRate": 0.92,
+          "maeWinRate": 0.86,
+          "wqlWins": 46,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 43,
+          "maeTies": 0,
+          "maeLosses": 7
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.5462582686845451,
+          "maseRatio": 0.5462582686845451,
+          "wqlRatio": 0.4322468260330611,
+          "wqlWinRate": 0.96,
+          "maeWinRate": 0.84,
+          "wqlWins": 48,
+          "wqlTies": 0,
+          "wqlLosses": 2,
+          "maeWins": 42,
+          "maeTies": 0,
+          "maeLosses": 8
         }
       }
     },
@@ -1874,11 +3011,29 @@
           "mase": 1.0692680896719358,
           "wql": 0.11723096638228706,
           "coverage80": 0.762222222222222
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 597.0284392632378,
+          "rmse": 726.8269461621676,
+          "mase": 1.0447865247024786,
+          "wql": 0.11596255465149938,
+          "coverage80": 0.8077777777777777
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 595.1981995399358,
+          "rmse": 727.384129698517,
+          "mase": 1.0528348683192048,
+          "wql": 0.11624073194660067,
+          "coverage80": 0.7844444444444442
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7244672464264095,
-        "chronos-2": 0.7342889889059135
+        "chronos-2": 0.7342889889059135,
+        "ensemble-equal": 0.7174769809895709,
+        "ensemble-adaptive": 0.723003948598327
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1908,6 +3063,34 @@
           "maeWins": 33,
           "maeTies": 0,
           "maeLosses": 17
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.7548131549234877,
+          "maseRatio": 0.7548131549234878,
+          "wqlRatio": 0.6080794015809553,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.72,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 36,
+          "maeTies": 0,
+          "maeLosses": 14
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.7446122343848853,
+          "maseRatio": 0.7446122343848853,
+          "wqlRatio": 0.6124783391423654,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.7,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
         }
       }
     },
@@ -1950,11 +3133,29 @@
           "mase": 0.9340759858370075,
           "wql": 0.06036048538271866,
           "coverage80": 0.8275
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 476.0768531799316,
+          "rmse": 587.7360906367608,
+          "mase": 0.849099478714272,
+          "wql": 0.055692861796010795,
+          "coverage80": 0.875
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 505.3123555209185,
+          "rmse": 620.9460239239182,
+          "mase": 0.8857906172586193,
+          "wql": 0.057705400206899,
+          "coverage80": 0.8575
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.5782473781400779,
-        "chronos-2": 0.659310736739998
+        "chronos-2": 0.659310736739998,
+        "ensemble-equal": 0.5993306876153235,
+        "ensemble-adaptive": 0.6252288607321775
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -1981,6 +3182,34 @@
           "wqlWins": 38,
           "wqlTies": 0,
           "wqlLosses": 12,
+          "maeWins": 34,
+          "maeTies": 0,
+          "maeLosses": 16
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.6065013569972955,
+          "maseRatio": 0.6065013569972956,
+          "wqlRatio": 0.5058303147078212,
+          "wqlWinRate": 0.82,
+          "maeWinRate": 0.72,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 9,
+          "maeWins": 36,
+          "maeTies": 0,
+          "maeLosses": 14
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.6209506643936991,
+          "maseRatio": 0.6209506643936992,
+          "wqlRatio": 0.5151887670049027,
+          "wqlWinRate": 0.78,
+          "maeWinRate": 0.68,
+          "wqlWins": 39,
+          "wqlTies": 0,
+          "wqlLosses": 11,
           "maeWins": 34,
           "maeTies": 0,
           "maeLosses": 16
@@ -2026,11 +3255,29 @@
           "mase": 1.7424820827059038,
           "wql": 0.055786835557189086,
           "coverage80": 0.7907692307692308
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 260.4220379579984,
+          "rmse": 337.0503796184281,
+          "mase": 1.6951657189688871,
+          "wql": 0.05464005415800715,
+          "coverage80": 0.8307692307692304
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 261.02790673871186,
+          "rmse": 335.77415937589416,
+          "mase": 1.7061575575930634,
+          "wql": 0.054847394804635845,
+          "coverage80": 0.8153846153846152
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.8022693828754385,
-        "chronos-2": 0.7874508040301952
+        "chronos-2": 0.7874508040301952,
+        "ensemble-equal": 0.7660679106057539,
+        "ensemble-adaptive": 0.7710352685190912
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2060,6 +3307,34 @@
           "maeWins": 31,
           "maeTies": 0,
           "maeLosses": 19
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.7090363325414231,
+          "maseRatio": 0.7090363325414231,
+          "wqlRatio": 0.6087922755921268,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.7,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.7128394977248216,
+          "maseRatio": 0.7128394977248216,
+          "wqlRatio": 0.6057859685962423,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.66,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
         }
       }
     },
@@ -2102,11 +3377,29 @@
           "mase": 3.4825790381263766,
           "wql": 0.10973661708573071,
           "coverage80": 0.6899999999999998
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 945.0798097737629,
+          "rmse": 1093.9756536278592,
+          "mase": 3.622645596837437,
+          "wql": 0.11512275295034566,
+          "coverage80": 0.6899999999999998
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 901.3299935797061,
+          "rmse": 1051.7964878666626,
+          "mase": 3.539851716982507,
+          "wql": 0.11150366297946432,
+          "coverage80": 0.7099999999999999
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.9820811553246218,
-        "chronos-2": 0.8881670934140581
+        "chronos-2": 0.8881670934140581,
+        "ensemble-equal": 0.9238884674225114,
+        "ensemble-adaptive": 0.9027734262940299
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2136,6 +3429,34 @@
           "maeWins": 27,
           "maeTies": 0,
           "maeLosses": 23
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.9186165566906991,
+          "maseRatio": 0.9186165566906991,
+          "wqlRatio": 0.754858050494451,
+          "wqlWinRate": 0.68,
+          "maeWinRate": 0.56,
+          "wqlWins": 34,
+          "wqlTies": 0,
+          "wqlLosses": 16,
+          "maeWins": 28,
+          "maeTies": 0,
+          "maeLosses": 22
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.9031514241197416,
+          "maseRatio": 0.9031514241197416,
+          "wqlRatio": 0.730776827366465,
+          "wqlWinRate": 0.7,
+          "maeWinRate": 0.5,
+          "wqlWins": 35,
+          "wqlTies": 0,
+          "wqlLosses": 15,
+          "maeWins": 25,
+          "maeTies": 0,
+          "maeLosses": 25
         }
       }
     },
@@ -2178,11 +3499,29 @@
           "mase": 0.7235365334873574,
           "wql": 0.2846477464691999,
           "coverage80": 0.7738095238095238
+        },
+        "ensemble-equal": {
+          "windows": 7,
+          "mae": 12.249938079289027,
+          "rmse": 18.86141166069253,
+          "mase": 0.7177853018868302,
+          "wql": 0.28799011611712294,
+          "coverage80": 0.8333333333333333
+        },
+        "ensemble-adaptive": {
+          "windows": 7,
+          "mae": 12.308399065365721,
+          "rmse": 18.880426244169637,
+          "mase": 0.7211976983449222,
+          "wql": 0.28524049890056163,
+          "coverage80": 0.8095238095238094
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7316437031400624,
-        "chronos-2": 0.741044301160811
+        "chronos-2": 0.741044301160811,
+        "ensemble-equal": 0.7351539041940058,
+        "ensemble-adaptive": 0.7386488720795695
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2204,6 +3543,34 @@
           "maeRatio": 0.7133535014930695,
           "maseRatio": 0.7133535014930695,
           "wqlRatio": 0.5617710546521276,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.8571428571428571,
+          "wqlWins": 7,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 6,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "ensemble-equal": {
+          "windows": 7,
+          "maeRatio": 0.7085943631727702,
+          "maseRatio": 0.7085943631727702,
+          "wqlRatio": 0.5701750385674003,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.8571428571428571,
+          "wqlWins": 7,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 6,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "ensemble-adaptive": {
+          "windows": 7,
+          "maeRatio": 0.7112214363813929,
+          "maseRatio": 0.7112214363813929,
+          "wqlRatio": 0.563541656958629,
           "wqlWinRate": 1,
           "maeWinRate": 0.8571428571428571,
           "wqlWins": 7,
@@ -2254,11 +3621,29 @@
           "mase": 0.7792148389757895,
           "wql": 1.7913486477619143,
           "coverage80": 0.8029166666666667
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 2.1239207323194993,
+          "rmse": 2.5973195012473465,
+          "mase": 0.970733373785025,
+          "wql": 1.8202308237859441,
+          "coverage80": 0.7350000000000001
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 1.7949732175209663,
+          "rmse": 2.2359077597634562,
+          "mase": 0.8310576494049051,
+          "wql": 1.7918159868335033,
+          "coverage80": 0.7683333333333334
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 1.0435608425642684,
-        "chronos-2": 0.6789294219078119
+        "chronos-2": 0.6789294219078119,
+        "ensemble-equal": 0.8457994064342558,
+        "ensemble-adaptive": 0.7241000315447896
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2288,6 +3673,34 @@
           "maeWins": 23,
           "maeTies": 0,
           "maeLosses": 27
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 1.2057408121777777,
+          "maseRatio": 1.2057408121777777,
+          "wqlRatio": 0.8966126348618667,
+          "wqlWinRate": 0.6097560975609756,
+          "maeWinRate": 0.42,
+          "wqlWins": 25,
+          "wqlTies": 0,
+          "wqlLosses": 16,
+          "maeWins": 21,
+          "maeTies": 0,
+          "maeLosses": 29
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 1.0729747755323469,
+          "maseRatio": 1.0729747755323469,
+          "wqlRatio": 0.7549037513006751,
+          "wqlWinRate": 0.6585365853658537,
+          "maeWinRate": 0.44,
+          "wqlWins": 27,
+          "wqlTies": 0,
+          "wqlLosses": 14,
+          "maeWins": 22,
+          "maeTies": 0,
+          "maeLosses": 28
         }
       }
     },
@@ -2330,11 +3743,29 @@
           "mase": 0.5289896513919674,
           "wql": 0.23277048491770305,
           "coverage80": 0.7704166666666667
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 1.801877706994904,
+          "rmse": 2.422566732519913,
+          "mase": 0.5264741086796473,
+          "wql": 0.23190103378540708,
+          "coverage80": 0.8058333333333334
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 1.8039192564871174,
+          "rmse": 2.4257637792388054,
+          "mase": 0.52743698178275,
+          "wql": 0.23213101925996377,
+          "coverage80": 0.7837500000000002
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7558637535320054,
-        "chronos-2": 0.7545775597626018
+        "chronos-2": 0.7545775597626018,
+        "ensemble-equal": 0.7509892625693649,
+        "ensemble-adaptive": 0.7523627534015361
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2356,6 +3787,34 @@
           "maeRatio": 0.7435839558644691,
           "maseRatio": 0.7435839558644691,
           "wqlRatio": 0.5849648479686742,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.98,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 49,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.7384397590765913,
+          "maseRatio": 0.7384397590765913,
+          "wqlRatio": 0.5815041138294648,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.98,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 49,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.740966093554855,
+          "maseRatio": 0.740966093554855,
+          "wqlRatio": 0.5828789528196712,
           "wqlWinRate": 1,
           "maeWinRate": 0.98,
           "wqlWins": 50,
@@ -2406,11 +3865,29 @@
           "mase": 0.935085601072754,
           "wql": 0.9657239465895673,
           "coverage80": 0.6913333333333332
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "mae": 3.8573218767119175,
+          "rmse": 6.848338518431283,
+          "mase": 0.9244999971864583,
+          "wql": 0.908240785279765,
+          "coverage80": 0.6559999999999998
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "mae": 3.8484101802393154,
+          "rmse": 6.858379111823756,
+          "mase": 0.93075432928903,
+          "wql": 0.9456355199620052,
+          "coverage80": 0.6853333333333333
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.7270191716616856,
-        "chronos-2": 0.7357800706228445
+        "chronos-2": 0.7357800706228445,
+        "ensemble-equal": 0.7274506980326679,
+        "ensemble-adaptive": 0.7323719725243826
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2440,6 +3917,34 @@
           "maeWins": 18,
           "maeTies": 0,
           "maeLosses": 32
+        },
+        "ensemble-equal": {
+          "windows": 50,
+          "maeRatio": 0.9217111653431702,
+          "maseRatio": 0.9217111653431702,
+          "wqlRatio": 0.8512471775861865,
+          "wqlWinRate": 0.6458333333333334,
+          "maeWinRate": 0.32,
+          "wqlWins": 31,
+          "wqlTies": 0,
+          "wqlLosses": 17,
+          "maeWins": 16,
+          "maeTies": 0,
+          "maeLosses": 34
+        },
+        "ensemble-adaptive": {
+          "windows": 50,
+          "maeRatio": 0.9238826702214344,
+          "maseRatio": 0.9238826702214344,
+          "wqlRatio": 0.8568183979813719,
+          "wqlWinRate": 0.6666666666666666,
+          "maeWinRate": 0.34,
+          "wqlWins": 32,
+          "wqlTies": 0,
+          "wqlLosses": 16,
+          "maeWins": 17,
+          "maeTies": 0,
+          "maeLosses": 33
         }
       }
     },
@@ -2482,11 +3987,29 @@
           "mase": 0.32862289619898877,
           "wql": 0.016756710665852076,
           "coverage80": 0.7733333333333334
+        },
+        "ensemble-equal": {
+          "windows": 20,
+          "mae": 218.06975056966144,
+          "rmse": 332.4900204272818,
+          "mase": 0.32104003874500925,
+          "wql": 0.016720414585997073,
+          "coverage80": 0.8333333333333334
+        },
+        "ensemble-adaptive": {
+          "windows": 20,
+          "mae": 220.19865546332449,
+          "rmse": 329.8109321950118,
+          "mase": 0.3241684746805756,
+          "wql": 0.016561025776120876,
+          "coverage80": 0.7933333333333333
         }
       },
       "normalizedMase": {
         "timesfm-2.5": 0.18133550729763015,
-        "chronos-2": 0.176220500803005
+        "chronos-2": 0.176220500803005,
+        "ensemble-equal": 0.17215427488413615,
+        "ensemble-adaptive": 0.17383186507542275
       },
       "comparisonVsSeasonalNaive": {
         "timesfm-2.5": {
@@ -2508,6 +4031,34 @@
           "maeRatio": 0.17428910506828668,
           "maseRatio": 0.17428910506828668,
           "wqlRatio": 0.1382453167951904,
+          "wqlWinRate": 1,
+          "maeWinRate": 1,
+          "wqlWins": 20,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 20,
+          "maeTies": 0,
+          "maeLosses": 0
+        },
+        "ensemble-equal": {
+          "windows": 20,
+          "maeRatio": 0.16904886448633133,
+          "maseRatio": 0.16904886448633133,
+          "wqlRatio": 0.13858971476282642,
+          "wqlWinRate": 1,
+          "maeWinRate": 1,
+          "wqlWins": 20,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 20,
+          "maeTies": 0,
+          "maeLosses": 0
+        },
+        "ensemble-adaptive": {
+          "windows": 20,
+          "maeRatio": 0.17158454465127249,
+          "maseRatio": 0.17158454465127249,
+          "wqlRatio": 0.13696715944886592,
           "wqlWinRate": 1,
           "maeWinRate": 1,
           "wqlWins": 20,

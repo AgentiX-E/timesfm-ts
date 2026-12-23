@@ -66,7 +66,7 @@ The main entry point. Implements `ITimesFMModel` for testability and DI.
 ```typescript
 // Lifecycle
 model = TimesFMModel.fromPretrained({ modelPath, executionProvider });
-model.compile(forecastConfig); // returns this (chainable)
+model.compile(model.createForecastConfig({ maxContext: 512, maxHorizon: 256 })); // returns this
 result = model.forecast(horizon, inputs);
 result = model.forecastWithCovariates(params);
 model.dispose();
@@ -76,6 +76,7 @@ model.dispose();
 
 - **Private constructor + static factory**: Ensures async initialization is enforced
 - **`compile()` returns `this`**: Enables method chaining
+- **`createForecastConfig()` instance method**: Builds and validates a `ForecastConfig` against the descriptor loaded with that model (`this.modelConfig`) instead of the canonical TimesFM 2.5 defaults, so dynamic-sequence exports with non-default patch capacity are validated against their real capacity
 - **`ITimesFMModel` interface**: Enables testable separation of concerns
 - **`forecastWithCovariates()`**: Delegates statically to the built-in XReg engine in `packages/timesfm-core/src/xreg/`
 - **`fromPretrained()`**: Dynamically imports `@agentix-e/timesfm-node` when no custom engine is supplied, keeping the native runtime optional for browser/custom-engine users
@@ -304,6 +305,25 @@ publishes the release asset, and CI caches the verified file.
 **Forecaster lifecycle**: `createTimesfmForecaster({ model, seed, deterministic, roundDigits, minContextLength, minContextPerHorizon, ownsModel, defaultForecastOptions })` wraps a loaded model without owning its ONNX session by default. `forecast()` merges default/per-call options, validates, calls the model and applies deterministic rounding; `forecastBatch()` validates all series up front and executes sequentially in input order; `forecastWithCovariates()` validates against the explicit horizon or only the minimum context gate; `forecastJoint()` injects the forecaster seed when omitted; `serialize()` applies forecaster rounding defaults with wall-clock exclusion; `dispose()` marks the wrapper disposed (subsequent calls throw `ForecasterDisposedError`) and disposes the model only when `ownsModel` is true.
 
 **Lazy-load contract**: `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node` only when no `options.engine` is supplied. A missing optional package is reported as `RuntimeUnavailableError` (`ERR_RUNTIME_UNAVAILABLE`), while engine construction/load errors propagate unchanged. `TimesFMNodeEngine.load()` rejects empty/missing files with `ModelNotFoundError` before creating an ONNX session. `ERROR_CODES` and the typed hierarchy (`ModelNotCompiledError`, `ModelNotFoundError`, `RuntimeUnavailableError`, `ConfigValidationError`, `InvalidHorizonError`, `HorizonExceededError`, `InvalidContextError`, `ForecasterDisposedError`, `DownloadError`, `ProxyAuthError`, `ChecksumMismatchError`, `InferenceError`, `HierarchyValidationError`, `CovariateError`) are exported from the package root; `isTimesFMError()` also recognises cross-realm errors carrying an `ERR_*` code.
+
+### 14. Forecast Ensembling
+
+**Files**: `packages/timesfm-core/src/ensemble.ts`
+
+Statistical layer for combining probabilistic forecasts from multiple backends
+(e.g. the shipped TimesFM 2.5 and Chronos-2 ONNX models):
+
+- `normalizeEnsembleWeights()` validates finite non-negative weights with positive sum and normalizes them to 1.
+- `combineQuantileForecasts()` performs weighted quantile averaging (Vincentization) over the point path and every quantile path (q10..q90). Inputs must share horizon and quantile-path count; non-finite contributions are skipped position-by-position and finite weights renormalized, returning `NaN` only when no contributor is finite.
+- `AdaptiveEnsemble` implements the online Hedge update `w_i <- w_i * exp(-eta * loss_i)` (log-domain, max-shift stabilized) with an optional `minWeight` floor (must satisfy `0 <= minWeight < 1/count`), custom initial weights and `reset()`.
+
+`scripts/gift-eval-benchmark.mts` scores `ensemble-equal`, `ensemble-adaptive`
+and sweeps fixed weights and `(eta, minWeight)` grids over the paired GIFT-Eval
+windows (with `--forecast-cache` to persist per-window forecasts), and reports
+paired bootstrap confidence intervals. On the 940-window subset equal-weight
+blending reaches WQL **0.3219** and normalized MASE **0.6587** versus 0.3296 /
+0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); the paired bootstrap
+geometric-mean WQL ratio versus TimesFM 2.5 is 0.9726 [0.9613, 0.9850].
 
 ---
 

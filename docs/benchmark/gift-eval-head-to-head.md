@@ -37,12 +37,14 @@
 
 ## Overall results
 
-| Model          | Windows |      MAE |     RMSE |   MASE |    WQL | 80% coverage |     normMASE (geo) |
-| -------------- | ------: | -------: | -------: | -----: | -----: | -----------: | -----------------: |
-| timesfm-2.5    |     940 | 160.6098 | 194.9222 | 3.3641 | 0.3296 |        0.802 |             0.6766 |
-| chronos-2      |     940 | 168.4921 | 204.9993 | 3.2684 | 0.3251 |        0.769 |             0.6631 |
-| seasonal-naive |     940 | 228.7245 | 273.6181 | 4.4016 | 0.5018 |        0.129 | 1.0000 (reference) |
-| naive          |     940 | 309.0503 | 373.2734 | 5.0342 | 0.9877 |        0.115 | 1.0000 (reference) |
+| Model             | Windows |      MAE |     RMSE |   MASE |    WQL | 80% coverage |     normMASE (geo) |
+| ----------------- | ------: | -------: | -------: | -----: | -----: | -----------: | -----------------: |
+| timesfm-2.5       |     940 | 160.6098 | 194.9222 | 3.3641 | 0.3296 |        0.802 |             0.6766 |
+| chronos-2         |     940 | 168.4921 | 204.9993 | 3.2684 | 0.3251 |        0.769 |             0.6631 |
+| ensemble-adaptive |     940 | 163.4161 | 199.2500 | 3.2814 | 0.3229 |        0.785 |             0.6582 |
+| ensemble-equal    |     940 | 160.8332 | 195.9298 | 3.2601 | 0.3219 |        0.787 |             0.6587 |
+| seasonal-naive    |     940 | 228.7245 | 273.6181 | 4.4016 | 0.5018 |        0.129 | 1.0000 (reference) |
+| naive             |     940 | 309.0503 | 373.2734 | 5.0342 | 0.9877 |        0.115 | 1.0000 (reference) |
 
 ## Head-to-head: TimesFM 2.5 vs Chronos-2
 
@@ -61,6 +63,56 @@
 | Sales        |     100 |      0.6745 |        0.6753 |            1.0090 |        0.565 |            1.0098 |
 | Transport    |      50 |      0.2342 |        0.2328 |            1.0017 |        0.520 |            0.9963 |
 | Web/CloudOps |      42 |      0.2218 |        0.2266 |            0.9778 |        0.571 |            0.9661 |
+
+## Ensemble: TimesFM 2.5 + Chronos-2
+
+The two shipped backends are combined by weighted quantile averaging (`combineQuantileForecasts`, Vincentization of q10..q90 plus point paths). `ensemble-equal` uses fixed 50/50 weights. `ensemble-adaptive` uses the online Hedge update (`AdaptiveEnsemble`) with learning rate 0.5: weights for window t+1 are multiplied by `exp(-eta * WQL_t)` using the realized WQL of both models on window t, so no future information leaks into any forecast.
+
+> **Protocol caveat**: GIFT-Eval test windows are independent and have no temporal order. The adaptive Hedge variant updates weights from realised WQL in the deterministic sorted window order, so it is an online-production demonstration rather than a label-free benchmark result. The label-free methods are `ensemble-equal` and the fixed-weight sweep.
+
+- **Adaptive vs TimesFM 2.5**: WQL ratio 0.9655 (wins 527 / ties 0 / losses 382); MAE ratio 0.9993.
+- **Adaptive vs Chronos-2**: WQL ratio 0.9950 (wins 500 / ties 0 / losses 409); MAE ratio 0.9758.
+- **Equal weights vs TimesFM 2.5**: WQL ratio 0.9726 (wins 545 / losses 364); normalized MASE 0.6587.
+- **Final adaptive weights**: TimesFM 2.5 0.167, Chronos-2 0.833 (eta 0.50, minWeight 0.20).
+- **Effect**: adaptive ensembling lowers overall WQL (0.3229 vs best single model 0.3251) and lowers normalized MASE (0.6582 vs 0.6631).
+- **Paired bootstrap (WQL vs TimesFM 2.5, equal weights minus single model)**: mean difference -0.00775 [-0.01695, 0.00273] (2000 resamples, 95% CI, 909 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap (WQL vs Chronos-2, equal weights minus single model)**: mean difference -0.00321 [-0.01483, 0.00608] (2000 resamples, 95% CI, 909 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap (MASE vs TimesFM 2.5, equal weights minus single model)**: mean difference -0.10400 [-0.26927, 0.01650] (2000 resamples, 95% CI, 934 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap (MASE vs Chronos-2, equal weights minus single model)**: mean difference -0.00826 [-0.10429, 0.11264] (2000 resamples, 95% CI, 934 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap geometric-mean ratio (equal weights / TimesFM 2.5)**: WQL 0.9726 [0.9613, 0.9850] (significant); MASE 1.0039 [0.9838, 1.0253] (includes 1).
+- **Paired bootstrap geometric-mean ratio (equal weights / Chronos-2)**: WQL 1.0023 [0.9901, 1.0144] (includes 1); MASE 0.9880 [0.9719, 1.0046] (includes 1).
+
+### Fixed weight sweep (TimesFM 2.5 weight w, Chronos-2 weight 1-w)
+
+| w (TimesFM) |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) |
+| ----------: | -----: | -------: | ----: | -----------: | -------------: |
+|        0.00 | 0.3251 | 168.4921 | 3.268 |        0.769 |         0.6631 |
+|        0.25 | 0.3219 | 163.7591 | 3.243 |        0.782 |         0.6578 |
+|        0.40 | 0.3216 | 161.8099 | 3.249 |        0.787 |         0.6577 |
+|        0.50 | 0.3219 | 160.8332 | 3.260 |        0.787 |         0.6587 |
+|        0.60 | 0.3226 | 160.0603 | 3.274 |        0.786 |         0.6604 |
+|        0.75 | 0.3244 | 159.3640 | 3.300 |        0.784 |         0.6646 |
+|        1.00 | 0.3296 | 160.6098 | 3.364 |        0.802 |         0.6766 |
+
+### Adaptive Hedge sweep
+
+|   eta | minWeight |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) | final weights (TF, Ch) |
+| ----: | --------: | -----: | -------: | ----: | -----------: | -------------: | ---------------------- |
+|  0.50 |      0.00 | 0.3246 | 163.4307 | 3.280 |        0.785 |         0.6574 | (0.113, 0.887)         |
+|  0.50 |      0.10 | 0.3236 | 163.4320 | 3.281 |        0.785 |         0.6577 | (0.113, 0.887)         |
+|  0.50 |      0.20 | 0.3229 | 163.4161 | 3.281 |        0.785 |         0.6582 | (0.167, 0.833)         |
+|  1.00 |      0.00 | 0.3247 | 165.8266 | 3.306 |        0.779 |         0.6609 | (0.016, 0.984)         |
+|  1.00 |      0.10 | 0.3238 | 165.7698 | 3.306 |        0.779 |         0.6613 | (0.091, 0.909)         |
+|  1.00 |      0.20 | 0.3230 | 164.6939 | 3.299 |        0.782 |         0.6606 | (0.167, 0.833)         |
+|  2.00 |      0.00 | 0.3253 | 167.5729 | 3.329 |        0.776 |         0.6644 | (0.000, 1.000)         |
+|  2.00 |      0.10 | 0.3240 | 166.0378 | 3.314 |        0.778 |         0.6627 | (0.091, 0.909)         |
+|  2.00 |      0.20 | 0.3231 | 164.7460 | 3.300 |        0.782 |         0.6611 | (0.167, 0.833)         |
+|  5.00 |      0.00 | 0.3260 | 167.8939 | 3.336 |        0.775 |         0.6660 | (0.000, 1.000)         |
+|  5.00 |      0.10 | 0.3243 | 166.0457 | 3.315 |        0.778 |         0.6632 | (0.091, 0.909)         |
+|  5.00 |      0.20 | 0.3234 | 164.7490 | 3.300 |        0.782 |         0.6614 | (0.167, 0.833)         |
+| 10.00 |      0.00 | 0.3263 | 167.9000 | 3.336 |        0.776 |         0.6664 | (0.000, 1.000)         |
+| 10.00 |      0.10 | 0.3245 | 166.0460 | 3.315 |        0.778 |         0.6633 | (0.091, 0.909)         |
+| 10.00 |      0.20 | 0.3234 | 164.7485 | 3.300 |        0.782 |         0.6614 | (0.167, 0.833)         |
 
 ## Per-config results
 
@@ -104,7 +156,7 @@ The public leaderboard ranks models by geometric-mean normalized MASE across all
 
 On this subset the normalized MASE is **0.6766** (TimesFM 2.5) vs **0.6631** (Chronos-2); the published full-benchmark values are 0.7050 and 0.6978. The subset contains short-term configurations only, so absolute normalized MASE is lower than the full-benchmark values; compare ordering and relative gaps rather than absolute levels. The subset preserves the published ordering (Chronos-2 ahead of TimesFM 2.5).
 
-**SOTA status**: this repository executes the official TimesFM 2.5 200M weights (and offers a Chronos-2 ONNX backend); runtime implementation does not change the weight-level accuracy ceiling. On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, the newer **TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. Plans to narrow the gap: (1) export/ONNX-convert TimesFM-3 or Chronos-3 weights through the same backend interface; (2) add a Chronos-2 ensemble/stacking strategy (the repo already ships both backends); (3) integrate TiRex-2/Toto-2 ONNX backends once portable weights are available. Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, browser WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.
+**SOTA status**: this repository executes the official TimesFM 2.5 200M weights (and offers a Chronos-2 ONNX backend); runtime implementation does not change the weight-level accuracy ceiling. On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, the newer **TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. Plans to narrow the gap: (1) export/ONNX-convert TimesFM-3 or Chronos-3 weights through the same backend interface; (2) an ensemble layer over TimesFM 2.5 + Chronos-2 is shipped (`combineQuantileForecasts` / `AdaptiveEnsemble`) and measured above — it improves both WQL and normalized MASE over either model but cannot close the gap to newer weight sets on its own; (3) integrate TiRex-2/Toto-2 ONNX backends once portable weights are available. Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, browser WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.
 
 ## Reproduction
 

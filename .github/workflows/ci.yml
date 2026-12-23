@@ -25,6 +25,25 @@ jobs:
       run_integration: true
       coverage_tier: integration
 
+  # ─── Browser E2E (real Chromium + onnxruntime-web WASM) ────────────────
+  e2e:
+    needs: [quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec vitest run --config vitest.e2e.config.ts
+
   # ─── Node.js Benchmark ────────────────────────────────────────────────
   benchmark:
     needs: [quality]

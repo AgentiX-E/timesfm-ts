@@ -269,12 +269,11 @@ Compile forecast configuration. Must be called before `forecast()`.
 ```typescript
 import { createForecastConfig } from '@agentix-e/timesfm-core';
 
-model.compile(
-  createForecastConfig({
-    maxContext: 512,
-    maxHorizon: 256,
-  }),
-);
+// Recommended: validate against the descriptor loaded with this model
+model.compile(model.createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+
+// Equivalent when the model uses the canonical descriptor
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }, model.modelConfig));
 ```
 
 #### `forecast(horizon, inputs)`
@@ -747,6 +746,39 @@ console.log(summary.wql, comparison.wqlRatio, seasonalityFromFreq(window.frequen
 - **Paired comparison**: `compareGiftEvalScores` pairs windows by position and
   reports geometric-mean ratios plus win/tie/loss counts for WQL and MAE.
 - **Benchmark CLI**: `pnpm benchmark:gift-eval -- --data <subset.jsonl> --timesfm-model <onnx> --chronos-model <onnx>` runs the deterministic subset created by `python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>` (21 short-term configs, 940 windows) and writes `docs/benchmark/gift-eval-head-to-head.{json,md}`. See `docs/benchmark/GIFT-EVAL.md` for the protocol, measured results and the gap to the public leaderboard.
+
+### 3.12 Forecast Ensembling
+
+Combine probabilistic forecasts from multiple backends (for example the shipped
+TimesFM 2.5 and Chronos-2 ONNX models) on the same horizon:
+
+```typescript
+import {
+  combineQuantileForecasts,
+  AdaptiveEnsemble,
+  type EnsembleForecastLike,
+} from '@agentix-e/timesfm-core';
+
+const timesfm = await model.forecast(24, [history]);
+const chronos = await chronosForecaster.forecast({ targets: [history], horizon: 24 });
+
+const components: EnsembleForecastLike[] = [
+  { point: timesfm.pointForecast[0]!, quantiles: timesfm.quantileForecast[0]!.slice(1) },
+  { point: chronos.pointForecast[0]!, quantiles: chronos.quantileForecast[0]!.slice(1) },
+];
+
+// Label-free weighted quantile averaging (Vincentization)
+const blended = combineQuantileForecasts(components, [0.5, 0.5]);
+
+// Optional online weights from realised per-window losses (causal feedback)
+const adaptive = new AdaptiveEnsemble(2, { learningRate: 0.5, minWeight: 0.2 });
+const nextForecast = combineQuantileForecasts(components, adaptive.weights);
+adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
+```
+
+- `combineQuantileForecasts` blends the point path and all nine quantile paths with normalized weights; non-finite values are handled position-by-position with finite-weight renormalization.
+- `AdaptiveEnsemble` implements the Hedge update `w_i <- w_i * exp(-eta * loss_i)` with an optional `minWeight` floor (`0 <= minWeight < 1/count`), initial weights and `reset()`.
+- On the 940-window GIFT-Eval subset, equal-weight blending reaches WQL **0.3219** and normalized MASE **0.6587** versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); full sweeps and paired bootstrap intervals are in `docs/benchmark/gift-eval-head-to-head.md`.
 
 ---
 

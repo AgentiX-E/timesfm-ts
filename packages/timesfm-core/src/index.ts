@@ -269,4 +269,16 @@ export type {
 
 // ---- Benchmark adapters and evaluation protocols (fev-bench, GIFT-Eval, ProbTS) ----
 
+// ---- Forecast Ensembling ----
+export {
+  AdaptiveEnsemble,
+  combineQuantileForecasts,
+  normalizeEnsembleWeights,
+} from './ensemble.js';
+export type {
+  AdaptiveEnsembleOptions,
+  EnsembleForecast,
+  EnsembleForecastLike,
+} from './ensemble.js';
+
 export * from './benchmarks/index.js';

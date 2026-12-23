@@ -70,6 +70,15 @@ describe('TimesFMModel (with real TimesFM 2.5 200M)', () => {
     model.compile(createForecastConfig({ maxContext: 128, maxHorizon: 64 }));
   });
 
+  it('builds forecast configs validated against the loaded descriptor', () => {
+    const config = model.createForecastConfig({ maxContext: 256, maxHorizon: 128 });
+    expect(config.maxContext).toBe(256);
+    expect(config.maxHorizon).toBe(128);
+    const defaults = model.createForecastConfig();
+    expect(defaults.maxContext).toBeGreaterThan(0);
+    expect(defaults.maxHorizon).toBeGreaterThan(0);
+  });
+
   it('throws if forecast called before compile', async () => {
     const m = await TimesFMModel.fromPretrained({ modelPath: MODEL_PATH });
     await expect(m.forecast(24, [new Float32Array([1])])).rejects.toThrow('not compiled');
