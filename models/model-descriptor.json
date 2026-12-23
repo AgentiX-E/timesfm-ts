@@ -4,7 +4,7 @@
     "version": "2.5",
     "variant": "200m",
     "hf_revision": "1d952420fba8",
-    "exported_at": "2026-12-17T14:49:25Z"
+    "exported_at": "2026-12-23T05:00:33Z"
   },
   "onnx": {
     "input_name": "inputs",
@@ -37,8 +37,8 @@
     },
     "dynamic_sequence": true,
     "opset": 18,
-    "sha256": "782261a823789c6df587920370f15d8a29a1d0d9d443d110056cf8bb5cebe0ac",
-    "size_bytes": 928192313
+    "sha256": "d9726f52751105ef865fd620dd6a1fa7cf641eb9acf62f2dd0d03f145766287e",
+    "size_bytes": 928507482
   },
   "architecture": {
     "input_patch_len": 32,

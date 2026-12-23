@@ -205,7 +205,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   commit-descriptor:
-    needs: release
+    needs: [check, release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -244,6 +244,13 @@ jobs:
 
           # Push the branch
           git push origin "${BRANCH_NAME}"
+
+          # Ensure the label exists before attaching it to the PR
+          if ! gh label view "model-update" &>/dev/null; then
+            gh label create "model-update" \
+              --color 0e8a16 \
+              --description "Automated model descriptor update"
+          fi
 
           # Create a PR using gh CLI
           gh pr create \
