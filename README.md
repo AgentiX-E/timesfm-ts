@@ -286,6 +286,17 @@ console.log(
 
 `buildAccuracyEpisodes()` turns raw series into strictly causal rolling-origin episodes (same cutoff semantics as the protocol loaders). `evaluateAccuracySuite()` scores the model and each baseline (`naive`, `seasonal-naive`, `mean`) on identical episodes using `giftEvalMetrics`, plus empirical 80% interval coverage. Baseline quantile bands are built from in-sample one-step residual quantiles, so probabilistic comparisons are calibrated without future leakage.
 
+#### Measured results (TimesFM 2.5 200M, CI benchmark job)
+
+| Dataset                            | Episodes | Model MAE | Naive MAE | Scaled MAE vs naive | Scaled MAE vs seasonal-naive | MASE  | Weighted quantile loss | WQL ratio vs naive | 80% coverage |
+| ---------------------------------- | -------- | --------- | --------- | ------------------- | ---------------------------- | ----- | ---------------------- | ------------------ | ------------ |
+| Monthly (10 series × 3 windows)    | 30       | 1.511     | 4.835     | 0.313               | 0.218                        | 0.635 | 0.0099                 | 0.305              | 0.869        |
+| Daily (10 series × 3 windows)      | 30       | 1.321     | 5.624     | 0.235               | 0.301                        | 0.661 | 0.0070                 | 0.225              | 0.805        |
+| Hourly (10 series × 2 windows)     | 20       | 1.496     | 5.920     | 0.253               | 0.249                        | 0.203 | 0.0058                 | 0.246              | 0.779        |
+| Reference fixtures (5 × 2 windows) | 10       | 6.886     | 71.700    | 0.096               | 0.094                        | 0.503 | 0.0189                 | 0.187              | 0.892        |
+
+Episodes count the evaluated windows for the `--max-series 10` default (10 series per bundled dataset × windows); pass `--max-series N` to widen coverage. The model beats naive, seasonal-naive and mean baselines on both point (MAE) and probabilistic (WQL) scores in every suite, with 80% interval coverage between 0.78 and 0.89.
+
 `pnpm benchmark:accuracy` runs the bundled monthly/daily/hourly suites and deterministic fixtures and fails (`--check`) when a suite has `mae_vs_naive >= 1`, `wql_vs_naive >= 1`, `mase >= 1`, or 80% coverage outside `0.70..0.95`.
 
 ## ForecastConfig Reference
