@@ -123,11 +123,11 @@ jobs:
       - name: Run integration tests
         run: pnpm test
         env:
-          TIMESFM_TEST_MODEL: models/timesfm-2.5.onnx
+          TIMESFM_TEST_MODEL: ${{ github.workspace }}/models/timesfm-2.5.onnx
       - name: Run benchmark
         run: pnpm run benchmark
         env:
-          TIMESFM_MODEL_PATH: models/timesfm-2.5.onnx
+          TIMESFM_MODEL_PATH: ${{ github.workspace }}/models/timesfm-2.5.onnx
 
   release:
     needs: [check, validate]

@@ -39,6 +39,7 @@
     "release": "node scripts/pipeline.js && gh release create v$(node -p \"require('./package.json').version\") models/timesfm-2.5.onnx --title \"TimesFM 2.5 200M ONNX\" --notes \"Pre-exported TimesFM 2.5 200M ONNX model for timesfm-ts.\"",
     "prepare": "husky",
     "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts",
+    "benchmark:accuracy": "tsx scripts/accuracy-benchmark.mts",
     "download:chronos2-model": "tsx scripts/download-chronos2-model.mts",
     "verify:release": "node scripts/publish-packages.mjs --dry-run"
   },

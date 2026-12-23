@@ -231,12 +231,13 @@ forecaster and models the dependence of its residuals:
 
 **Files**: `packages/timesfm-core/src/benchmarks/*` (`@agentix-e/timesfm-core/benchmarks`)
 
-| File         | Responsibility                                                                                                             |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `types.ts`   | `CanonicalEpisode`, task/window configs, protocol metric result types                                                      |
-| `loaders.ts` | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `parseExportRecords`, `resolveCutoffs`, `validateEpisode` |
-| `metrics.ts` | `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, GIFT CSV formatting                               |
-| `runner.ts`  | `evaluateEpisode`, `evaluateSuite`, `SUMMARY_EXTRACTORS`                                                                   |
+| File          | Responsibility                                                                                                                                                         |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `types.ts`    | `CanonicalEpisode`, task/window configs, protocol metric result types                                                                                                  |
+| `loaders.ts`  | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `parseExportRecords`, `resolveCutoffs`, `validateEpisode`                                             |
+| `metrics.ts`  | `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, GIFT CSV formatting                                                                           |
+| `runner.ts`   | `evaluateEpisode`, `evaluateSuite`, `SUMMARY_EXTRACTORS`                                                                                                               |
+| `accuracy.ts` | `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `evaluateAccuracySuite` — rolling-origin accuracy suite with naive/seasonal-naive/mean baselines |
 
 Episode windows are strictly causal: `history` precedes each cutoff and
 `future` holds held-out observations. The runner calibrates the dependence
@@ -245,6 +246,8 @@ joint samples over the full history, scores them with joint proper scoring
 rules and the benchmark-specific marginal metrics, and optionally aggregates
 variates with custom weights. Suite results include deterministic bootstrap
 confidence intervals per metric.
+
+`accuracy.ts` adds a univariate rolling-origin suite for accuracy regression gating. It builds episodes from raw series with the same cutoff rules (`resolveCutoffs`), scores the model and classical baselines (`naive`, `seasonal-naive`, `mean`) with `giftEvalMetrics` on identical windows, and reports per-method means plus model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …) and empirical 80% interval coverage. Baseline quantile paths are the baseline point forecast plus empirical quantiles of its in-sample one-step residuals; no future values are used. `scripts/accuracy-benchmark.mts` runs the bundled monthly/daily/hourly suites and deterministic fixtures in CI with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, coverage `0.70..0.95`).
 
 ### 12. Chronos-2 Backend and Model Downloader
 

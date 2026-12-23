@@ -635,6 +635,32 @@ All errors extend `TimesFMError` and expose a stable `code`; `isTimesFMError(err
 | `CovariateError`                   | `ERR_COVARIATE`                          |
 | `ForecasterDisposedError`          | `ERR_FORECASTER_DISPOSED`                |
 
+### 3.10 Rolling-Origin Accuracy Suite
+
+`evaluateAccuracySuite()` (also available from `@agentix-e/timesfm-core/benchmarks`) scores a model and classical baselines on shared strictly-causal rolling-origin episodes using the GIFT-Eval metric definitions.
+
+```typescript
+import { evaluateAccuracySuite } from '@agentix-e/timesfm-core';
+
+const summary = await evaluateAccuracySuite([{ id: 'sales', series: history }], model, {
+  horizon: 14,
+  frequency: 'D',
+  seasonality: 7,
+  maxWindows: 3,
+  max_context_length: 512,
+});
+console.log(summary.methods.model.mase); // seasonal-naive scaled MAE
+console.log(summary.ratios.mae_vs_naive); // < 1 means better than naive
+console.log(summary.methods.model.coverage80); // empirical 80% interval coverage
+```
+
+- `buildAccuracyEpisodes()` generates cutoffs with the same semantics as the protocol loaders (`window_step_size`, `min_context_length`, `max_context_length`, optional `maxWindows`).
+- Baselines: `naive` (last value), `seasonal-naive` (last season's value) and `mean` (in-sample mean). Quantile paths for baselines are the baseline point plus empirical quantiles of one-step in-sample residuals, so MASE/WQL/coverage are evaluated without future leakage.
+- `scoreAccuracyForecast()` returns `mae`, `rmse`, `mase`, `wql` and `coverage80` for one episode; `evaluateAccuracySuite()` aggregates means per method and computes model/baseline ratios.
+- CLI benchmark: `pnpm benchmark:accuracy` (or `tsx scripts/accuracy-benchmark.mts --json accuracy-report.json --md accuracy-report.md --check`) evaluates bundled monthly/daily/hourly datasets and deterministic fixtures. The `--check` gate requires `mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1` and 80% coverage within `0.70..0.95` for every suite.
+
+---
+
 ## 4. CLI Tools
 
 ### Downloading Models

@@ -32,10 +32,12 @@ const RELATIVE_SEARCH_PATHS = [
  * @returns The absolute path to the ONNX model, or `null` if not found.
  */
 export function getTestModelPath(): string | null {
-  // 1. Explicit env var
+  // 1. Explicit env var (normalised to an absolute path so callers may build
+  //    symlinks or sibling files from it regardless of the working directory)
   const envPath = process.env.TIMESFM_TEST_MODEL;
   if (envPath) {
-    if (fs.existsSync(envPath)) return envPath;
+    const resolved = path.resolve(envPath);
+    if (fs.existsSync(resolved)) return resolved;
     console.warn(`[test helpers] TIMESFM_TEST_MODEL is set but file not found: ${envPath}`);
     return null;
   }
@@ -44,7 +46,7 @@ export function getTestModelPath(): string | null {
   const envDir = process.env.TIMESFM_TEST_MODEL_DIR;
   if (envDir) {
     for (const name of MODEL_FILENAMES) {
-      const candidate = path.join(envDir, name);
+      const candidate = path.resolve(envDir, name);
       if (fs.existsSync(candidate)) return candidate;
     }
   }

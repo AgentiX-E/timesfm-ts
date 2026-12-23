@@ -7,7 +7,7 @@ import type { DependenceFitOptions } from '../multivariate/types.js';
 import type { CovariateForecastOutput, CovariateForecastParams, ForecastOutput } from '../types.js';
 
 /** Benchmark a canonical episode originates from. */
-export type BenchmarkFormat = 'fev-bench' | 'gift-eval' | 'probts';
+export type BenchmarkFormat = 'fev-bench' | 'gift-eval' | 'probts' | 'rolling-origin';
 
 /** Known-future covariate aligned with an episode's variates. */
 export interface EpisodeCovariate {

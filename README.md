@@ -38,7 +38,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
 - **Host integration** — lazy optional runtime loading, explicit forecast validation, ordered batch API, lifecycle-managed forecaster and stable error codes
-- **Verified accuracy** — Scaled MAE < 1.0 (better than naive baseline), see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/)
+- **Verified accuracy** — rolling-origin evaluation (GIFT-Eval metrics: MASE, weighted quantile loss, 80% coverage) against naive, seasonal-naive and mean baselines, gated in CI; see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/)
 
 ## Packages
 
@@ -264,6 +264,29 @@ const suite = await evaluateSuite(episodes, forecaster, {
 ```
 
 Loaders for GIFT-Eval (`loadGiftEvalEpisodes`) and ProbTS (`loadProbtsEpisodes`) share the same `CanonicalEpisode` contract. Metrics follow the upstream definitions (`fevMetrics`, `giftEvalMetrics` with official 15-column CSV rows, `probtsCombinedMetrics` with `-Sum` variants), alongside joint Energy/Variogram scores and 80/90% coverage.
+
+### Rolling-origin accuracy suite
+
+```typescript
+import { evaluateAccuracySuite } from '@agentix-e/timesfm-core'; // or '@agentix-e/timesfm-core/benchmarks'
+
+const summary = await evaluateAccuracySuite([{ id: 'sales', series: history }], model, {
+  horizon: 14,
+  frequency: 'D',
+  seasonality: 7,
+  maxWindows: 3,
+  max_context_length: 512,
+});
+console.log(
+  summary.methods.model.mase,
+  summary.ratios.mae_vs_naive,
+  summary.methods.model.coverage80,
+);
+```
+
+`buildAccuracyEpisodes()` turns raw series into strictly causal rolling-origin episodes (same cutoff semantics as the protocol loaders). `evaluateAccuracySuite()` scores the model and each baseline (`naive`, `seasonal-naive`, `mean`) on identical episodes using `giftEvalMetrics`, plus empirical 80% interval coverage. Baseline quantile bands are built from in-sample one-step residual quantiles, so probabilistic comparisons are calibrated without future leakage.
+
+`pnpm benchmark:accuracy` runs the bundled monthly/daily/hourly suites and deterministic fixtures and fails (`--check`) when a suite has `mae_vs_naive >= 1`, `wql_vs_naive >= 1`, `mase >= 1`, or 80% coverage outside `0.70..0.95`.
 
 ## ForecastConfig Reference
 

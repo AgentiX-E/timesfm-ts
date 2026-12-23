@@ -74,6 +74,15 @@ jobs:
       - name: Accuracy Gate
         run: node scripts/ci-benchmark-check.js --verbose
 
+      - name: Rolling-origin accuracy benchmark
+        run: |
+          pnpm exec tsx scripts/accuracy-benchmark.mts \
+            --json accuracy-report.json \
+            --md accuracy-report.md \
+            --check
+        env:
+          TIMESFM_MODEL_PATH: models/timesfm-2.5.onnx
+
       - name: Multivariate dependence benchmark
         run: |
           pnpm exec tsx scripts/multivariate-benchmark.mts \
@@ -110,6 +119,8 @@ jobs:
             benchmark-report.json
             benchmark-report.md
             benchmark-report.html
+            accuracy-report.json
+            accuracy-report.md
             multivariate-benchmark-report.json
             multivariate-benchmark-report.md
           retention-days: 7

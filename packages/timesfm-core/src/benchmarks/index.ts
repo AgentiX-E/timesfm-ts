@@ -31,6 +31,25 @@ export {
   validateEpisode,
 } from './loaders.js';
 export { evaluateEpisode, evaluateSuite, SUMMARY_EXTRACTORS } from './runner.js';
+export {
+  ACCURACY_BASELINES,
+  baselineForecast,
+  buildAccuracyEpisodes,
+  evaluateAccuracySuite,
+  scoreAccuracyForecast,
+  toAccuracyForecastValues,
+} from './accuracy.js';
+export type {
+  AccuracyBaseline,
+  AccuracyForecaster,
+  AccuracyMethodSummary,
+  AccuracyRatios,
+  AccuracyRow,
+  AccuracyScores,
+  AccuracySeries,
+  AccuracySuiteOptions,
+  AccuracySuiteSummary,
+} from './accuracy.js';
 export type {
   BenchmarkFormat,
   BootstrapInterval,

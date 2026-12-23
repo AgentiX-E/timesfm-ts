@@ -670,7 +670,7 @@ describe('TimesFMModel — contract and fallback coverage (real model)', () => {
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'timesfm-zero-size-'));
     const linkedModel = path.join(tmpDir, 'timesfm-2.5.onnx');
-    fs.symlinkSync(MODEL_PATH, linkedModel);
+    fs.symlinkSync(path.resolve(MODEL_PATH), linkedModel);
     fs.writeFileSync(path.join(tmpDir, 'model-descriptor.json'), JSON.stringify(descriptor));
 
     let zeroSizeModel: TimesFMModel | null = null;
