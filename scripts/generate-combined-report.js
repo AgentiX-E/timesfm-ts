@@ -7,6 +7,7 @@
  *   node scripts/generate-combined-report.js \
  *     --node benchmark-report.json \
  *     --web web-benchmark-report.json \
+ *     [--accuracy accuracy-report.json] \
  *     --out docs/benchmark/index.html
  */
 
@@ -21,6 +22,7 @@ function getArg(flag) {
 
 const nodePath = getArg('--node');
 const webPath = getArg('--web');
+const accuracyPath = getArg('--accuracy');
 const outPath = getArg('--out');
 
 if (!nodePath || !webPath || !outPath) {
@@ -30,6 +32,10 @@ if (!nodePath || !webPath || !outPath) {
 
 const nodeData = JSON.parse(fs.readFileSync(nodePath, 'utf-8'));
 const webData = JSON.parse(fs.readFileSync(webPath, 'utf-8'));
+const accuracyData =
+  accuracyPath && fs.existsSync(accuracyPath)
+    ? JSON.parse(fs.readFileSync(accuracyPath, 'utf-8'))
+    : null;
 
 const esc = (s) =>
   String(s)
@@ -146,6 +152,43 @@ if (nodeData.accuracy) {
         <tr><td>Scaled MAE vs Naive</td><td>${a.scaled_mae} ${a.better_than_naive ? '<span class="pass">✅ Better</span>' : '<span class="fail">⚠️</span>'}</td></tr>
         <tr><td>Improvement vs Naive</td><td><strong>${a.improvement_vs_naive_pct}%</strong></td></tr>
         <tr><td>Improvement vs Const Mean</td><td><strong>${a.improvement_vs_const_pct}%</strong></td></tr>
+      </tbody>
+    </table>`;
+}
+
+// ── Rolling-origin accuracy section ───────────────────────────────────────────
+let rollingAccuracySection = '';
+if (accuracyData && Array.isArray(accuracyData.suites) && accuracyData.suites.length > 0) {
+  const fmt = (v, digits = 4) =>
+    typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : 'NaN';
+  const rows = accuracyData.suites
+    .map((suite) => {
+      const m = suite.methods?.model || {};
+      const naive = suite.methods?.naive || {};
+      const ratios = suite.ratios || {};
+      return `<tr>
+        <td>${esc(suite.name)}</td>
+        <td>${esc(suite.episodes)}</td>
+        <td>${fmt(m.mae)}</td>
+        <td>${fmt(naive.mae)}</td>
+        <td>${fmt(ratios.mae_vs_naive)}</td>
+        <td>${fmt(m.mase)}</td>
+        <td>${fmt(m.wql)}</td>
+        <td>${fmt(ratios.wql_vs_naive)}</td>
+        <td>${fmt(m.coverage80, 3)}</td>
+      </tr>`;
+    })
+    .join('\n        ');
+  rollingAccuracySection = `
+    <h2>📈 Rolling-Origin Accuracy</h2>
+    <p class="meta">Strictly causal windows · GIFT-Eval metrics · baselines use empirical in-sample residual quantiles · model: ${esc(accuracyData.model || 'timesfm-2.5')}</p>
+    <table>
+      <thead><tr>
+        <th>Dataset</th><th>Episodes</th><th>Model MAE</th><th>Naive MAE</th>
+        <th>Scaled MAE (naive)</th><th>MASE</th><th>WQL</th><th>WQL ratio (naive)</th><th>80% coverage</th>
+      </tr></thead>
+      <tbody>
+        ${rows}
       </tbody>
     </table>`;
 }
@@ -313,6 +356,7 @@ const html = `<!DOCTYPE html>
   </div>
 
   ${accuracySection}
+  ${rollingAccuracySection}
 
   <h2>💾 Memory Footprint (Node.js)</h2>
   <table>

@@ -249,6 +249,7 @@ jobs:
             node scripts/generate-combined-report.js \
               --node docs/benchmark/benchmark-report.json \
               --web docs/web-benchmark/web-benchmark-report.json \
+              --accuracy docs/benchmark/accuracy-report.json \
               --out docs/benchmark/index.html
             echo "[deploy-pages] Combined benchmark report generated"
           else
