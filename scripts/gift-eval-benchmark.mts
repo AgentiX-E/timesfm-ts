@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * GIFT-Eval subset benchmark — head-to-head TimesFM 2.5, Chronos-2 and
- * Chronos-3 Tiny ONNX under a single protocol, with classical baselines for
+ * Chronos-3 (Tiny/Mini/Small) ONNX under a single protocol, with classical baselines for
  * normalization and label-free ensemble combinations.
  *
  * Protocol
@@ -190,6 +190,15 @@ const configFilter = values.configs
     )
   : null;
 
+const chronos3Name = (() => {
+  const configured =
+    values['chronos3-model'] ?? process.env.TIMESFM_CHRONOS3_MODEL_PATH ?? 'chronos-3-tiny.onnx';
+  return path.basename(configured, path.extname(configured)) || 'chronos-3-tiny';
+})();
+const chronos3Label = `Chronos-3 ${
+  chronos3Name.replace(/^chronos-3-?/, '').replace(/^./, (c) => c.toUpperCase()) || 'Tiny'
+}`;
+
 function resolveFirstExisting(candidates: string[], label: string): string {
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
@@ -352,10 +361,10 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
   };
 }
 
-async function createChronos3Runner(modelPath: string): Promise<ModelRunner> {
+async function createChronos3Runner(modelPath: string, name: string): Promise<ModelRunner> {
   const forecaster = await createChronos3Forecaster(modelPath, { maxContext });
   return {
-    name: 'chronos-3-tiny',
+    name,
     async forecast(_window, context, horizon) {
       const out = await forecaster.forecast({ targets: [context], horizon });
       const pointRow = out.pointForecast[0]!;
@@ -477,11 +486,11 @@ async function main(): Promise<void> {
   // one model never shifts the alignment of paired comparisons.
   const baselineNames = ['naive', 'seasonal-naive'];
   const scoresByModel = new Map<string, Map<number, GiftEvalWindowScores>>();
-  for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2', 'chronos-3-tiny']) {
+  for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2', chronos3Name]) {
     scoresByModel.set(name, new Map());
   }
   const forecastsByModel = new Map<string, Map<number, GiftEvalForecast>>();
-  for (const name of ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny']) {
+  for (const name of ['timesfm-2.5', 'chronos-2', chronos3Name]) {
     forecastsByModel.set(name, new Map());
   }
   const indicesByConfig = new Map<string, number[]>();
@@ -593,7 +602,7 @@ async function main(): Promise<void> {
   const kindModelName: Record<'timesfm' | 'chronos2' | 'chronos3', string> = {
     timesfm: 'timesfm-2.5',
     chronos2: 'chronos-2',
-    chronos3: 'chronos-3-tiny',
+    chronos3: chronos3Name,
   };
   const pendingKinds = runnerNames.filter((kind) => !loadedFromCache.has(kindModelName[kind]));
   if (pendingKinds.length > 0) {
@@ -609,7 +618,7 @@ async function main(): Promise<void> {
           ? await createTimesfmRunner(modelPath)
           : kind === 'chronos2'
             ? await createChronosRunner(modelPath)
-            : await createChronos3Runner(modelPath);
+            : await createChronos3Runner(modelPath, chronos3Name);
       console.log(`[gift-eval] loaded ${runner.name} from ${modelPath}`);
       const startedAt = Date.now();
       let processed = 0;
@@ -892,11 +901,11 @@ async function main(): Promise<void> {
   }
 
   // ---- Label-free equal-weight ensembles across all enabled neural backends ----
-  const neuralModelNames = ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny'].filter((name) => {
+  const neuralModelNames = ['timesfm-2.5', 'chronos-2', chronos3Name].filter((name) => {
     const enabled =
       (name === 'timesfm-2.5' && enabledModels.has('timesfm')) ||
       (name === 'chronos-2' && enabledModels.has('chronos2')) ||
-      (name === 'chronos-3-tiny' && enabledModels.has('chronos3'));
+      (name === chronos3Name && enabledModels.has('chronos3'));
     return enabled && (scoresByModel.get(name)?.size ?? 0) > 0;
   });
   const ensembleCombos: EqualEnsembleCombo[] = [];
@@ -959,7 +968,7 @@ async function main(): Promise<void> {
     for (const name of scoresByModel.keys()) {
       if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
       if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
-      if (name === 'chronos-3-tiny' && !enabledModels.has('chronos3')) continue;
+      if (name === chronos3Name && !enabledModels.has('chronos3')) continue;
       const scores = scoresFor(name, indices);
       if (scores.length === 0) continue;
       summary[name] = summarizeGiftEval(scores);
@@ -1013,7 +1022,7 @@ async function main(): Promise<void> {
     for (const name of scoresByModel.keys()) {
       if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
       if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
-      if (name === 'chronos-3-tiny' && !enabledModels.has('chronos3')) continue;
+      if (name === chronos3Name && !enabledModels.has('chronos3')) continue;
       const scores = scoresFor(name, indices);
       if (scores.length > 0) summaries[name] = summarizeGiftEval(scores);
     }
@@ -1028,12 +1037,11 @@ async function main(): Promise<void> {
         ? enabledModels.has('timesfm')
         : name === 'chronos-2'
           ? enabledModels.has('chronos2')
-          : enabledModels.has('chronos3');
+          : name === chronos3Name && enabledModels.has('chronos3');
     const pairDefs: Array<[string, string]> = [];
     if (has('timesfm-2.5') && has('chronos-2')) pairDefs.push(['timesfm-2.5', 'chronos-2']);
-    if (has('chronos-3-tiny') && has('timesfm-2.5'))
-      pairDefs.push(['chronos-3-tiny', 'timesfm-2.5']);
-    if (has('chronos-3-tiny') && has('chronos-2')) pairDefs.push(['chronos-3-tiny', 'chronos-2']);
+    if (has(chronos3Name) && has('timesfm-2.5')) pairDefs.push([chronos3Name, 'timesfm-2.5']);
+    if (has(chronos3Name) && has('chronos-2')) pairDefs.push([chronos3Name, 'chronos-2']);
     const pairs: Record<
       string,
       {
@@ -1198,7 +1206,7 @@ function renderConsoleSummary(report: ReportShape): string {
 
 function renderMarkdown(report: ReportShape): string {
   const lines: string[] = [];
-  lines.push('# GIFT-Eval Head-to-Head: TimesFM 2.5, Chronos-2 and Chronos-3 Tiny ONNX');
+  lines.push(`# GIFT-Eval Head-to-Head: TimesFM 2.5, Chronos-2 and ${chronos3Label} ONNX`);
   lines.push('');
   lines.push(
     '> Generated by `pnpm exec tsx scripts/gift-eval-benchmark.mts`. ' +
@@ -1239,7 +1247,7 @@ function renderMarkdown(report: ReportShape): string {
   const overallNames: string[] = [
     'timesfm-2.5',
     'chronos-2',
-    'chronos-3-tiny',
+    chronos3Name,
     ...report.ensembleCombos.map((combo) => combo.id),
     'ensemble-adaptive',
     'ensemble-equal',
@@ -1477,13 +1485,13 @@ function renderMarkdown(report: ReportShape): string {
 
   lines.push('## Per-config results');
   lines.push('');
-  const singleModels = ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny'].filter((name) =>
+  const singleModels = ['timesfm-2.5', 'chronos-2', chronos3Name].filter((name) =>
     report.perConfig.some((row) => row.summary[name] !== undefined),
   );
   const shortName: Record<string, string> = {
     'timesfm-2.5': 'TimesFM 2.5',
     'chronos-2': 'Chronos-2',
-    'chronos-3-tiny': 'Chronos-3 Tiny',
+    [chronos3Name]: chronos3Label,
   };
   const perHeader = ['Config', 'n'];
   const perAlign = ['---', '---:'];
@@ -1539,13 +1547,13 @@ function renderMarkdown(report: ReportShape): string {
   lines.push('');
   lines.push(
     '**SOTA status**: this repository executes the official TimesFM 2.5 200M weights and Apache-2.0 ' +
-      'Chronos-2 and Chronos-3 Tiny ONNX exports; runtime implementation does not change the weight-level ' +
+      `Chronos-2 and ${chronos3Label} ONNX exports; runtime implementation does not change the weight-level ` +
       'accuracy ceiling. On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best ' +
       'zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, ' +
       '**TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. ' +
       'TimesFM-3 is intentionally **not** integrated because its license restricts redistribution and use here; ' +
-      'Chronos-3 is Apache-2.0 and is integrated in its 25M Tiny size (see the Chronos-3 rows above), with the ' +
-      'same export script supporting the Mini/Small sizes when more CPU is available. ' +
+      'Chronos-3 is Apache-2.0 and is integrated with a size-agnostic loader; the same export script supports the ' +
+      'Tiny, Mini and Small checkpoints on CPU (Base/Large need a GPU). ' +
       'The remaining gap is closed by (1) exporting larger Apache-2.0 Chronos-3 checkpoints and (2) equal-weight ' +
       'ensemble combinations across the three backends measured above; reaching the top of the leaderboard ' +
       'additionally requires larger/GPU weights or an agentic search layer (Acto-Agent style), not runtime work. ' +

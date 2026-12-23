@@ -254,7 +254,7 @@ confidence intervals per metric.
 
 `accuracy.ts` adds a univariate rolling-origin suite for accuracy regression gating. It builds episodes from raw series with the same cutoff rules (`resolveCutoffs`), scores the model and classical baselines (`naive`, `seasonal-naive`, `mean`) with `giftEvalMetrics` on identical windows, and reports per-method means plus model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …) and empirical 80% interval coverage. Baseline quantile paths are the baseline point forecast plus empirical quantiles of its in-sample one-step residuals; no future values are used. `scripts/accuracy-benchmark.mts` runs the bundled monthly/daily/hourly suites and deterministic fixtures in CI with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, coverage `0.70..0.95`).
 
-`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5, Chronos-2 and Chronos-3 Tiny on identical windows with per-window error isolation, incremental forecast caching, paired head-to-head blocks and label-free equal-weight ensemble combinations and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
+`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5, Chronos-2 and Chronos-3 (Tiny canonical; Mini/Small selectable with `--chronos3-model`) on identical windows with per-window error isolation, incremental forecast caching, paired head-to-head blocks and label-free equal-weight ensemble combinations and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
 
 ### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
@@ -301,6 +301,9 @@ back to the original horizon, non-negativity clipping, half-to-even integer
 snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
 standard q10..q90 levels and integrates the mean across all 103 native levels.
 Each enhancement is independently configurable via `Chronos3Options`.
+The exporter and loader are size-agnostic; Tiny (25M), Mini (46M) and Small
+(156M) all export and run on CPU with the same code path (Base/Large require a
+GPU), and `docs/benchmark/GIFT-EVAL.md` tabulates the measured size scaling.
 TimesFM-3 is intentionally not integrated due to license restrictions.
 
 ### 13. Validation, Deterministic Output, Forecaster Lifecycle and Error Taxonomy

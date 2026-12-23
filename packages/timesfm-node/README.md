@@ -141,8 +141,9 @@ npx timesfm chronos2 setup --proxy-url http://proxy.company.com:8080
 
 ## Chronos-3 Backend and Local ONNX Export
 
-Chronos-3 (`amazon/chronos-3-tiny`, 25M parameters, Apache-2.0) is supported
-through a local fp32 ONNX export of the univariate path:
+Chronos-3 (`amazon/chronos-3-{tiny,mini,small}`, 25M/46M/156M parameters,
+Apache-2.0) is supported through a local fp32 ONNX export of the univariate
+path; Tiny is the default `pnpm export:chronos3` target:
 
 ```bash
 pip install "chronos-forecasting==3.0.0" torch numpy
@@ -175,8 +176,10 @@ await forecaster.dispose();
 The graph is not bundled with the npm package; export it from the public
 Apache-2.0 weights (`amazon/chronos-3-tiny`, `-mini`, `-small`, ...). On the
 940-window GIFT-Eval subset Chronos-3 Tiny reaches WQL **0.2821** (vs 0.3251
-Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.091** (vs 3.268 / 3.364); see
-[`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md). TimesFM-3 is
+Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.091** (vs 3.268 / 3.364); Mini
+reaches 0.2817 / 3.053 / normMASE 0.6459 and Small **0.2735** / **2.994** /
+normMASE **0.6446** (see the size-scaling table in
+[`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md)). TimesFM-3 is
 intentionally not supported because its license restricts redistribution.
 
 ## Execution Providers

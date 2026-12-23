@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   combinations across all enabled backends. Reports and docs updated
   (`docs/benchmark/GIFT-EVAL.md`, `docs/benchmark/gift-eval-head-to-head.*`);
   the best config-averaged normMASE is **0.6537** (Chronos-2 + Chronos-3 Tiny).
+- **Chronos-3 size scaling and generic report labels**: the benchmark derives
+  the Chronos-3 row/title from `--chronos3-model`, and the size-agnostic loader
+  was evaluated on CPU for Mini (46M: WQL 0.2817, normMASE 0.6459, MAE 155.99)
+  and Small (156M: WQL **0.2735**, MASE **2.994**, normMASE **0.6446**), with
+  equal-weight ensembles reaching normMASE **0.6458** (Chronos-2 + Small) and
+  pooled MAE **153.78** (TimesFM 2.5 + Small). Base/Large require a GPU.
 - 32 new unit tests for the Chronos-3 backend (100% statements/branches/
   functions/lines).
 

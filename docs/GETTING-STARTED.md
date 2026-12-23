@@ -533,8 +533,9 @@ await forecaster.dispose();
 
 #### Native Chronos-3 backend (`@agentix-e/timesfm-node`)
 
-Chronos-3 (`amazon/chronos-3-tiny`, Apache-2.0) is exported locally from the
-public weights (univariate path) and loaded through the same Node runtime:
+Chronos-3 (`amazon/chronos-3-tiny`, plus `-mini`/`-small` on CPU,
+Apache-2.0) is exported locally from the public weights (univariate path) and
+loaded through the same Node runtime:
 
 ```bash
 pip install "chronos-forecasting==3.0.0" torch numpy
@@ -803,7 +804,7 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 
 - `combineQuantileForecasts` blends the point path and all nine quantile paths with normalized weights; non-finite values are handled position-by-position with finite-weight renormalization.
 - `AdaptiveEnsemble` implements the Hedge update `w_i <- w_i * exp(-eta * loss_i)` with an optional `minWeight` floor (`0 <= minWeight < 1/count`), initial weights and `reset()`.
-- On the 940-window GIFT-Eval subset, Chronos-3 Tiny alone reaches WQL **0.2821** and normalized MASE 0.6625 versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.3219 / normMASE 0.6587; Chronos-2 + Chronos-3 Tiny reaches the best config-averaged normMASE **0.6537** (pooled WQL 0.3008), and TimesFM 2.5 + Chronos-3 Tiny the best pooled MAE 155.08. Full sweeps and paired bootstrap intervals are in `docs/benchmark/gift-eval-head-to-head.md`.
+- On the 940-window GIFT-Eval subset, Chronos-3 Tiny alone reaches WQL **0.2821** and normalized MASE 0.6625 versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); larger Apache-2.0 checkpoints improve this to WQL 0.2817 / normMASE 0.6459 (Mini) and **0.2735** / **0.6446** (Small, MASE 2.994). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.3219 / normMASE 0.6587; Chronos-2 + Chronos-3 Tiny reaches normMASE **0.6537** (pooled WQL 0.3008), and with Small reaches **0.6458** / 0.2967; TimesFM 2.5 + Chronos-3 Small gives the best pooled MAE **153.78**. Full sweeps, size scaling and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
 
 ---
 

@@ -233,7 +233,11 @@ inference-time enhancements on top of the graph: negation-symmetric averaging,
 integer snapping; each can be disabled via `Chronos3Options`. Text steering,
 cross-series groups, aggregation heads and future covariates are outside the
 exported graph's contract. The graph is not bundled with npm packages; the
-same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes.
+same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes. On the
+940-window GIFT-Eval subset, Mini (46M) reaches WQL 0.2817 / normMASE 0.6459 /
+MAE 155.99 and Small (156M) reaches WQL **0.2735** / MASE **2.994** /
+normMASE **0.6446** (Tiny: 0.2821 / 0.6625 / 158.12); see
+[`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
 
 ## Additional Capabilities (in `@agentix-e/timesfm-core`)
 
@@ -361,7 +365,10 @@ config-averaged normMASE (**0.6537**), TF+Ch3 the best pooled MAE (155.08), but
 no ensemble beats Chronos-3 Tiny's pooled WQL. On the public 97-config
 leaderboard no shipped weight set is SOTA; the report lists the leaders,
 roadmap, and notes that TimesFM-3 is intentionally unsupported for license
-reasons.
+reasons. Chronos-3 size scaling with the same script shows Mini reach WQL
+0.2817 / normMASE 0.6459 and Small WQL **0.2735** / MASE **2.994** / normMASE
+**0.6446**; Chronos-2 + Small gives the best ensemble normMASE **0.6458** and
+TimesFM 2.5 + Small the best pooled MAE **153.78**.
 
 ## ForecastConfig Reference
 
@@ -593,7 +600,8 @@ pnpm run test:e2e
 # (source selector: auto | github | huggingface | custom)
 pnpm run download:chronos2-model -- --source auto
 
-# Export the optional Chronos-3 Tiny ONNX graph (Apache-2.0 weights; needs Python deps)
+# Export the optional Chronos-3 ONNX graph (Apache-2.0 weights; needs Python deps)
+# Defaults to Tiny; pass --model amazon/chronos-3-mini|small --output models/chronos-3-<size>.onnx
 pnpm run export:chronos3
 
 # Check HF latest version
@@ -615,7 +623,7 @@ pnpm run check:latest
 
 - **Joint multivariate forecasting is a layer/backend, not part of TimesFM 2.5**: the base model forecasts each series independently. Use `forecastJoint` / `calibrateDependence` from `@agentix-e/timesfm-core` (also re-exported by `timesfm-node` and `timesfm-web`) for a residual dependence layer (no extra model download; couples marginals via copula/VAR) or supply an external Chronos-2 ONNX graph to `Chronos2Forecaster` in `@agentix-e/timesfm-node` for native cross-series attention and known-future covariates.
 - **Chronos-2 model weights are not bundled**: `downloadChronos2Model` / `timesfm chronos2 setup` / `pnpm download:chronos2-model` fetch the external graph from the verified GitHub Release asset (`chronos2-latest/chronos-2-onnx.zip`) or the upstream Hugging Face export (`source: 'huggingface'`) with shared streaming SHA-256 + byte verification and sidecar-backed cache reuse.
-- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exported graph covers the univariate path only (no text steering, cross-series groups, aggregation heads or future covariates).
+- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exporter also supports `-mini` (46M) and `-small` (156M) on CPU, while `-base`/`-large` require a GPU. The exported graph covers the univariate path only (no text steering, cross-series groups, aggregation heads or future covariates).
 - **TimesFM-3 is intentionally unsupported**: its license restricts redistribution and use in this project; no TimesFM-3 export/loader path or weights are shipped.
 - **Model version**: Currently supports TimesFM 2.5 200M. Support for TimesFM 1.0 / 2.0 and other checkpoint variants is not yet available.
 - **No fine-tuning API**: The model runs in zero-shot mode. On-device fine-tuning or adapter-based adaptation is planned but not yet implemented.

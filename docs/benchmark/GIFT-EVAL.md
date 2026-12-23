@@ -3,8 +3,9 @@
 This document defines how `timesfm-ts` reproduces the public
 [GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval) protocol on real
 `Salesforce/GiftEvalParquet` windows and compares the three shipped ONNX
-backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3 Tiny 25M) under
-identical conditions. The latest results are in
+backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3, with Tiny 25M as the
+canonical checkpoint and Mini 46M / Small 156M size scaling measured below)
+under identical conditions. The latest results are in
 [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md) and the
 machine-readable JSON report is in
 [`gift-eval-head-to-head.json`](./gift-eval-head-to-head.json).
@@ -25,18 +26,18 @@ GIFT-Eval leaderboard. This benchmark closes that gap by:
 
 ## Protocol
 
-| Aspect         | Specification                                                                                                                                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Data source    | `Salesforce/GiftEvalParquet` — one `<config>.parquet` per configuration                                                                                                                                                                                                               |
-| Configurations | 21 short-term configurations spanning all seven GIFT-Eval domains (Energy, Healthcare, Nature, Sales, Econ/Fin, Transport, Web/CloudOps)                                                                                                                                              |
-| Windows        | Up to 50 deterministic windows per configuration (940 total)                                                                                                                                                                                                                          |
-| Context        | Most recent `min(history.length, 2048)` observations, identical for every model; NaNs preserved and masked                                                                                                                                                                            |
-| Horizon        | Each window's `len(future)` (6–48 steps)                                                                                                                                                                                                                                              |
-| Metrics        | MAE, RMSE, MASE (GluonTS seasonality), WQL (mean pinball loss ×2 over q10..q90 divided by `mean \| y \|`), empirical 80% coverage; NaN future labels masked                                                                                                                           |
-| Aggregation    | Equal weight per window; per-config `normMASE = MASE_model / MASE_seasonal-naive` on paired windows; overall score = geometric mean over configs                                                                                                                                      |
-| Backends       | TimesFM 2.5 200M ONNX (`maxContext` 2048); Chronos-2 ONNX (`maxContext` 2048, context NaN-padded left to a multiple of the 16-step output patch); Chronos-3 Tiny ONNX (`maxContext` 2048, context NaN-padded left to a multiple of 16, exported by `scripts/export-chronos3-onnx.py`) |
-| Inference mode | CPU only (onnxruntime-node), single deterministic pass. Chronos-3 applies the official pipeline enhancements (negation-symmetric averaging, 4× context upsampling for histories ≤1024 steps, non-negativity clipping, integer snapping); Chronos-2 uses its graph directly            |
-| Hardware       | Deterministic CPU runs; timings are not a throughput comparison                                                                                                                                                                                                                       |
+| Aspect         | Specification                                                                                                                                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data source    | `Salesforce/GiftEvalParquet` — one `<config>.parquet` per configuration                                                                                                                                                                                                                                                                                         |
+| Configurations | 21 short-term configurations spanning all seven GIFT-Eval domains (Energy, Healthcare, Nature, Sales, Econ/Fin, Transport, Web/CloudOps)                                                                                                                                                                                                                        |
+| Windows        | Up to 50 deterministic windows per configuration (940 total)                                                                                                                                                                                                                                                                                                    |
+| Context        | Most recent `min(history.length, 2048)` observations, identical for every model; NaNs preserved and masked                                                                                                                                                                                                                                                      |
+| Horizon        | Each window's `len(future)` (6–48 steps)                                                                                                                                                                                                                                                                                                                        |
+| Metrics        | MAE, RMSE, MASE (GluonTS seasonality), WQL (mean pinball loss ×2 over q10..q90 divided by `mean \| y \|`), empirical 80% coverage; NaN future labels masked                                                                                                                                                                                                     |
+| Aggregation    | Equal weight per window; per-config `normMASE = MASE_model / MASE_seasonal-naive` on paired windows; overall score = geometric mean over configs                                                                                                                                                                                                                |
+| Backends       | TimesFM 2.5 200M ONNX (`maxContext` 2048); Chronos-2 ONNX (`maxContext` 2048, context NaN-padded left to a multiple of the 16-step output patch); Chronos-3 ONNX (`maxContext` 2048, context NaN-padded left to a multiple of 16, exported by `scripts/export-chronos3-onnx.py`; Tiny is the canonical report, Mini/Small are size-scaled with the same loader) |
+| Inference mode | CPU only (onnxruntime-node), single deterministic pass. Chronos-3 applies the official pipeline enhancements (negation-symmetric averaging, 4× context upsampling for histories ≤1024 steps, non-negativity clipping, integer snapping); Chronos-2 uses its graph directly                                                                                      |
+| Hardware       | Deterministic CPU runs; timings are not a throughput comparison                                                                                                                                                                                                                                                                                                 |
 
 ### Metric details
 
@@ -89,7 +90,9 @@ python3 scripts/prepare-gift-eval-subset.py \
 #    Chronos-3:   python3 scripts/export-chronos3-onnx.py \
 #                   --model amazon/chronos-3-tiny \
 #                   --output models/chronos-3-tiny.onnx
-#                 (requires `pip install "chronos-forecasting==3.0.0" torch numpy`)
+#                 (requires `pip install "chronos-forecasting==3.0.0" torch numpy`;
+#                  pass amazon/chronos-3-mini or amazon/chronos-3-small and a
+#                  matching --output/--chronos3-model path for size scaling)
 
 # 4. Run all three backends on the same windows (~4 min on CPU for 940 windows)
 pnpm benchmark:gift-eval -- \
@@ -107,7 +110,8 @@ backends, `--max-context 2048`, `--ensemble-learning-rate` /
 `--ensemble-min-weight` for the online Hedge variant, and `--forecast-cache
 <file>` to persist or reuse per-window model forecasts. The cache is incremental:
 a cache containing TimesFM 2.5 and Chronos-2 forecasts computes only the missing
-Chronos-3 forecasts and writes all three back. Model paths can also come from
+Chronos-3 forecasts and writes all three back; changing `--chronos3-model` to a
+Mini/Small export relabels the rows (e.g. `chronos-3-mini`) automatically. Model paths can also come from
 `TIMESFM_MODEL_PATH`, `TIMESFM_CHRONOS2_MODEL_PATH` and
 `TIMESFM_CHRONOS3_MODEL_PATH`; the subset defaults to `GIFT_EVAL_SUBSET` /
 `~/.cache/tsfm-bench/gifteval-subset-50.jsonl`. A window that fails for one
@@ -124,7 +128,8 @@ reshape, boolean `where` → bitwise ops, and moves the final quantile `cummax`
 to the runtime (enforced in `Chronos3Forecaster`). It supports the univariate
 path; text steering, cross-series groups, aggregation heads and future
 covariates are not exported. The same script can export `amazon/chronos-3-mini`
-or other Apache-2.0 sizes once downloaded locally.
+or other Apache-2.0 sizes once downloaded locally; Tiny, Mini and Small all
+export and run on CPU, while Base/Large require a GPU.
 
 ## Results (940 windows, 2026-12-23)
 
@@ -165,6 +170,37 @@ surfaces. Domain-level: Chronos-3 Tiny leads WQL on Econ/Fin (0.9623 vs TimesFM,
 0.9542 vs Chronos-2) and Healthcare vs Chronos-2 (0.9591), while Chronos-2
 leads Transport (1.0315) and Web/CloudOps (1.0860). Full tables are in
 [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md).
+
+### Chronos-3 size scaling (Tiny / Mini / Small)
+
+All three CPU-feasible Apache-2.0 checkpoints were exported with
+`scripts/export-chronos3-onnx.py` and evaluated by the same script with only
+`--chronos3-model` changed (TimesFM 2.5 and Chronos-2 forecasts reused from the
+same cache):
+
+| Checkpoint | Params | ONNX size |        MAE |       RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| ---------- | -----: | --------: | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
+| Tiny       |    25M |  67.6 MiB |     158.12 |     193.42 |     3.091 |     0.2821 |        0.862 |         0.6625 |
+| Mini       |    46M | 130.1 MiB | **155.99** | **192.11** |     3.053 |     0.2817 |        0.865 |         0.6459 |
+| Small      |   156M | 459.7 MiB |     159.52 |     195.00 | **2.994** | **0.2735** |        0.864 |     **0.6446** |
+
+Capacity improves the probabilistic metrics monotonically with checkpoint size
+(WQL 0.2821 → 0.2817 → 0.2735, MASE 3.091 → 3.053 → 2.994, normMASE 0.6625 →
+0.6459 → 0.6446) while pooled MAE is non-monotonic (Mini best at 155.99, Small
+159.52). Mini is the cost-effective default upgrade (nearly the same CPU cost
+as Tiny, 27s vs 18s for 940 windows); Small costs ~94s on the same CPU but
+closes most of the normalized-MASE gap to Chronos-3 Large (0.6446 vs 0.6372 on
+the full 97-config leaderboard). Paired against the other backends, Small
+reaches WQL ratio 0.9432 / MAE ratio 0.9120 vs TimesFM 2.5 (win rates 0.579 /
+0.612) and WQL 0.9712 / MAE 0.9063 vs Chronos-2 (win rates 0.535 / 0.619);
+Mini reaches 0.9434 / 0.9241 and 0.9714 / 0.9263.
+
+Equal-weight ensembles inherit the larger checkpoints: the best
+config-averaged normalized MASE becomes **0.6458** (Chronos-2 + Small) vs
+0.6537 (Chronos-2 + Tiny), the best pooled WQL 0.2967 (Chronos-2 + Small) vs
+0.3008, and the best pooled MAE **153.78** (TimesFM 2.5 + Small) vs 155.08;
+the three-way blend reaches normMASE 0.6474 / WQL 0.3035 / MAE 156.42. The WQL
+caveat still holds: no blend beats Small's own pooled WQL 0.2735.
 
 ### Ensemble (Vincentized quantile averaging)
 
@@ -221,8 +257,8 @@ Leaderboard snapshot (recomputed from `SalesforceAIResearch/gift-eval`
 Notes on interpreting the subset numbers:
 
 - The subset covers the 21 short-term configurations (horizons 6–48) rather
-  than all 97 configurations, so absolute normalized MASE (0.6625 for Chronos-3
-  Tiny, 0.6766 / 0.6631 for TimesFM 2.5 / Chronos-2) is lower than the
+  than all 97 configurations, so absolute normalized MASE (0.6625 / 0.6459 / 0.6446 for
+  Chronos-3 Tiny / Mini / Small, 0.6766 / 0.6631 for TimesFM 2.5 / Chronos-2) is lower than the
   full-benchmark values. The ordering among comparable models is preserved
   (Chronos-3 Tiny > Chronos-2 > TimesFM 2.5 in WQL/MAE/MASE and marginal
   normMASE).
@@ -231,16 +267,18 @@ Notes on interpreting the subset numbers:
   ceiling. On raw GIFT-Eval accuracy, **timesfm-ts is not SOTA**. Best zero-shot
   is **PDM-Nano (0.6370)**, best pretrained is **Chronos-3 Large (0.6372)**,
   TimesFM-3 reaches 0.6668, and Acto-Agent-1 (0.6046) leads overall.
-  Chronos-3 Tiny is the smallest (25M, 49.5MB) checkpoint of the Chronos-3
-  family; the gap to Chronos-3 Large is a capacity gap that can be narrowed by
-  exporting Mini/Small (and GPU for Base/Large) with the same script.
+  Chronos-3 Tiny/Mini/Small (25M/46M/156M) are all CPU-feasible and measured
+  above; Small (normMASE 0.6446, WQL 0.2735) is within 0.0074 normMASE of
+  Chronos-3 Large (0.6372) on the leaderboard, so the remaining gap is the
+  Base/Large capacity tier that requires GPU inference.
 - **TimesFM-3 is intentionally not supported** because its license restricts
   redistribution and use in this project. The repository therefore ships no
   TimesFM-3 export/loader path or weights.
 - Paths to close the remaining accuracy gap:
-  1. Export larger Apache-2.0 Chronos-3 checkpoint sizes (Mini 46M, Small 156M)
-     with `scripts/export-chronos3-onnx.py` and re-run this benchmark; the
-     runtime code path is size-independent.
+  1. **Done (Mini/Small)**: exported and measured Mini (46M) and Small (156M)
+     with `scripts/export-chronos3-onnx.py`; the runtime path is
+     size-independent and the numbers are tabulated above. The next capacity
+     step is Base/Large, which needs a GPU for both export and inference.
   2. Ensemble/stacking: implemented (`combineQuantileForecasts` /
      `AdaptiveEnsemble`) and quantified above — equal-weight combinations trade
      pooled WQL for better MAE/normMASE; closing the gap to PDM-Nano/Chronos-3
@@ -267,6 +305,7 @@ Notes on interpreting the subset numbers:
   truncated identically for every model.
 - Chronos-3's pipeline enhancements (symmetric averaging, 4× upsampling for
   histories ≤1024) trade CPU time for accuracy; no latency comparison is made
-  here.
+  here. CPU wall time for the 940 windows is ~18s Tiny / ~27s Mini / ~94s
+  Small on the sandbox CPU, and Base/Large are out of scope for CPU runs.
 - CPU timings are not a throughput comparison; use `pnpm benchmark` for latency
   measurements.

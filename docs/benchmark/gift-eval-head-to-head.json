@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "benchmark": "gift-eval-parquet-subset",
-  "generatedAt": "2026-12-23T07:18:42.634Z",
+  "generatedAt": "2026-12-23T07:35:41.812Z",
   "protocol": {
     "dataSource": "Salesforce/GiftEvalParquet (short-term configs)",
     "dataPath": "gifteval-subset-50.jsonl",
