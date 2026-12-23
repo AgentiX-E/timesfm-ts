@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-node
 
-Node.js ONNX Runtime inference engine for TimesFM and Chronos-2 — complete Node.js toolkit re-exporting all core capabilities.
+Node.js ONNX Runtime inference engine for TimesFM, Chronos-2 and Chronos-3 — complete Node.js toolkit re-exporting all core capabilities.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-node?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-node)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/classes/timesfm_node.TimesFMNodeEngine.html)
@@ -11,7 +11,7 @@ Node.js ONNX Runtime inference engine for TimesFM and Chronos-2 — complete Nod
 ## Overview
 
 `@agentix-e/timesfm-node` provides the default Node.js inference engine for TimesFM
-and the optional native Chronos-2 ONNX backend. It implements the `IInferenceEngine`
+and the optional native Chronos-2 and Chronos-3 ONNX backends. It implements the `IInferenceEngine`
 interface from `@agentix-e/timesfm-core` using
 [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node), and re-exports
 the **entire** core API from its root entry (`export * from '@agentix-e/timesfm-core'`),
@@ -69,6 +69,7 @@ const model = await TimesFMModel.fromPretrained({
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `TimesFMNodeEngine`, `createDefaultEngine`                                                                                                                                          | `IInferenceEngine` implementation backed by `onnxruntime-node`                                                                         |
 | `Chronos2Forecaster`, `createChronos2Forecaster`, `loadChronos2Session`, `wrapOrtSession`                                                                                           | Native multivariate Chronos-2 ONNX backend                                                                                             |
+| `Chronos3Forecaster`, `createChronos3Forecaster`, `loadChronos3Session`                                                                                                             | Native univariate Chronos-3 ONNX backend with the official pipeline enhancements                                                       |
 | `downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_DEFAULT_MODEL_URL`, `CHRONOS2_GITHUB_RELEASE_URL`, `CHRONOS2_HUGGINGFACE_URL`, `CHRONOS2_DEFAULT_MODEL_SHA256/BYTES` | Shared-engine verified downloader with source selection, release-zip extraction, proxy support, retry classification and sidecar cache |
 | `*` from `@agentix-e/timesfm-core`                                                                                                                                                  | Full core API (model, XReg, hierarchical, multivariate, benchmarks)                                                                    |
 
@@ -137,6 +138,46 @@ npx timesfm chronos2 setup --source huggingface
 npx timesfm chronos2 setup --source custom --url https://mirror.internal/chronos-2-onnx.zip
 npx timesfm chronos2 setup --proxy-url http://proxy.company.com:8080
 ```
+
+## Chronos-3 Backend and Local ONNX Export
+
+Chronos-3 (`amazon/chronos-3-tiny`, 25M parameters, Apache-2.0) is supported
+through a local fp32 ONNX export of the univariate path:
+
+```bash
+pip install "chronos-forecasting==3.0.0" torch numpy
+pnpm export:chronos3
+# equivalent: python3 scripts/export-chronos3-onnx.py --model amazon/chronos-3-tiny --output models/chronos-3-tiny.onnx
+```
+
+The exporter derives `num_output_patches` from the future-covariate length, so
+one dynamic graph serves every horizon up to 64 patches (1024 steps). It patches
+only export-hostile constructs (nanmean, arcsinh, unfold, boolean `where`, final
+decoding `cummax`); text steering, cross-series groups, aggregation heads and
+future covariates are not exported.
+
+```typescript
+import { createChronos3Forecaster } from '@agentix-e/timesfm-node';
+
+const forecaster = await createChronos3Forecaster('./models/chronos-3-tiny.onnx', {
+  maxContext: 2048, // default
+  symmetricAveraging: true, // default: average f(x) with -f(-x)
+  contextUpsampling: true, // default: 4x upsampling for histories <= 1024
+  clipNonnegative: true, // default: clamp at 0 for non-negative contexts
+  snapIntegers: true, // default: round for integer-valued contexts
+});
+const result = await forecaster.forecast({ targets: [salesDE], horizon: 24 });
+// result.pointForecast[0], result.quantileForecast[0] (mean + q10..q90),
+// result.nativeQuantiles[0] (103 levels), result.horizon
+await forecaster.dispose();
+```
+
+The graph is not bundled with the npm package; export it from the public
+Apache-2.0 weights (`amazon/chronos-3-tiny`, `-mini`, `-small`, ...). On the
+940-window GIFT-Eval subset Chronos-3 Tiny reaches WQL **0.2821** (vs 0.3251
+Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.091** (vs 3.268 / 3.364); see
+[`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md). TimesFM-3 is
+intentionally not supported because its license restricts redistribution.
 
 ## Execution Providers
 

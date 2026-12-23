@@ -5,6 +5,37 @@ All notable changes to timesfm-ts will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **Chronos-3 ONNX backend** (`@agentix-e/timesfm-node`): `Chronos3Forecaster`,
+  `createChronos3Forecaster` and `loadChronos3Session` run a local fp32 export
+  of the Apache-2.0 `amazon/chronos-3-*` univariate graph, with the official
+  pipeline's inference-time enhancements (negation-symmetric averaging, 4×
+  context upsampling for histories ≤1024 steps, non-negativity clipping,
+  half-to-even integer snapping, all-NaN fallback) exposed as toggleable
+  options. On the 940-window GIFT-Eval subset Chronos-3 Tiny lowers WQL from
+  0.3251 (Chronos-2) to **0.2821**, MAE to **158.12** and MASE to **3.091**.
+- **Chronos-3 ONNX exporter**: `scripts/export-chronos3-onnx.py` /
+  `pnpm export:chronos3` produces `models/chronos-3-tiny.onnx` from the public
+  Apache-2.0 weights, with dynamic context/horizon axes and ONNX Runtime
+  verification.
+- **GIFT-Eval three-backend benchmark** (`scripts/gift-eval-benchmark.mts`,
+  schema 4): adds `--chronos3-model`, incremental per-model forecast caches,
+  generic paired head-to-head blocks, and label-free equal-weight ensemble
+  combinations across all enabled backends. Reports and docs updated
+  (`docs/benchmark/GIFT-EVAL.md`, `docs/benchmark/gift-eval-head-to-head.*`);
+  the best config-averaged normMASE is **0.6537** (Chronos-2 + Chronos-3 Tiny).
+- 32 new unit tests for the Chronos-3 backend (100% statements/branches/
+  functions/lines).
+
+### Notes
+
+- TimesFM-3 is intentionally not supported because of its license restrictions;
+  the accuracy roadmap now focuses on Apache-2.0 Chronos-3 sizes and
+  ensemble combinations.
+
 ## [Unreleased]
 
 ### Added

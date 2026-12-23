@@ -531,6 +531,31 @@ console.log(result.pointForecast, result.quantileForecast, result.nativeQuantile
 await forecaster.dispose();
 ```
 
+#### Native Chronos-3 backend (`@agentix-e/timesfm-node`)
+
+Chronos-3 (`amazon/chronos-3-tiny`, Apache-2.0) is exported locally from the
+public weights (univariate path) and loaded through the same Node runtime:
+
+```bash
+pip install "chronos-forecasting==3.0.0" torch numpy
+pnpm export:chronos3    # writes models/chronos-3-tiny.onnx
+```
+
+```typescript
+import { createChronos3Forecaster } from '@agentix-e/timesfm-node';
+
+const forecaster = await createChronos3Forecaster('./models/chronos-3-tiny.onnx');
+const result = await forecaster.forecast({ targets: [history], horizon: 24 });
+console.log(result.pointForecast, result.quantileForecast, result.nativeQuantiles);
+await forecaster.dispose();
+```
+
+Symmetric negation averaging, 4× context upsampling for histories ≤1024 steps,
+non-negativity clipping and integer snapping are on by default (matching the
+official pipeline) and can be disabled through `Chronos3Options`. The exported
+graph does not include text steering, cross-series groups, aggregation heads or
+future covariates. TimesFM-3 is intentionally unsupported for license reasons.
+
 ### 3.7 Hierarchical Reconciliation
 
 ```typescript
@@ -778,7 +803,7 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 
 - `combineQuantileForecasts` blends the point path and all nine quantile paths with normalized weights; non-finite values are handled position-by-position with finite-weight renormalization.
 - `AdaptiveEnsemble` implements the Hedge update `w_i <- w_i * exp(-eta * loss_i)` with an optional `minWeight` floor (`0 <= minWeight < 1/count`), initial weights and `reset()`.
-- On the 940-window GIFT-Eval subset, equal-weight blending reaches WQL **0.3219** and normalized MASE **0.6587** versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); full sweeps and paired bootstrap intervals are in `docs/benchmark/gift-eval-head-to-head.md`.
+- On the 940-window GIFT-Eval subset, Chronos-3 Tiny alone reaches WQL **0.2821** and normalized MASE 0.6625 versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.3219 / normMASE 0.6587; Chronos-2 + Chronos-3 Tiny reaches the best config-averaged normMASE **0.6537** (pooled WQL 0.3008), and TimesFM 2.5 + Chronos-3 Tiny the best pooled MAE 155.08. Full sweeps and paired bootstrap intervals are in `docs/benchmark/gift-eval-head-to-head.md`.
 
 ---
 

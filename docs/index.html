@@ -11,7 +11,7 @@
     </title>
     <meta
       name="description"
-      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-web, @agentix-e/timesfm-cli — covering XReg covariates, hierarchical reconciliation, joint multivariate forecasting (residual copula/VAR layer + Chronos-2 ONNX backend) and fev-bench/GIFT-Eval/ProbTS benchmark protocols."
+      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-web, @agentix-e/timesfm-cli — covering XReg covariates, hierarchical reconciliation, joint multivariate forecasting (residual copula/VAR layer + Chronos-2 and Chronos-3 ONNX backends) and fev-bench/GIFT-Eval/ProbTS benchmark protocols."
     />
     <meta
       name="keywords"
@@ -203,6 +203,7 @@
       <code>npm install @agentix-e/timesfm-cli && npx timesfm setup</code>
       &nbsp;·&nbsp;
       <code>npx timesfm chronos2 setup</code> (GitHub Release zip with Hugging Face fallback)
+      &nbsp;·&nbsp; <code>pnpm export:chronos3</code> (Apache-2.0 Chronos-3 ONNX export)
       &nbsp;·&nbsp;
       <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a>
       &nbsp;·&nbsp;

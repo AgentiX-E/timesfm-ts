@@ -154,7 +154,7 @@ see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
 **Files**: `packages/timesfm-core/src/downloader.ts` (shared engine),
 `packages/timesfm-core/src/model-downloader.ts` (TimesFM 2.5 adapter),
-`packages/timesfm-node/src/chronos2-downloader.ts` (Chronos-2 adapter)
+`packages/timesfm-node/src/chronos2-downloader.ts` (Chronos-2 adapter); Chronos-3 has no hosted downloader — it is exported locally by `scripts/export-chronos3-onnx.py`
 
 Both models use one transport engine:
 
@@ -254,11 +254,11 @@ confidence intervals per metric.
 
 `accuracy.ts` adds a univariate rolling-origin suite for accuracy regression gating. It builds episodes from raw series with the same cutoff rules (`resolveCutoffs`), scores the model and classical baselines (`naive`, `seasonal-naive`, `mean`) with `giftEvalMetrics` on identical windows, and reports per-method means plus model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …) and empirical 80% interval coverage. Baseline quantile paths are the baseline point forecast plus empirical quantiles of its in-sample one-step residuals; no future values are used. `scripts/accuracy-benchmark.mts` runs the bundled monthly/daily/hourly suites and deterministic fixtures in CI with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, coverage `0.70..0.95`).
 
-`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5 and Chronos-2 on identical windows with per-window error isolation and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
+`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5, Chronos-2 and Chronos-3 Tiny on identical windows with per-window error isolation, incremental forecast caching, paired head-to-head blocks and label-free equal-weight ensemble combinations and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
 
-### 12. Chronos-2 Backend and Model Downloader
+### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
-**Files**: `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts}`
+**Files**: `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `scripts/export-chronos3-onnx.py`
 
 An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
@@ -286,6 +286,22 @@ are tracked with an integrity sidecar and re-downloaded when tampered with. `scr
 (`pnpm download:chronos2-model`) and `timesfm chronos2 setup` expose the same flow
 on the command line; `.github/workflows/chronos2-model-release.yml` packages and
 publishes the release asset, and CI caches the verified file.
+
+**Chronos-3** (`chronos3.ts`) wraps a dynamic fp32 export of the Apache-2.0
+`amazon/chronos-3-*` univariate path (`context [1,T]`, `future_covariates
+[1,H]`, `quantile_preds [1,103,H]`, with `T`/`H` multiples of 16). The
+exporter (`scripts/export-chronos3-onnx.py`) patches only export-hostile
+constructs (masked sums instead of nanmean, log-form arcsinh, reshape instead
+of unfold, bitwise boolean masks, runtime quantile cummax) and derives
+`num_output_patches` from the future-covariate length. The forecaster left-pads
+context with NaN to a patch multiple, applies the official pipeline's
+inference-time enhancements on top of the graph (negation-symmetric averaging
+with symmetric-level flip, 4× context upsampling for histories ≤1024 averaged
+back to the original horizon, non-negativity clipping, half-to-even integer
+snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
+standard q10..q90 levels and integrates the mean across all 103 native levels.
+Each enhancement is independently configurable via `Chronos3Options`.
+TimesFM-3 is intentionally not integrated due to license restrictions.
 
 ### 13. Validation, Deterministic Output, Forecaster Lifecycle and Error Taxonomy
 

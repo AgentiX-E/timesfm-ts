@@ -43,7 +43,8 @@
     "benchmark:gift-eval": "tsx scripts/gift-eval-benchmark.mts",
     "test:e2e": "pnpm build && vitest run --config vitest.e2e.config.ts",
     "download:chronos2-model": "tsx scripts/download-chronos2-model.mts",
-    "verify:release": "node scripts/publish-packages.mjs --dry-run"
+    "verify:release": "node scripts/publish-packages.mjs --dry-run",
+    "export:chronos3": "python3 scripts/export-chronos3-onnx.py --output models/chronos-3-tiny.onnx"
   },
   "devDependencies": {
     "@agentix-e/timesfm-node": "workspace:*",

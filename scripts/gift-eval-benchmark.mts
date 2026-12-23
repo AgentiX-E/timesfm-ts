@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * GIFT-Eval subset benchmark — head-to-head TimesFM 2.5 ONNX vs Chronos-2
- * ONNX under a single protocol, with classical baselines for normalization.
+ * GIFT-Eval subset benchmark — head-to-head TimesFM 2.5, Chronos-2 and
+ * Chronos-3 Tiny ONNX under a single protocol, with classical baselines for
+ * normalization and label-free ensemble combinations.
  *
  * Protocol
  * --------
@@ -9,7 +10,7 @@
  *     each row is a real test window with `history` and `future`. A
  *     deterministic per-config subsample is selected by the Python helper
  *     `scripts/prepare-gift-eval-subset.py` (default 50 windows/config).
- *   - Both neural models receive the same recent context window
+ *   - Every neural model receives the same recent context window
  *     (last `--max-context` observations, default 2048) and the same horizon
  *     (`future.length`), using the repository's TimesFM core model and
  *     Chronos-2 ONNX backend.
@@ -33,6 +34,7 @@
  * -----------
  *   TIMESFM_MODEL_PATH             TimesFM 2.5 ONNX path
  *   TIMESFM_CHRONOS2_MODEL_PATH    Chronos-2 ONNX path
+ *   TIMESFM_CHRONOS3_MODEL_PATH    Chronos-3 ONNX path
  *   GIFT_EVAL_SUBSET               default JSONL path
  */
 
@@ -64,7 +66,10 @@ import {
   combineQuantileForecasts,
   createForecastConfig,
 } from '../packages/timesfm-core/src/index.ts';
-import { createChronos2Forecaster } from '../packages/timesfm-node/src/index.ts';
+import {
+  createChronos2Forecaster,
+  createChronos3Forecaster,
+} from '../packages/timesfm-node/src/index.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -115,13 +120,14 @@ const { values } = parseArgs({
     data: { type: 'string', short: 'd' },
     json: { type: 'string' },
     md: { type: 'string' },
-    models: { type: 'string', default: 'timesfm,chronos2,baselines' },
+    models: { type: 'string', default: 'timesfm,chronos2,chronos3,baselines' },
     'max-context': { type: 'string', default: '2048' },
     'ensemble-learning-rate': { type: 'string', default: '0.5' },
     'ensemble-min-weight': { type: 'string', default: '0.2' },
     'forecast-cache': { type: 'string' },
     'timesfm-model': { type: 'string' },
     'chronos-model': { type: 'string' },
+    'chronos3-model': { type: 'string' },
     configs: { type: 'string' },
     'limit-per-config': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -135,13 +141,14 @@ if (values.help) {
       `  -d, --data <file>          GIFT-Eval subset JSONL (default: $GIFT_EVAL_SUBSET)\n` +
       `      --json <file>          Write JSON report\n` +
       `      --md <file>            Write Markdown report\n` +
-      `      --models <list>        timesfm,chronos2,baselines (default: all)\n` +
+      `      --models <list>        timesfm,chronos2,chronos3,baselines (default: all)\n` +
       `      --max-context <n>      Context cap for both models (default: 2048)\n` +
       `      --ensemble-learning-rate <eta>  Hedge learning rate for adaptive ensembling (default: 0.5)\n` +
       `      --ensemble-min-weight <w>  Hedge weight floor (default: 0.2)\n` +
       `      --forecast-cache <file>  Cache/reuse per-window model forecasts\n` +
       `      --timesfm-model <path> TimesFM ONNX model path\n` +
       `      --chronos-model <path> Chronos-2 ONNX model path\n` +
+      `      --chronos3-model <path> Chronos-3 ONNX model path\n` +
       `      --configs <list>       Comma-separated config filter\n` +
       `      --limit-per-config <n> Cap windows per config\n` +
       `  -h, --help                 Show help`,
@@ -215,6 +222,18 @@ function resolveChronosModel(): string {
       path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos2-model', 'chronos-2.onnx'),
     ],
     'Chronos-2',
+  );
+}
+
+function resolveChronos3Model(): string {
+  return resolveFirstExisting(
+    [
+      values['chronos3-model'] ?? '',
+      process.env.TIMESFM_CHRONOS3_MODEL_PATH ?? '',
+      path.join(ROOT, 'models', 'chronos-3-tiny.onnx'),
+      path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos-3-tiny.onnx'),
+    ],
+    'Chronos-3',
   );
 }
 
@@ -333,6 +352,26 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
   };
 }
 
+async function createChronos3Runner(modelPath: string): Promise<ModelRunner> {
+  const forecaster = await createChronos3Forecaster(modelPath, { maxContext });
+  return {
+    name: 'chronos-3-tiny',
+    async forecast(_window, context, horizon) {
+      const out = await forecaster.forecast({ targets: [context], horizon });
+      const pointRow = out.pointForecast[0]!;
+      const point = new Array<number>(horizon);
+      for (let h = 0; h < horizon; h++) point[h] = pointRow[h]!;
+      return {
+        point,
+        quantiles: toQuantilePaths(out.quantileForecast as Float32Array[][], horizon),
+      };
+    },
+    async dispose() {
+      await forecaster.dispose();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Evaluation
 // ---------------------------------------------------------------------------
@@ -390,6 +429,15 @@ interface EnsembleReportShape {
   weightSweep: Array<EnsembleSweepPoint & { timesfmWeight: number }>;
 }
 
+interface EqualEnsembleCombo {
+  id: string;
+  members: string[];
+  summary: GiftEvalSummary;
+  normalizedMase: number;
+  vsSingle: Record<string, GiftEvalComparison>;
+  bootstrapRatio: Record<string, { wql: BootstrapRatio; mase: BootstrapRatio }>;
+}
+
 interface ConfigReport {
   config: string;
   domain: string;
@@ -429,11 +477,11 @@ async function main(): Promise<void> {
   // one model never shifts the alignment of paired comparisons.
   const baselineNames = ['naive', 'seasonal-naive'];
   const scoresByModel = new Map<string, Map<number, GiftEvalWindowScores>>();
-  for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2']) {
+  for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2', 'chronos-3-tiny']) {
     scoresByModel.set(name, new Map());
   }
   const forecastsByModel = new Map<string, Map<number, GiftEvalForecast>>();
-  for (const name of ['timesfm-2.5', 'chronos-2']) {
+  for (const name of ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny']) {
     forecastsByModel.set(name, new Map());
   }
   const indicesByConfig = new Map<string, number[]>();
@@ -500,15 +548,16 @@ async function main(): Promise<void> {
     }
   }
 
-  const runnerNames: Array<'timesfm' | 'chronos2'> = [];
+  const runnerNames: Array<'timesfm' | 'chronos2' | 'chronos3'> = [];
   if (enabledModels.has('timesfm')) runnerNames.push('timesfm');
   if (enabledModels.has('chronos2')) runnerNames.push('chronos2');
+  if (enabledModels.has('chronos3')) runnerNames.push('chronos3');
 
   const cachePath = values['forecast-cache'];
   const windowSignature = orderedEntries.map(
     (w) => `${w.config}|${w.itemId ?? ''}|${w.frequency}|${w.future.length}`,
   );
-  let cacheHit = false;
+  const loadedFromCache = new Set<string>();
   if (cachePath && fs.existsSync(cachePath)) {
     const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as {
       schema: number;
@@ -535,19 +584,32 @@ async function main(): Promise<void> {
           target.set(index, forecast);
           recordWindow(modelName, index, window, forecast);
         }
+        if (Object.keys(entries).length > 0) loadedFromCache.add(modelName);
       }
-      cacheHit = true;
       console.log(`[gift-eval] loaded cached forecasts from ${cachePath}`);
     }
   }
 
-  if (!cacheHit) {
-    for (const kind of runnerNames) {
-      const modelPath = kind === 'timesfm' ? resolveTimesfmModel() : resolveChronosModel();
+  const kindModelName: Record<'timesfm' | 'chronos2' | 'chronos3', string> = {
+    timesfm: 'timesfm-2.5',
+    chronos2: 'chronos-2',
+    chronos3: 'chronos-3-tiny',
+  };
+  const pendingKinds = runnerNames.filter((kind) => !loadedFromCache.has(kindModelName[kind]));
+  if (pendingKinds.length > 0) {
+    for (const kind of pendingKinds) {
+      const modelPath =
+        kind === 'timesfm'
+          ? resolveTimesfmModel()
+          : kind === 'chronos2'
+            ? resolveChronosModel()
+            : resolveChronos3Model();
       const runner =
         kind === 'timesfm'
           ? await createTimesfmRunner(modelPath)
-          : await createChronosRunner(modelPath);
+          : kind === 'chronos2'
+            ? await createChronosRunner(modelPath)
+            : await createChronos3Runner(modelPath);
       console.log(`[gift-eval] loaded ${runner.name} from ${modelPath}`);
       const startedAt = Date.now();
       let processed = 0;
@@ -602,13 +664,131 @@ async function main(): Promise<void> {
     }
   }
 
+  const seasonalNaiveScores = scoresByModel.get('seasonal-naive')!;
+
+  const scoresInOrder = (map: Map<number, GiftEvalWindowScores>): GiftEvalWindowScores[] => {
+    const out: GiftEvalWindowScores[] = [];
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const scores = map.get(index);
+      if (scores) out.push(scores);
+    }
+    return out;
+  };
+  const summarizeMap = (map: Map<number, GiftEvalWindowScores>): EnsembleSweepPoint => {
+    const ratios: number[] = [];
+    for (const config of configOrder) {
+      const candidate: GiftEvalWindowScores[] = [];
+      const baseline: GiftEvalWindowScores[] = [];
+      for (const index of indicesByConfig.get(config) ?? []) {
+        const c = map.get(index);
+        const b = seasonalNaiveScores.get(index);
+        if (c && b) {
+          candidate.push(c);
+          baseline.push(b);
+        }
+      }
+      const candidateSummary = summarizeGiftEval(candidate);
+      const baselineSummary = summarizeGiftEval(baseline);
+      if (
+        candidateSummary.windows > 0 &&
+        Number.isFinite(candidateSummary.mase) &&
+        baselineSummary.mase > 0
+      ) {
+        ratios.push(candidateSummary.mase / baselineSummary.mase);
+      }
+    }
+    return {
+      summary: summarizeGiftEval(scoresInOrder(map)),
+      normalizedMase: geometricMean(ratios),
+    };
+  };
+  const compareMaps = (
+    a: Map<number, GiftEvalWindowScores>,
+    b: Map<number, GiftEvalWindowScores>,
+  ): GiftEvalComparison => {
+    const left: GiftEvalWindowScores[] = [];
+    const right: GiftEvalWindowScores[] = [];
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const x = a.get(index);
+      const y = b.get(index);
+      if (x && y) {
+        left.push(x);
+        right.push(y);
+      }
+    }
+    return compareGiftEvalScores(left, right);
+  };
+
+  const pairedBootstrapDiff = (
+    candidateMap: Map<number, GiftEvalWindowScores>,
+    baselineMap: Map<number, GiftEvalWindowScores>,
+    metric: 'wql' | 'mase',
+  ): BootstrapDiff => {
+    const diffs: number[] = [];
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const candidate = candidateMap.get(index);
+      const baseline = baselineMap.get(index);
+      if (
+        candidate &&
+        baseline &&
+        Number.isFinite(candidate[metric]) &&
+        Number.isFinite(baseline[metric])
+      ) {
+        diffs.push(candidate[metric] - baseline[metric]);
+      }
+    }
+    const resamples = 2000;
+    const confidence = 0.95;
+    const interval = bootstrapCI(diffs, { resamples, confidence, seed: 20261223 });
+    return {
+      windows: diffs.length,
+      meanDiff: interval?.mean ?? Number.NaN,
+      lower: interval?.lower ?? Number.NaN,
+      upper: interval?.upper ?? Number.NaN,
+      confidence,
+      resamples,
+    };
+  };
+
+  const pairedBootstrapRatio = (
+    candidateMap: Map<number, GiftEvalWindowScores>,
+    baselineMap: Map<number, GiftEvalWindowScores>,
+    metric: 'wql' | 'mase',
+  ): BootstrapRatio => {
+    const logRatios: number[] = [];
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const candidate = candidateMap.get(index);
+      const baseline = baselineMap.get(index);
+      if (
+        candidate &&
+        baseline &&
+        Number.isFinite(candidate[metric]) &&
+        Number.isFinite(baseline[metric]) &&
+        candidate[metric]! > 0 &&
+        baseline[metric]! > 0
+      ) {
+        logRatios.push(Math.log(candidate[metric]! / baseline[metric]!));
+      }
+    }
+    const resamples = 2000;
+    const confidence = 0.95;
+    const interval = bootstrapCI(logRatios, { resamples, confidence, seed: 20261223 });
+    return {
+      windows: logRatios.length,
+      ratio: interval ? Math.exp(interval.mean) : Number.NaN,
+      lower: interval ? Math.exp(interval.lower) : Number.NaN,
+      upper: interval ? Math.exp(interval.upper) : Number.NaN,
+      confidence,
+      resamples,
+    };
+  };
+
   // ---- Ensemble: TimesFM 2.5 + Chronos-2 (Vincentized quantile averaging) ----
   let ensembleReport: EnsembleReportShape | null = null;
 
   if (enabledModels.has('timesfm') && enabledModels.has('chronos2')) {
     const tfScores = scoresByModel.get('timesfm-2.5')!;
     const chScores = scoresByModel.get('chronos-2')!;
-    const seasonalNaiveScores = scoresByModel.get('seasonal-naive')!;
     const tfForecasts = forecastsByModel.get('timesfm-2.5')!;
     const chForecasts = forecastsByModel.get('chronos-2')!;
 
@@ -665,123 +845,6 @@ async function main(): Promise<void> {
       }
     }
 
-    const scoresInOrder = (map: Map<number, GiftEvalWindowScores>): GiftEvalWindowScores[] => {
-      const out: GiftEvalWindowScores[] = [];
-      for (let index = 0; index < orderedEntries.length; index++) {
-        const scores = map.get(index);
-        if (scores) out.push(scores);
-      }
-      return out;
-    };
-    const summarizeMap = (map: Map<number, GiftEvalWindowScores>): EnsembleSweepPoint => {
-      const ratios: number[] = [];
-      for (const config of configOrder) {
-        const candidate: GiftEvalWindowScores[] = [];
-        const baseline: GiftEvalWindowScores[] = [];
-        for (const index of indicesByConfig.get(config) ?? []) {
-          const c = map.get(index);
-          const b = seasonalNaiveScores.get(index);
-          if (c && b) {
-            candidate.push(c);
-            baseline.push(b);
-          }
-        }
-        const candidateSummary = summarizeGiftEval(candidate);
-        const baselineSummary = summarizeGiftEval(baseline);
-        if (
-          candidateSummary.windows > 0 &&
-          Number.isFinite(candidateSummary.mase) &&
-          baselineSummary.mase > 0
-        ) {
-          ratios.push(candidateSummary.mase / baselineSummary.mase);
-        }
-      }
-      return {
-        summary: summarizeGiftEval(scoresInOrder(map)),
-        normalizedMase: geometricMean(ratios),
-      };
-    };
-    const compareMaps = (
-      a: Map<number, GiftEvalWindowScores>,
-      b: Map<number, GiftEvalWindowScores>,
-    ): GiftEvalComparison => {
-      const left: GiftEvalWindowScores[] = [];
-      const right: GiftEvalWindowScores[] = [];
-      for (let index = 0; index < orderedEntries.length; index++) {
-        const x = a.get(index);
-        const y = b.get(index);
-        if (x && y) {
-          left.push(x);
-          right.push(y);
-        }
-      }
-      return compareGiftEvalScores(left, right);
-    };
-
-    const pairedBootstrapDiff = (
-      candidateMap: Map<number, GiftEvalWindowScores>,
-      baselineMap: Map<number, GiftEvalWindowScores>,
-      metric: 'wql' | 'mase',
-    ): BootstrapDiff => {
-      const diffs: number[] = [];
-      for (let index = 0; index < orderedEntries.length; index++) {
-        const candidate = candidateMap.get(index);
-        const baseline = baselineMap.get(index);
-        if (
-          candidate &&
-          baseline &&
-          Number.isFinite(candidate[metric]) &&
-          Number.isFinite(baseline[metric])
-        ) {
-          diffs.push(candidate[metric] - baseline[metric]);
-        }
-      }
-      const resamples = 2000;
-      const confidence = 0.95;
-      const interval = bootstrapCI(diffs, { resamples, confidence, seed: 20261223 });
-      return {
-        windows: diffs.length,
-        meanDiff: interval?.mean ?? Number.NaN,
-        lower: interval?.lower ?? Number.NaN,
-        upper: interval?.upper ?? Number.NaN,
-        confidence,
-        resamples,
-      };
-    };
-
-    const pairedBootstrapRatio = (
-      candidateMap: Map<number, GiftEvalWindowScores>,
-      baselineMap: Map<number, GiftEvalWindowScores>,
-      metric: 'wql' | 'mase',
-    ): BootstrapRatio => {
-      const logRatios: number[] = [];
-      for (let index = 0; index < orderedEntries.length; index++) {
-        const candidate = candidateMap.get(index);
-        const baseline = baselineMap.get(index);
-        if (
-          candidate &&
-          baseline &&
-          Number.isFinite(candidate[metric]) &&
-          Number.isFinite(baseline[metric]) &&
-          candidate[metric]! > 0 &&
-          baseline[metric]! > 0
-        ) {
-          logRatios.push(Math.log(candidate[metric]! / baseline[metric]!));
-        }
-      }
-      const resamples = 2000;
-      const confidence = 0.95;
-      const interval = bootstrapCI(logRatios, { resamples, confidence, seed: 20261223 });
-      return {
-        windows: logRatios.length,
-        ratio: interval ? Math.exp(interval.mean) : Number.NaN,
-        lower: interval ? Math.exp(interval.lower) : Number.NaN,
-        upper: interval ? Math.exp(interval.upper) : Number.NaN,
-        confidence,
-        resamples,
-      };
-    };
-
     const adaptiveMap = adaptiveMaps[defaultHedgeIndex]!;
     ensembleReport = {
       learningRate: ensembleLearningRate,
@@ -828,6 +891,63 @@ async function main(): Promise<void> {
     );
   }
 
+  // ---- Label-free equal-weight ensembles across all enabled neural backends ----
+  const neuralModelNames = ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny'].filter((name) => {
+    const enabled =
+      (name === 'timesfm-2.5' && enabledModels.has('timesfm')) ||
+      (name === 'chronos-2' && enabledModels.has('chronos2')) ||
+      (name === 'chronos-3-tiny' && enabledModels.has('chronos3'));
+    return enabled && (scoresByModel.get(name)?.size ?? 0) > 0;
+  });
+  const ensembleCombos: EqualEnsembleCombo[] = [];
+  const comboSets: string[][] = [];
+  for (let i = 0; i < neuralModelNames.length; i++) {
+    for (let j = i + 1; j < neuralModelNames.length; j++) {
+      comboSets.push([neuralModelNames[i]!, neuralModelNames[j]!]);
+    }
+  }
+  if (neuralModelNames.length >= 3) comboSets.push([...neuralModelNames]);
+  for (const members of comboSets) {
+    const map = new Map<number, GiftEvalWindowScores>();
+    const weights = members.map(() => 1 / members.length);
+    for (let index = 0; index < orderedEntries.length; index++) {
+      const memberForecasts = members.map((m) => forecastsByModel.get(m)?.get(index));
+      if (memberForecasts.some((f) => !f)) continue;
+      map.set(
+        index,
+        scoreGiftEvalWindow(
+          orderedEntries[index]!,
+          combineQuantileForecasts(memberForecasts as GiftEvalForecast[], weights),
+        ),
+      );
+    }
+    if (map.size === 0) continue;
+    const point = summarizeMap(map);
+    const vsSingle: Record<string, GiftEvalComparison> = {};
+    const bootstrapRatio: Record<string, { wql: BootstrapRatio; mase: BootstrapRatio }> = {};
+    for (const member of members) {
+      const baselineMap = scoresByModel.get(member)!;
+      vsSingle[member] = compareMaps(map, baselineMap);
+      bootstrapRatio[member] = {
+        wql: pairedBootstrapRatio(map, baselineMap, 'wql'),
+        mase: pairedBootstrapRatio(map, baselineMap, 'mase'),
+      };
+    }
+    const combo: EqualEnsembleCombo = {
+      id: members.join('+'),
+      members,
+      ...point,
+      vsSingle,
+      bootstrapRatio,
+    };
+    scoresByModel.set(combo.id, map);
+    ensembleCombos.push(combo);
+    console.log(
+      `[gift-eval] ensemble[${combo.id}] WQL=${point.summary.wql.toFixed(4)} ` +
+        `MAE=${point.summary.mae.toFixed(2)} normMASE=${point.normalizedMase.toFixed(4)}`,
+    );
+  }
+
   // ---- Per-config aggregation ----
   const configReports: ConfigReport[] = [];
   for (const config of configOrder) {
@@ -839,6 +959,7 @@ async function main(): Promise<void> {
     for (const name of scoresByModel.keys()) {
       if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
       if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
+      if (name === 'chronos-3-tiny' && !enabledModels.has('chronos3')) continue;
       const scores = scoresFor(name, indices);
       if (scores.length === 0) continue;
       summary[name] = summarizeGiftEval(scores);
@@ -892,6 +1013,7 @@ async function main(): Promise<void> {
     for (const name of scoresByModel.keys()) {
       if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
       if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
+      if (name === 'chronos-3-tiny' && !enabledModels.has('chronos3')) continue;
       const scores = scoresFor(name, indices);
       if (scores.length > 0) summaries[name] = summarizeGiftEval(scores);
     }
@@ -900,23 +1022,52 @@ async function main(): Promise<void> {
 
   // ---- Head-to-head ----
   const headToHead: Record<string, unknown> = {};
-  const headToHeadDomains: Record<string, Record<string, GiftEvalComparison>> = {};
-  if (enabledModels.has('timesfm') && enabledModels.has('chronos2')) {
-    const overallPair = pairedFor('timesfm-2.5', 'chronos-2', allIndices);
-    headToHead.overall = compareGiftEvalScores(overallPair.candidate, overallPair.baseline);
-    headToHead.perConfig = Object.fromEntries(
-      configReports.map((report) => {
-        const pair = pairedFor('timesfm-2.5', 'chronos-2', indicesByConfig.get(report.config)!);
-        return [report.config, compareGiftEvalScores(pair.candidate, pair.baseline)];
-      }),
-    );
-    for (const domain of domainOrder) {
-      const pair = pairedFor('timesfm-2.5', 'chronos-2', indicesByDomain.get(domain)!);
-      headToHeadDomains[domain] = {
-        timesfmVsChronos2: compareGiftEvalScores(pair.candidate, pair.baseline),
+  {
+    const has = (name: string): boolean =>
+      name === 'timesfm-2.5'
+        ? enabledModels.has('timesfm')
+        : name === 'chronos-2'
+          ? enabledModels.has('chronos2')
+          : enabledModels.has('chronos3');
+    const pairDefs: Array<[string, string]> = [];
+    if (has('timesfm-2.5') && has('chronos-2')) pairDefs.push(['timesfm-2.5', 'chronos-2']);
+    if (has('chronos-3-tiny') && has('timesfm-2.5'))
+      pairDefs.push(['chronos-3-tiny', 'timesfm-2.5']);
+    if (has('chronos-3-tiny') && has('chronos-2')) pairDefs.push(['chronos-3-tiny', 'chronos-2']);
+    const pairs: Record<
+      string,
+      {
+        candidate: string;
+        baseline: string;
+        overall: GiftEvalComparison;
+        perConfig: Record<string, GiftEvalComparison>;
+        byDomain: Record<string, GiftEvalComparison>;
+      }
+    > = {};
+    for (const [candidate, baseline] of pairDefs) {
+      const overallPair = pairedFor(candidate, baseline, allIndices);
+      if (overallPair.candidate.length === 0) continue;
+      const perConfig: Record<string, GiftEvalComparison> = {};
+      for (const report of configReports) {
+        const pair = pairedFor(candidate, baseline, indicesByConfig.get(report.config)!);
+        perConfig[report.config] = compareGiftEvalScores(pair.candidate, pair.baseline);
+      }
+      const byDomain: Record<string, GiftEvalComparison> = {};
+      for (const domain of domainOrder) {
+        const pair = pairedFor(candidate, baseline, indicesByDomain.get(domain)!);
+        byDomain[domain] = compareGiftEvalScores(pair.candidate, pair.baseline);
+      }
+      pairs[`${candidate} vs ${baseline}`] = {
+        candidate,
+        baseline,
+        overall: compareGiftEvalScores(overallPair.candidate, overallPair.baseline),
+        perConfig,
+        byDomain,
       };
     }
-    headToHead.byDomain = headToHeadDomains;
+    headToHead.pairs = pairs;
+    const legacy = pairs['timesfm-2.5 vs chronos-2'];
+    if (legacy) headToHead.overall = legacy.overall;
   }
 
   // Normalized MASE across configs (GIFT-Eval leaderboard convention).
@@ -934,7 +1085,7 @@ async function main(): Promise<void> {
   }
 
   const report = {
-    schema: 3,
+    schema: 4,
     benchmark: 'gift-eval-parquet-subset',
     generatedAt: new Date().toISOString(),
     protocol: {
@@ -964,6 +1115,7 @@ async function main(): Promise<void> {
     normalizedMase: normalizedMaseSummary,
     headToHead,
     ensemble: ensembleReport,
+    ensembleCombos,
     perConfig: configReports,
     errors,
   };
@@ -1003,6 +1155,7 @@ interface ReportShape {
   normalizedMase: Record<string, { configs: number; geometricMean: number }>;
   headToHead: Record<string, unknown>;
   ensemble: EnsembleReportShape | null;
+  ensembleCombos: EqualEnsembleCombo[];
   perConfig: ConfigReport[];
   errors: Array<{ model: string; config: string; itemId: string; message: string }>;
 }
@@ -1024,15 +1177,20 @@ function renderConsoleSummary(report: ReportShape): string {
       }`,
     );
   }
-  const h2h = report.headToHead.overall as GiftEvalComparison | undefined;
-  if (h2h) {
+  const pairs = (report.headToHead.pairs ?? {}) as Record<string, { overall: GiftEvalComparison }>;
+  for (const [label, pair] of Object.entries(pairs)) {
+    const h2h = pair.overall;
     lines.push(
-      `  timesfm-2.5 vs chronos-2: WQL ratio=${fmt(h2h.wqlRatio)} winRate=${fmt(
-        h2h.wqlWinRate,
-        3,
-      )} (${h2h.wqlWins}W/${h2h.wqlTies}T/${h2h.wqlLosses}L), MAE ratio=${fmt(
-        h2h.maeRatio,
-      )} winRate=${fmt(h2h.maeWinRate, 3)}`,
+      `  ${label}: WQL ratio=${fmt(h2h.wqlRatio)} winRate=${fmt(h2h.wqlWinRate, 3)} ` +
+        `(${h2h.wqlWins}W/${h2h.wqlTies}T/${h2h.wqlLosses}L), MAE ratio=${fmt(h2h.maeRatio)} ` +
+        `winRate=${fmt(h2h.maeWinRate, 3)}`,
+    );
+  }
+  for (const combo of report.ensembleCombos) {
+    const norm = combo.normalizedMase;
+    lines.push(
+      `  ensemble[${combo.members.length}-way ${combo.id}] WQL=${fmt(combo.summary.wql)} ` +
+        `MAE=${fmt(combo.summary.mae)} normMASE=${fmt(norm)}`,
     );
   }
   return lines.join('\n');
@@ -1040,11 +1198,11 @@ function renderConsoleSummary(report: ReportShape): string {
 
 function renderMarkdown(report: ReportShape): string {
   const lines: string[] = [];
-  lines.push('# GIFT-Eval Head-to-Head: TimesFM 2.5 ONNX vs Chronos-2 ONNX');
+  lines.push('# GIFT-Eval Head-to-Head: TimesFM 2.5, Chronos-2 and Chronos-3 Tiny ONNX');
   lines.push('');
   lines.push(
     '> Generated by `pnpm exec tsx scripts/gift-eval-benchmark.mts`. ' +
-      'This report quantifies the two ONNX backends shipped in this repository on an identical ' +
+      'This report quantifies the ONNX backends shipped in this repository on an identical ' +
       'GIFT-Eval subset, using the leaderboard metric definitions and a shared context cap.',
   );
   lines.push('');
@@ -1054,7 +1212,7 @@ function renderMarkdown(report: ReportShape): string {
     `- **Data**: \`${report.protocol.dataSource}\` — ${report.protocol.configs} configs, ${report.protocol.windows} windows total (deterministic per-config subsample).`,
   );
   lines.push(
-    `- **Context**: last ${report.protocol.contextCap} observations for both models; horizon = window future length.`,
+    `- **Context**: last ${report.protocol.contextCap} observations for every model; horizon = window future length.`,
   );
   lines.push(
     '- **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90, |y|-normalized), MAE, RMSE, 80% coverage; NaN future labels masked.',
@@ -1078,14 +1236,17 @@ function renderMarkdown(report: ReportShape): string {
   lines.push('');
   lines.push('| Model | Windows | MAE | RMSE | MASE | WQL | 80% coverage | normMASE (geo) |');
   lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
-  for (const name of [
+  const overallNames: string[] = [
     'timesfm-2.5',
     'chronos-2',
+    'chronos-3-tiny',
+    ...report.ensembleCombos.map((combo) => combo.id),
     'ensemble-adaptive',
     'ensemble-equal',
     'seasonal-naive',
     'naive',
-  ]) {
+  ];
+  for (const name of [...new Set(overallNames)]) {
     const summary = report.overall[name];
     if (!summary) continue;
     const norm = report.normalizedMase[name];
@@ -1099,45 +1260,56 @@ function renderMarkdown(report: ReportShape): string {
   }
   lines.push('');
 
-  const h2h = report.headToHead.overall as GiftEvalComparison | undefined;
-  if (h2h) {
-    lines.push('## Head-to-head: TimesFM 2.5 vs Chronos-2');
+  const pairs = (report.headToHead.pairs ?? {}) as Record<
+    string,
+    {
+      candidate: string;
+      baseline: string;
+      overall: GiftEvalComparison;
+      perConfig: Record<string, GiftEvalComparison>;
+      byDomain: Record<string, GiftEvalComparison>;
+    }
+  >;
+  if (Object.keys(pairs).length > 0) {
+    lines.push('## Paired head-to-head comparisons');
     lines.push('');
     lines.push(
-      `- Paired windows: **${h2h.windows}** — WQL wins **${h2h.wqlWins}** / ties **${h2h.wqlTies}** / losses **${h2h.wqlLosses}** ` +
-        `(win rate ${fmt(h2h.wqlWinRate, 3)}; geometric-mean ratio ${fmt(h2h.wqlRatio)}).`,
-    );
-    lines.push(
-      `- MAE wins **${h2h.maeWins}** / ties **${h2h.maeTies}** / losses **${h2h.maeLosses}** ` +
-        `(win rate ${fmt(h2h.maeWinRate, 3)}; geometric-mean ratio ${fmt(h2h.maeRatio)}).`,
-    );
-    lines.push(
-      '- Ratio < 1 means TimesFM 2.5 has lower error than Chronos-2 on the paired windows.',
+      'Each pair is compared on identical windows. Ratio < 1 means the first model has lower ' +
+        'error than the second on the paired windows.',
     );
     lines.push('');
-    lines.push('### By domain');
-    lines.push('');
     lines.push(
-      '| Domain | Windows | TimesFM WQL | Chronos-2 WQL | WQL ratio (TF/Ch) | WQL win rate | MAE ratio (TF/Ch) |',
+      '| Pair (A vs B) | Windows | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) | MAE win rate A |',
     );
-    lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: |');
-    const byDomain = report.byDomain;
-    const h2hByDomain = (report.headToHead.byDomain ?? {}) as Record<
-      string,
-      { timesfmVsChronos2: GiftEvalComparison }
-    >;
-    for (const domain of Object.keys(byDomain).sort()) {
-      const tf = byDomain[domain]!['timesfm-2.5'];
-      const ch = byDomain[domain]!['chronos-2'];
-      const cmp = h2hByDomain[domain]?.timesfmVsChronos2;
-      if (!tf || !ch) continue;
+    lines.push('| --- | ---: | ---: | ---: | ---: | ---: |');
+    for (const [label, pair] of Object.entries(pairs)) {
+      const h2h = pair.overall;
       lines.push(
-        `| ${domain} | ${tf.windows} | ${fmt(tf.wql)} | ${fmt(ch.wql)} | ${fmt(
-          cmp?.wqlRatio,
-        )} | ${fmt(cmp?.wqlWinRate, 3)} | ${fmt(cmp?.maeRatio)} |`,
+        `| ${label} | ${h2h.windows} | ${fmt(h2h.wqlRatio)} | ${fmt(h2h.wqlWinRate, 3)} | ` +
+          `${fmt(h2h.maeRatio)} | ${fmt(h2h.maeWinRate, 3)} |`,
       );
     }
     lines.push('');
+    for (const [label, pair] of Object.entries(pairs)) {
+      lines.push(`### ${label} by domain`);
+      lines.push('');
+      lines.push(
+        '| Domain | Windows | A WQL | B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |',
+      );
+      lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: |');
+      const summaryA = report.byDomain;
+      for (const domain of Object.keys(summaryA).sort()) {
+        const a = report.byDomain[domain]?.[pair.candidate];
+        const b = report.byDomain[domain]?.[pair.baseline];
+        const cmp = pair.byDomain[domain];
+        if (!a || !b) continue;
+        lines.push(
+          `| ${domain} | ${a.windows} | ${fmt(a.wql)} | ${fmt(b.wql)} | ${fmt(cmp?.wqlRatio)} | ` +
+            `${fmt(cmp?.wqlWinRate, 3)} | ${fmt(cmp?.maeRatio)} |`,
+        );
+      }
+      lines.push('');
+    }
   }
 
   const ensemble = report.ensemble;
@@ -1145,7 +1317,7 @@ function renderMarkdown(report: ReportShape): string {
     lines.push('## Ensemble: TimesFM 2.5 + Chronos-2');
     lines.push('');
     lines.push(
-      'The two shipped backends are combined by weighted quantile averaging ' +
+      'TimesFM 2.5 and Chronos-2 are combined by weighted quantile averaging ' +
         '(`combineQuantileForecasts`, Vincentization of q10..q90 plus point paths). ' +
         '`ensemble-equal` uses fixed 50/50 weights. `ensemble-adaptive` uses the online ' +
         'Hedge update (`AdaptiveEnsemble`) with learning rate ' +
@@ -1264,40 +1436,74 @@ function renderMarkdown(report: ReportShape): string {
     lines.push('');
   }
 
+  if (report.ensembleCombos.length > 0) {
+    lines.push('## Label-free ensemble combinations');
+    lines.push('');
+    lines.push(
+      'Equal-weight Vincentized quantile averaging (`combineQuantileForecasts`) across the enabled ' +
+        'backends. Weights are fixed and never use labels, so every row is a valid benchmark result.',
+    );
+    lines.push('');
+    lines.push('| Combination | Members | WQL | MAE | MASE | 80% coverage | normMASE (geo) |');
+    lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: |');
+    for (const combo of report.ensembleCombos) {
+      lines.push(
+        `| ${combo.id} | ${combo.members.join(' + ')} | ${fmt(combo.summary.wql)} | ${fmt(combo.summary.mae)} | ` +
+          `${fmt(combo.summary.mase, 3)} | ${fmt(combo.summary.coverage80, 3)} | ${fmt(combo.normalizedMase)} |`,
+      );
+    }
+    lines.push('');
+    for (const combo of report.ensembleCombos) {
+      lines.push(`### ${combo.id}`);
+      lines.push('');
+      for (const member of combo.members) {
+        const cmp = combo.vsSingle[member];
+        if (!cmp) continue;
+        const boot = combo.bootstrapRatio[member];
+        lines.push(
+          `- vs ${member}: WQL ratio ${fmt(cmp.wqlRatio)} (wins ${cmp.wqlWins} / ties ${cmp.wqlTies} / ` +
+            `losses ${cmp.wqlLosses}), MAE ratio ${fmt(cmp.maeRatio)}` +
+            (boot
+              ? `; paired bootstrap WQL ratio ${fmt(boot.wql.ratio)} ` +
+                `[${fmt(boot.wql.lower)}, ${fmt(boot.wql.upper)}], MASE ratio ${fmt(boot.mase.ratio)} ` +
+                `[${fmt(boot.mase.lower)}, ${fmt(boot.mase.upper)}]`
+              : '') +
+            '.',
+        );
+      }
+      lines.push('');
+    }
+  }
+
   lines.push('## Per-config results');
   lines.push('');
-  lines.push(
-    '| Config | n | TF MASE | Ch MASE | TF WQL | Ch WQL | TF MAE | Ch MAE | WQL ratio (TF/Ch) | WQL winner | normMASE TF | normMASE Ch |',
+  const singleModels = ['timesfm-2.5', 'chronos-2', 'chronos-3-tiny'].filter((name) =>
+    report.perConfig.some((row) => row.summary[name] !== undefined),
   );
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |');
-  const perConfigHeadToHead = (report.headToHead.perConfig ?? {}) as Record<
-    string,
-    GiftEvalComparison
-  >;
-  for (const row of report.perConfig) {
-    const tf = row.summary['timesfm-2.5'];
-    const ch = row.summary['chronos-2'];
-    const cmp = perConfigHeadToHead[row.config];
-    const winner =
-      !tf || !ch
-        ? 'n/a'
-        : Number.isFinite(cmp?.wqlRatio)
-          ? cmp!.wqlRatio < 1
-            ? 'TimesFM'
-            : cmp!.wqlRatio > 1
-              ? 'Chronos-2'
-              : 'tie'
-          : 'n/a';
-    lines.push(
-      `| ${row.config} | ${row.windows} | ${fmt(tf?.mase, 3)} | ${fmt(ch?.mase, 3)} | ${fmt(
-        tf?.wql,
-      )} | ${fmt(ch?.wql)} | ${fmt(tf?.mae, 3)} | ${fmt(ch?.mae, 3)} | ${fmt(
-        cmp?.wqlRatio,
-      )} | ${winner} | ${fmt(row.normalizedMase['timesfm-2.5'], 3)} | ${fmt(
-        row.normalizedMase['chronos-2'],
-        3,
-      )} |`,
+  const shortName: Record<string, string> = {
+    'timesfm-2.5': 'TimesFM 2.5',
+    'chronos-2': 'Chronos-2',
+    'chronos-3-tiny': 'Chronos-3 Tiny',
+  };
+  const perHeader = ['Config', 'n'];
+  const perAlign = ['---', '---:'];
+  for (const model of singleModels) {
+    perHeader.push(
+      `${shortName[model] ?? model} MASE`,
+      `${shortName[model] ?? model} WQL`,
+      `${shortName[model] ?? model} normMASE`,
     );
+    perAlign.push('---:', '---:', '---:');
+  }
+  lines.push(`| ${perHeader.join(' | ')} |`);
+  lines.push(`| ${perAlign.join(' | ')} |`);
+  for (const row of report.perConfig) {
+    const cells = [row.config, String(row.windows)];
+    for (const model of singleModels) {
+      const summary = row.summary[model];
+      cells.push(fmt(summary?.mase, 3), fmt(summary?.wql), fmt(row.normalizedMase[model], 3));
+    }
+    lines.push(`| ${cells.join(' | ')} |`);
   }
   lines.push('');
 
@@ -1332,18 +1538,19 @@ function renderMarkdown(report: ReportShape): string {
   }
   lines.push('');
   lines.push(
-    '**SOTA status**: this repository executes the official TimesFM 2.5 200M weights (and offers a ' +
-      'Chronos-2 ONNX backend); runtime implementation does not change the weight-level accuracy ceiling. ' +
-      'On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best zero-shot model is ' +
-      '**PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, the newer ' +
+    '**SOTA status**: this repository executes the official TimesFM 2.5 200M weights and Apache-2.0 ' +
+      'Chronos-2 and Chronos-3 Tiny ONNX exports; runtime implementation does not change the weight-level ' +
+      'accuracy ceiling. On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best ' +
+      'zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, ' +
       '**TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. ' +
-      'Plans to narrow the gap: (1) export/ONNX-convert TimesFM-3 or Chronos-3 weights through the same backend ' +
-      'interface; (2) an ensemble layer over TimesFM 2.5 + Chronos-2 is shipped (`combineQuantileForecasts` / ' +
-      '`AdaptiveEnsemble`) and measured above — it improves both WQL and normalized MASE over either model but ' +
-      'cannot close the gap to newer weight sets on its own; ' +
-      '(3) integrate TiRex-2/Toto-2 ONNX backends once portable weights are available. ' +
-      'Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, ' +
-      'browser WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.',
+      'TimesFM-3 is intentionally **not** integrated because its license restricts redistribution and use here; ' +
+      'Chronos-3 is Apache-2.0 and is integrated in its 25M Tiny size (see the Chronos-3 rows above), with the ' +
+      'same export script supporting the Mini/Small sizes when more CPU is available. ' +
+      'The remaining gap is closed by (1) exporting larger Apache-2.0 Chronos-3 checkpoints and (2) equal-weight ' +
+      'ensemble combinations across the three backends measured above; reaching the top of the leaderboard ' +
+      'additionally requires larger/GPU weights or an agentic search layer (Acto-Agent style), not runtime work. ' +
+      'Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, browser ' +
+      'WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.',
   );
   lines.push('');
   lines.push('## Reproduction');

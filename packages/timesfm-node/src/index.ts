@@ -8,6 +8,8 @@
  *   - `TimesFMNodeEngine` — TimesFM 2.5 inference backed by `onnxruntime-node`
  *   - Chronos-2 ONNX backend — native multivariate and covariate-informed
  *     forecasting (`Chronos2Forecaster`, `createChronos2Forecaster`)
+ *   - Chronos-3 ONNX backend — native univariate forecasting with the
+ *     official pipeline enhancements (`Chronos3Forecaster`, `createChronos3Forecaster`)
  *
  * Install this single package to run TimesFM and Chronos-2 in Node.js.
  *
@@ -37,6 +39,25 @@ export type {
   OnnxTensorLike,
   OrtRuntimeLike,
 } from './chronos2.js';
+export {
+  CHRONOS3_DEFAULT_MAX_CONTEXT,
+  CHRONOS3_DEFAULT_MAX_HORIZON,
+  CHRONOS3_DEFAULT_MAX_OUTPUT_PATCHES,
+  CHRONOS3_MODEL_CONTEXT_LENGTH,
+  CHRONOS3_NATIVE_QUANTILE_LEVELS,
+  CHRONOS3_OUTPUT_PATCH_SIZE,
+  CHRONOS3_STANDARD_QUANTILE_LEVELS,
+  CHRONOS3_UPSAMPLING_FACTOR,
+  CHRONOS3_UPSAMPLING_MAX_HISTORY,
+  Chronos3Forecaster,
+  createChronos3Forecaster,
+  loadChronos3Session,
+} from './chronos3.js';
+export type {
+  Chronos3ForecastOutput,
+  Chronos3ForecastParams,
+  Chronos3Options,
+} from './chronos3.js';
 export {
   CHRONOS2_DEFAULT_MODEL_BYTES,
   CHRONOS2_DEFAULT_MODEL_SHA256,
