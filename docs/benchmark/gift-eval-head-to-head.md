@@ -6,6 +6,7 @@
 
 - **Data**: `Salesforce/GiftEvalParquet (short-term configs)` — 21 configs, 940 windows total (deterministic per-config subsample).
 - **Context**: last 2048 observations for every model; horizon = window future length.
+- **Chronos-3 enhancements**: official pipeline (symmetric averaging, 4× context upsampling, non-negative clipping, integer snapping), trend differencing mode `auto` (`auto` = daily or coarser, matching `predict_df`).
 - **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90, |y|-normalized), MAE, RMSE, 80% coverage; NaN future labels masked.
 - **Aggregation**: equal weight per window; `normMASE (geo)` = geometric mean across configs of `MASE_model / MASE_seasonal-naive`, matching the GIFT-Eval leaderboard statistic.
 
@@ -41,11 +42,11 @@
 | ------------------------------------ | ------: | -------: | -------: | -----: | -----: | -----------: | -----------------: |
 | timesfm-2.5                          |     940 | 160.6098 | 194.9222 | 3.3641 | 0.3296 |        0.802 |             0.6766 |
 | chronos-2                            |     940 | 168.4921 | 204.9993 | 3.2684 | 0.3251 |        0.769 |             0.6631 |
-| chronos-3-tiny                       |     940 | 158.1200 | 193.4197 | 3.0914 | 0.2821 |        0.862 |             0.6625 |
+| chronos-3-tiny                       |     940 | 156.0718 | 191.4534 | 3.1452 | 0.2819 |        0.854 |             0.6605 |
 | timesfm-2.5+chronos-2                |     940 | 160.8332 | 195.9298 | 3.2601 | 0.3219 |        0.787 |             0.6587 |
-| timesfm-2.5+chronos-3-tiny           |     940 | 155.0764 | 189.6357 | 3.1946 | 0.3018 |        0.837 |             0.6598 |
-| chronos-2+chronos-3-tiny             |     940 | 160.4077 | 196.0922 | 3.1249 | 0.3008 |        0.820 |             0.6537 |
-| timesfm-2.5+chronos-2+chronos-3-tiny |     940 | 157.4991 | 192.6693 | 3.1757 | 0.3064 |        0.812 |             0.6539 |
+| timesfm-2.5+chronos-3-tiny           |     940 | 153.8265 | 188.4157 | 3.2255 | 0.3017 |        0.832 |             0.6590 |
+| chronos-2+chronos-3-tiny             |     940 | 159.5871 | 195.2504 | 3.1603 | 0.3007 |        0.814 |             0.6530 |
+| timesfm-2.5+chronos-2+chronos-3-tiny |     940 | 156.7910 | 191.9633 | 3.1994 | 0.3063 |        0.809 |             0.6535 |
 | ensemble-adaptive                    |     940 | 163.4161 | 199.2500 | 3.2814 | 0.3229 |        0.785 |             0.6582 |
 | ensemble-equal                       |     940 | 160.8332 | 195.9298 | 3.2601 | 0.3219 |        0.787 |             0.6587 |
 | seasonal-naive                       |     940 | 228.7245 | 273.6181 | 4.4016 | 0.5018 |        0.129 | 1.0000 (reference) |
@@ -58,8 +59,8 @@ Each pair is compared on identical windows. Ratio < 1 means the first model has 
 | Pair (A vs B)                 | Windows | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) | MAE win rate A |
 | ----------------------------- | ------: | --------------: | -------------: | --------------: | -------------: |
 | timesfm-2.5 vs chronos-2      |     940 |          1.0305 |          0.463 |          0.9841 |          0.516 |
-| chronos-3-tiny vs timesfm-2.5 |     940 |          0.9617 |          0.539 |          0.9437 |          0.576 |
-| chronos-3-tiny vs chronos-2   |     940 |          0.9910 |          0.483 |          0.9462 |          0.562 |
+| chronos-3-tiny vs timesfm-2.5 |     940 |          0.9531 |          0.552 |          0.9413 |          0.574 |
+| chronos-3-tiny vs chronos-2   |     940 |          0.9825 |          0.480 |          0.9434 |          0.561 |
 
 ### timesfm-2.5 vs chronos-2 by domain
 
@@ -77,9 +78,9 @@ Each pair is compared on identical windows. Ratio < 1 means the first model has 
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |     300 | 0.0789 | 0.0840 |          0.9623 |          0.550 |          0.9495 |
+| Econ/Fin     |     300 | 0.0779 | 0.0840 |          0.9539 |          0.567 |          0.9487 |
 | Energy       |     221 | 0.3708 | 0.5078 |          0.8901 |          0.604 |          0.9083 |
-| Healthcare   |     120 | 0.0926 | 0.0994 |          1.0085 |          0.526 |          1.0163 |
+| Healthcare   |     120 | 0.0937 | 0.0994 |          0.9615 |          0.588 |          0.9973 |
 | Nature       |     107 | 0.6002 | 0.7314 |          0.9455 |          0.586 |          0.8218 |
 | Sales        |     100 | 0.6696 | 0.6745 |          0.9932 |          0.500 |          0.9765 |
 | Transport    |      50 | 0.2377 | 0.2342 |          1.0297 |          0.400 |          1.0093 |
@@ -89,9 +90,9 @@ Each pair is compared on identical windows. Ratio < 1 means the first model has 
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |     300 | 0.0789 | 0.0797 |          0.9744 |          0.547 |          0.9458 |
+| Econ/Fin     |     300 | 0.0779 | 0.0797 |          0.9659 |          0.540 |          0.9450 |
 | Energy       |     221 | 0.3708 | 0.4743 |          1.0178 |          0.448 |          0.9471 |
-| Healthcare   |     120 | 0.0926 | 0.0983 |          0.9591 |          0.491 |          0.9405 |
+| Healthcare   |     120 | 0.0937 | 0.0983 |          0.9160 |          0.482 |          0.9180 |
 | Nature       |     107 | 0.6002 | 0.7736 |          0.9542 |          0.465 |          0.8277 |
 | Sales        |     100 | 0.6696 | 0.6753 |          1.0021 |          0.565 |          1.0132 |
 | Transport    |      50 | 0.2377 | 0.2328 |          1.0315 |          0.300 |          1.0055 |
@@ -154,9 +155,9 @@ Equal-weight Vincentized quantile averaging (`combineQuantileForecasts`) across 
 | Combination                          | Members                                  |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) |
 | ------------------------------------ | ---------------------------------------- | -----: | -------: | ----: | -----------: | -------------: |
 | timesfm-2.5+chronos-2                | timesfm-2.5 + chronos-2                  | 0.3219 | 160.8332 | 3.260 |        0.787 |         0.6587 |
-| timesfm-2.5+chronos-3-tiny           | timesfm-2.5 + chronos-3-tiny             | 0.3018 | 155.0764 | 3.195 |        0.837 |         0.6598 |
-| chronos-2+chronos-3-tiny             | chronos-2 + chronos-3-tiny               | 0.3008 | 160.4077 | 3.125 |        0.820 |         0.6537 |
-| timesfm-2.5+chronos-2+chronos-3-tiny | timesfm-2.5 + chronos-2 + chronos-3-tiny | 0.3064 | 157.4991 | 3.176 |        0.812 |         0.6539 |
+| timesfm-2.5+chronos-3-tiny           | timesfm-2.5 + chronos-3-tiny             | 0.3017 | 153.8265 | 3.225 |        0.832 |         0.6590 |
+| chronos-2+chronos-3-tiny             | chronos-2 + chronos-3-tiny               | 0.3007 | 159.5871 | 3.160 |        0.814 |         0.6530 |
+| timesfm-2.5+chronos-2+chronos-3-tiny | timesfm-2.5 + chronos-2 + chronos-3-tiny | 0.3063 | 156.7910 | 3.199 |        0.809 |         0.6535 |
 
 ### timesfm-2.5+chronos-2
 
@@ -165,19 +166,19 @@ Equal-weight Vincentized quantile averaging (`combineQuantileForecasts`) across 
 
 ### timesfm-2.5+chronos-3-tiny
 
-- vs timesfm-2.5: WQL ratio 0.9681 (wins 551 / ties 0 / losses 358), MAE ratio 0.9504; paired bootstrap WQL ratio 0.9681 [0.9581, 0.9785], MASE ratio 0.9504 [0.9364, 0.9649].
-- vs chronos-3-tiny: WQL ratio 1.0067 (wins 484 / ties 0 / losses 425), MAE ratio 1.0228; paired bootstrap WQL ratio 1.0067 [0.9952, 1.0182], MASE ratio 1.0228 [1.0054, 1.0413].
+- vs timesfm-2.5: WQL ratio 0.9646 (wins 560 / ties 0 / losses 349), MAE ratio 0.9473; paired bootstrap WQL ratio 0.9646 [0.9544, 0.9751], MASE ratio 0.9473 [0.9332, 0.9621].
+- vs chronos-3-tiny: WQL ratio 1.0128 (wins 474 / ties 0 / losses 435), MAE ratio 1.0227; paired bootstrap WQL ratio 1.0128 [1.0007, 1.0250], MASE ratio 1.0227 [1.0062, 1.0416].
 
 ### chronos-2+chronos-3-tiny
 
-- vs chronos-2: WQL ratio 0.9857 (wins 487 / ties 0 / losses 422), MAE ratio 0.9526; paired bootstrap WQL ratio 0.9857 [0.9743, 0.9977], MASE ratio 0.9566 [0.9425, 0.9709].
-- vs chronos-3-tiny: WQL ratio 0.9946 (wins 509 / ties 0 / losses 400), MAE ratio 1.0269; paired bootstrap WQL ratio 0.9946 [0.9838, 1.0055], MASE ratio 1.0269 [1.0073, 1.0490].
+- vs chronos-2: WQL ratio 0.9831 (wins 485 / ties 0 / losses 424), MAE ratio 0.9544; paired bootstrap WQL ratio 0.9831 [0.9721, 0.9946], MASE ratio 0.9584 [0.9446, 0.9720].
+- vs chronos-3-tiny: WQL ratio 1.0014 (wins 511 / ties 0 / losses 398), MAE ratio 1.0327; paired bootstrap WQL ratio 1.0014 [0.9897, 1.0145], MASE ratio 1.0327 [1.0134, 1.0547].
 
 ### timesfm-2.5+chronos-2+chronos-3-tiny
 
-- vs timesfm-2.5: WQL ratio 0.9611 (wins 557 / ties 0 / losses 352), MAE ratio 0.9756; paired bootstrap WQL ratio 0.9611 [0.9488, 0.9741], MASE ratio 0.9756 [0.9562, 0.9957].
-- vs chronos-2: WQL ratio 0.9904 (wins 483 / ties 0 / losses 426), MAE ratio 0.9536; paired bootstrap WQL ratio 0.9904 [0.9768, 1.0046], MASE ratio 0.9601 [0.9424, 0.9787].
-- vs chronos-3-tiny: WQL ratio 0.9994 (wins 513 / ties 0 / losses 396), MAE ratio 1.0329; paired bootstrap WQL ratio 0.9994 [0.9873, 1.0116], MASE ratio 1.0329 [1.0119, 1.0555].
+- vs timesfm-2.5: WQL ratio 0.9596 (wins 561 / ties 0 / losses 348), MAE ratio 0.9751; paired bootstrap WQL ratio 0.9596 [0.9472, 0.9727], MASE ratio 0.9751 [0.9551, 0.9962].
+- vs chronos-2: WQL ratio 0.9888 (wins 491 / ties 0 / losses 418), MAE ratio 0.9532; paired bootstrap WQL ratio 0.9888 [0.9751, 1.0028], MASE ratio 0.9597 [0.9414, 0.9778].
+- vs chronos-3-tiny: WQL ratio 1.0071 (wins 508 / ties 0 / losses 401), MAE ratio 1.0370; paired bootstrap WQL ratio 1.0071 [0.9934, 1.0213], MASE ratio 1.0370 [1.0173, 1.0595].
 
 ## Per-config results
 
@@ -185,20 +186,20 @@ Equal-weight Vincentized quantile averaging (`combineQuantileForecasts`) across 
 | -------------------------- | --: | ---------------: | --------------: | -------------------: | -------------: | ------------: | -----------------: | ------------------: | -----------------: | ----------------------: |
 | bizitobs_l2c_H_short       |  42 |            0.417 |          0.2218 |                0.343 |          0.455 |        0.2266 |              0.374 |               0.487 |             0.2541 |                   0.402 |
 | car_parts_M_short          |  50 |            0.717 |          0.9897 |                0.676 |          0.710 |        1.0255 |              0.669 |               0.742 |             0.9961 |                   0.699 |
-| covid_deaths_D_short       |  50 |           47.804 |          0.0865 |                0.756 |         46.457 |        0.0870 |              0.735 |              43.144 |             0.0702 |                   0.683 |
+| covid_deaths_D_short       |  50 |           47.804 |          0.0865 |                0.756 |         46.457 |        0.0870 |              0.735 |              44.494 |             0.0730 |                   0.704 |
 | ett1_15T_short             |  50 |            0.679 |          0.1662 |                0.727 |          0.645 |        0.1562 |              0.691 |               0.662 |             0.1588 |                   0.709 |
 | ett1_D_short               |  21 |            1.713 |          0.3315 |                0.963 |          1.682 |        0.3211 |              0.946 |               1.720 |             0.3235 |                   0.967 |
 | ett1_H_short               |  50 |            0.869 |          0.1792 |                0.901 |          0.833 |        0.1688 |              0.865 |               0.836 |             0.1684 |                   0.867 |
 | ett2_H_short               |  50 |            0.738 |          0.0850 |                0.787 |          0.727 |        0.0821 |              0.776 |               0.724 |             0.0833 |                   0.773 |
 | hierarchical_sales_W_short |  50 |            0.746 |          0.4097 |                0.651 |          0.741 |        0.3812 |              0.647 |               0.746 |             0.3953 |                   0.652 |
-| hospital_M_short           |  50 |            0.828 |          0.1432 |                0.866 |          0.829 |        0.1407 |              0.867 |               0.813 |             0.1419 |                   0.851 |
+| hospital_M_short           |  50 |            0.828 |          0.1432 |                0.866 |          0.829 |        0.1407 |              0.867 |               0.812 |             0.1419 |                   0.850 |
 | jena_weather_10T_short     |  50 |            0.273 |          0.6531 |                0.381 |          0.268 |        0.6419 |              0.374 |               0.240 |             0.2954 |                   0.334 |
-| m4_daily_D_short           |  50 |            3.687 |          0.0475 |                0.963 |          3.798 |        0.0380 |              0.993 |               3.525 |             0.0397 |                   0.921 |
+| m4_daily_D_short           |  50 |            3.687 |          0.0475 |                0.963 |          3.798 |        0.0380 |              0.993 |               3.312 |             0.0302 |                   0.865 |
 | m4_hourly_H_short          |  50 |            0.780 |          0.0996 |                0.604 |          0.827 |        0.0970 |              0.640 |               0.754 |             0.0952 |                   0.583 |
-| m4_monthly_M_short         |  50 |            1.055 |          0.1183 |                0.724 |          1.069 |        0.1172 |              0.734 |               1.023 |             0.1145 |                   0.702 |
-| m4_quarterly_Q_short       |  50 |            0.819 |          0.0550 |                0.578 |          0.934 |        0.0604 |              0.659 |               0.873 |             0.0574 |                   0.616 |
-| m4_weekly_W_short          |  50 |            1.775 |          0.0561 |                0.802 |          1.742 |        0.0558 |              0.787 |               1.736 |             0.0565 |                   0.784 |
-| m4_yearly_A_short          |  50 |            3.851 |          0.1272 |                0.982 |          3.483 |        0.1097 |              0.888 |               3.262 |             0.1100 |                   0.832 |
+| m4_monthly_M_short         |  50 |            1.055 |          0.1183 |                0.724 |          1.069 |        0.1172 |              0.734 |               1.019 |             0.1145 |                   0.700 |
+| m4_quarterly_Q_short       |  50 |            0.819 |          0.0550 |                0.578 |          0.934 |        0.0604 |              0.659 |               0.861 |             0.0562 |                   0.608 |
+| m4_weekly_W_short          |  50 |            1.775 |          0.0561 |                0.802 |          1.742 |        0.0558 |              0.787 |               1.639 |             0.0563 |                   0.741 |
+| m4_yearly_A_short          |  50 |            3.851 |          0.1272 |                0.982 |          3.483 |        0.1097 |              0.888 |               3.405 |             0.1148 |                   0.868 |
 | saugeen_M_short            |   7 |            0.714 |          0.2950 |                0.732 |          0.724 |        0.2846 |              0.741 |               0.736 |             0.2883 |                   0.754 |
 | solar_10T_short            |  50 |            1.198 |          1.9310 |                1.044 |          0.779 |        1.7913 |              0.679 |               0.992 |             1.2510 |                   0.864 |
 | sz_taxi_H_short            |  50 |            0.530 |          0.2342 |                0.756 |          0.529 |        0.2328 |              0.755 |               0.530 |             0.2377 |                   0.756 |

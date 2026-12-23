@@ -2,7 +2,7 @@
   "name": "@agentix-e/timesfm-node",
   "version": "2.0.1",
   "type": "module",
-  "description": "Node.js inference engine for TimesFM and Chronos-2 — complete Node toolkit including XReg, hierarchical and multivariate forecasting",
+  "description": "Node.js inference engine for TimesFM, Chronos-2 and Chronos-3 — complete Node toolkit including XReg, hierarchical and multivariate forecasting",
   "keywords": [
     "timesfm",
     "time-series",

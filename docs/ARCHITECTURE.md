@@ -296,9 +296,10 @@ of unfold, bitwise boolean masks, runtime quantile cummax) and derives
 `num_output_patches` from the future-covariate length. The forecaster left-pads
 context with NaN to a patch multiple, applies the official pipeline's
 inference-time enhancements on top of the graph (negation-symmetric averaging
-with symmetric-level flip, 4× context upsampling for histories ≤1024 averaged
-back to the original horizon, non-negativity clipping, half-to-even integer
-snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
+with symmetric-level flip, trend differencing with linear-R²/running-total
+detection and cumulative-spread reconstruction, 4× context upsampling for
+histories ≤1024 averaged back to the original horizon, non-negativity clipping,
+half-to-even integer snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
 standard q10..q90 levels and integrates the mean across all 103 native levels.
 Each enhancement is independently configurable via `Chronos3Options`.
 The exporter and loader are size-agnostic; Tiny (25M), Mini (46M) and Small

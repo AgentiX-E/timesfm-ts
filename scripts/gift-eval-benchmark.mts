@@ -128,6 +128,7 @@ const { values } = parseArgs({
     'timesfm-model': { type: 'string' },
     'chronos-model': { type: 'string' },
     'chronos3-model': { type: 'string' },
+    'chronos3-trend-differencing': { type: 'string', default: 'auto' },
     configs: { type: 'string' },
     'limit-per-config': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -149,6 +150,7 @@ if (values.help) {
       `      --timesfm-model <path> TimesFM ONNX model path\n` +
       `      --chronos-model <path> Chronos-2 ONNX model path\n` +
       `      --chronos3-model <path> Chronos-3 ONNX model path\n` +
+      `      --chronos3-trend-differencing <auto|on|off>  Trend differencing mode (default: auto = daily or coarser)\n` +
       `      --configs <list>       Comma-separated config filter\n` +
       `      --limit-per-config <n> Cap windows per config\n` +
       `  -h, --help                 Show help`,
@@ -159,6 +161,12 @@ if (values.help) {
 const maxContext = Number(values['max-context']);
 if (!Number.isInteger(maxContext) || maxContext < 32) {
   throw new Error(`--max-context must be an integer >= 32, got ${values['max-context']}`);
+}
+const chronos3TrendMode = values['chronos3-trend-differencing'] as string;
+if (!['auto', 'on', 'off'].includes(chronos3TrendMode)) {
+  throw new Error(
+    `--chronos3-trend-differencing must be auto, on or off, got ${chronos3TrendMode}`,
+  );
 }
 const maxWindowsPerConfig = values['limit-per-config']
   ? Number(values['limit-per-config'])
@@ -198,6 +206,15 @@ const chronos3Name = (() => {
 const chronos3Label = `Chronos-3 ${
   chronos3Name.replace(/^chronos-3-?/, '').replace(/^./, (c) => c.toUpperCase()) || 'Tiny'
 }`;
+
+/**
+ * Official `Chronos3Pipeline.predict_df` enables trend differencing for daily
+ * or coarser frequencies. Map GIFT-Eval/ISO frequency strings accordingly.
+ */
+function isDailyOrCoarserFrequency(freq: string): boolean {
+  const unit = /^\d*\s*(MIN|T|H|D|W|M|Q|A|Y|B|S)/i.exec(freq.trim())?.[1]?.toUpperCase();
+  return unit !== undefined && !['MIN', 'T', 'H', 'S'].includes(unit);
+}
 
 function resolveFirstExisting(candidates: string[], label: string): string {
   for (const candidate of candidates) {
@@ -345,8 +362,18 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
   const forecaster = await createChronos2Forecaster(modelPath, { maxContext });
   return {
     name: 'chronos-2',
-    async forecast(_window, context, horizon) {
-      const out = await forecaster.forecast({ targets: [context], horizon });
+    async forecast(window, context, horizon) {
+      const trendDifferencing =
+        chronos3TrendMode === 'on'
+          ? true
+          : chronos3TrendMode === 'off'
+            ? false
+            : isDailyOrCoarserFrequency(window.frequency);
+      const out = await forecaster.forecast({
+        targets: [context],
+        horizon,
+        trendDifferencing,
+      });
       const pointRow = out.pointForecast[0]!;
       const point = new Array<number>(horizon);
       for (let h = 0; h < horizon; h++) point[h] = pointRow[h]!;
@@ -365,8 +392,18 @@ async function createChronos3Runner(modelPath: string, name: string): Promise<Mo
   const forecaster = await createChronos3Forecaster(modelPath, { maxContext });
   return {
     name,
-    async forecast(_window, context, horizon) {
-      const out = await forecaster.forecast({ targets: [context], horizon });
+    async forecast(window, context, horizon) {
+      const trendDifferencing =
+        chronos3TrendMode === 'on'
+          ? true
+          : chronos3TrendMode === 'off'
+            ? false
+            : isDailyOrCoarserFrequency(window.frequency);
+      const out = await forecaster.forecast({
+        targets: [context],
+        horizon,
+        trendDifferencing,
+      });
       const pointRow = out.pointForecast[0]!;
       const point = new Array<number>(horizon);
       for (let h = 0; h < horizon; h++) point[h] = pointRow[h]!;
@@ -1109,6 +1146,7 @@ async function main(): Promise<void> {
         seasonality: r.seasonality,
       })),
       contextCap: maxContext,
+      chronos3TrendDifferencing: chronos3TrendMode,
       metrics: {
         mase: 'MAE / mean |y_t - y_{t-m}| over history, m = GluonTS seasonality',
         wql: 'mean over q10..q90 of mean pinball loss (x2) / mean |y_true|',
@@ -1149,6 +1187,7 @@ interface ReportShape {
     configs: number;
     windows: number;
     contextCap: number;
+    chronos3TrendDifferencing?: string;
     windowsPerConfig: Array<{
       config: string;
       windows: number;
@@ -1221,6 +1260,9 @@ function renderMarkdown(report: ReportShape): string {
   );
   lines.push(
     `- **Context**: last ${report.protocol.contextCap} observations for every model; horizon = window future length.`,
+  );
+  lines.push(
+    `- **Chronos-3 enhancements**: official pipeline (symmetric averaging, 4× context upsampling, non-negative clipping, integer snapping), trend differencing mode \`${report.protocol.chronos3TrendDifferencing ?? 'auto'}\` (\`auto\` = daily or coarser, matching \`predict_df\`).`,
   );
   lines.push(
     '- **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90, |y|-normalized), MAE, RMSE, 80% coverage; NaN future labels masked.',

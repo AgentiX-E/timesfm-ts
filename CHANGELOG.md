@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Chronos-3 trend differencing** (`@agentix-e/timesfm-node`): mirrored the
+  official `chronos.chronos3.trend` pipeline (linear-R² ≥ 0.7 or monotone
+  running-total detection, first-difference re-forecast, cumulative-spread
+  reconstruction) behind `trendDifferencing` / `trendMinR2` /
+  `trendMinObservations` options and a per-call override. Verified against the
+  official PyTorch pipeline on a trending series; the benchmark defaults to
+  `auto` (daily or coarser, matching `predict_df`) with
+  `--chronos3-trend-differencing auto|on|off`. On the 940-window GIFT-Eval
+  subset Tiny improves MAE 158.12 → **156.07**, WQL 0.2821 → **0.2819** and
+  normMASE 0.6625 → **0.6605**; Small reaches WQL **0.2732** / normMASE
+  **0.6423** / MAE 157.54 (Mini 0.2815 / 0.6451 / 155.06).
 - **Chronos-3 ONNX backend** (`@agentix-e/timesfm-node`): `Chronos3Forecaster`,
   `createChronos3Forecaster` and `loadChronos3Session` run a local fp32 export
   of the Apache-2.0 `amazon/chronos-3-*` univariate graph, with the official

@@ -175,6 +175,10 @@ describe('Chronos3Forecaster constructor', () => {
       [{ maxOutputPatches: 0 }, /maxOutputPatches/],
       [{ upsamplingFactor: 0 }, /upsamplingFactor/],
       [{ upsamplingMaxHistory: 0 }, /upsamplingMaxHistory/],
+      [{ trendMinObservations: 0 }, /trendMinObservations/],
+      [{ trendMinR2: -0.1 }, /trendMinR2/],
+      [{ trendMinR2: 1.5 }, /trendMinR2/],
+      [{ trendMinR2: Number.NaN }, /trendMinR2/],
     ];
     for (const [options, pattern] of invalid) {
       expect(() => new Chronos3Forecaster(session, options)).toThrow(pattern);
@@ -643,6 +647,224 @@ describe('Chronos3Forecaster augmentations', () => {
 
     const fractional = await forecaster.forecast({ targets: [series([1.5, 2.5])], horizon: 2 });
     expect(fractional.nativeQuantiles[0]![0]![0]).toBeCloseTo(0.25, 5);
+  });
+});
+
+describe('Chronos3Forecaster trend differencing', () => {
+  function trendSession() {
+    let call = 0;
+    return createSession({
+      run: async (feeds) => {
+        call++;
+        const horizon = feeds['future_covariates']!.dims[1]!;
+        return {
+          quantile_preds: makeQuantiles(horizon, (q, h) => {
+            const level = CHRONOS3_NATIVE_QUANTILE_LEVELS[q]!;
+            return call === 1 ? level + h * 10 : level + h * 2;
+          }),
+        };
+      },
+    });
+  }
+
+  it('averages the direct forecast with the cumulated differenced forecast for trending contexts', async () => {
+    const session = trendSession();
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      trendDifferencing: true,
+      clipNonnegative: false,
+      snapIntegers: false,
+    });
+    const history = Array.from({ length: 12 }, (_, i) => i + 1);
+    const out = await forecaster.forecast({ targets: [series(history)], horizon: 2 });
+    expect(session.calls).toHaveLength(2);
+    const differenced = session.calls[1]!['context']!.data as Float32Array;
+    expect(Number.isNaN(differenced[3])).toBe(true);
+    expect(Number.isNaN(differenced[4])).toBe(true);
+    expect(Array.from(differenced.slice(5))).toEqual(new Array(11).fill(1));
+
+    const sqrt2 = Math.sqrt(2);
+    // Native quantile grid: q0 = 0.001, q51 = 0.5, q102 = 0.999.
+    // Direct forecast at step 0 is q; cumulated differenced forecast is 12 + q.
+    expect(out.nativeQuantiles[0]![0]![0]).toBeCloseTo(6 + 0.001, 4);
+    expect(out.nativeQuantiles[0]![51]![0]).toBeCloseTo(6 + 0.5, 4);
+    // Step 1: direct is q + 10; cumulated is 15 + sqrt(2) * (q - 0.5).
+    expect(out.nativeQuantiles[0]![51]![1]).toBeCloseTo(12.75, 4);
+    expect(out.nativeQuantiles[0]![102]![1]).toBeCloseTo(
+      (10 + 0.999 + 15 + sqrt2 * (0.999 - 0.5)) / 2,
+      4,
+    );
+    expect(out.nativeQuantiles[0]![0]![1]).toBeCloseTo(
+      (10 + 0.001 + 15 + sqrt2 * (0.001 - 0.5)) / 2,
+      4,
+    );
+  });
+
+  it('supports horizontal (zero-offset) differenced forecasts', async () => {
+    const session = createSession({
+      run: async (feeds) => ({
+        quantile_preds: makeQuantiles(feeds['future_covariates']!.dims[1]!, (_q, h) => h),
+      }),
+    });
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    const history = Array.from({ length: 12 }, (_, i) => i + 1);
+    const out = await forecaster.forecast({ targets: [series(history)], horizon: 2 });
+    expect(session.calls).toHaveLength(2);
+    // direct: [0, 1]; cumulated: [12, 13]; average: [6, 7]
+    expect(Array.from(out.nativeQuantiles[0]![0]!)).toEqual([6, 7]);
+    expect(Array.from(out.nativeQuantiles[0]![102]!)).toEqual([6, 7]);
+  });
+
+  it('detects exponential running totals and decreasing running totals', async () => {
+    const history = Array.from({ length: 12 }, (_, i) => 2 ** i);
+    const increasing = trendSession();
+    const incForecaster = new Chronos3Forecaster(increasing, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    await incForecaster.forecast({ targets: [series(history)], horizon: 2 });
+    expect(increasing.calls).toHaveLength(2);
+
+    const decreasing = trendSession();
+    const decForecaster = new Chronos3Forecaster(decreasing, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    await decForecaster.forecast({
+      targets: [series([...history].reverse())],
+      horizon: 2,
+    });
+    expect(decreasing.calls).toHaveLength(2);
+  });
+
+  it('skips trend differencing when linear fit fails and steps are not one-directional', async () => {
+    const session = trendSession();
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    await forecaster.forecast({
+      targets: [series([1, -1, 2, 0, 3, -2, 4, 1, 5, -3, 6, 2])],
+      horizon: 2,
+    });
+    expect(session.calls).toHaveLength(1);
+  });
+
+  it('skips trend differencing for constant series, short contexts and missing trailing values', async () => {
+    const forecasterWith = () => {
+      const session = trendSession();
+      return {
+        session,
+        forecaster: new Chronos3Forecaster(session, {
+          ...cleanOptions,
+          trendDifferencing: true,
+        }),
+      };
+    };
+
+    const constant = forecasterWith();
+    await constant.forecaster.forecast({
+      targets: [series(new Array(12).fill(5))],
+      horizon: 2,
+    });
+    expect(constant.session.calls).toHaveLength(1);
+
+    const short = forecasterWith();
+    await short.forecaster.forecast({ targets: [series([1, 2, 3, 4])], horizon: 2 });
+    expect(short.session.calls).toHaveLength(1);
+
+    const trailingNaN = forecasterWith();
+    await trailingNaN.forecaster.forecast({
+      targets: [series([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, Number.NaN])],
+      horizon: 2,
+    });
+    expect(trailingNaN.session.calls).toHaveLength(1);
+  });
+
+  it('handles NaNs in linear and forward-filled trend detection', async () => {
+    const leadingNaN = trendSession();
+    const leadingForecaster = new Chronos3Forecaster(leadingNaN, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    const linearWithNaN = [
+      Number.NaN,
+      Number.NaN,
+      Number.NaN,
+      Number.NaN,
+      ...Array.from({ length: 12 }, (_, i) => i + 1),
+    ];
+    await leadingForecaster.forecast({ targets: [series(linearWithNaN)], horizon: 2 });
+    expect(leadingNaN.calls).toHaveLength(2);
+
+    const exponentialWithNaN = trendSession();
+    const exponentialForecaster = new Chronos3Forecaster(exponentialWithNaN, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    await exponentialForecaster.forecast({
+      targets: [
+        series([
+          Number.NaN,
+          Number.NaN,
+          Number.NaN,
+          ...Array.from({ length: 12 }, (_, i) => 2 ** i),
+        ]),
+      ],
+      horizon: 2,
+    });
+    expect(exponentialWithNaN.calls).toHaveLength(2);
+
+    const gap = trendSession();
+    const gapForecaster = new Chronos3Forecaster(gap, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    const gapSeries = [1, 2, Number.NaN, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+    await gapForecaster.forecast({ targets: [series(gapSeries)], horizon: 2 });
+    expect(gap.calls).toHaveLength(2);
+  });
+
+  it('allows per-call trendDifferencing overrides', async () => {
+    const defaultOff = trendSession();
+    const offForecaster = new Chronos3Forecaster(defaultOff, cleanOptions);
+    await offForecaster.forecast({
+      targets: [series(Array.from({ length: 12 }, (_, i) => i + 1))],
+      horizon: 2,
+      trendDifferencing: true,
+    });
+    expect(defaultOff.calls).toHaveLength(2);
+
+    const defaultOn = trendSession();
+    const onForecaster = new Chronos3Forecaster(defaultOn, {
+      ...cleanOptions,
+      trendDifferencing: true,
+    });
+    await onForecaster.forecast({
+      targets: [series(Array.from({ length: 12 }, (_, i) => i + 1))],
+      horizon: 2,
+      trendDifferencing: false,
+    });
+    expect(defaultOn.calls).toHaveLength(1);
+  });
+
+  it('respects custom trend thresholds', async () => {
+    const session = trendSession();
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      trendDifferencing: true,
+      trendMinR2: 0.99,
+      trendMinObservations: 10,
+    });
+    // Exponential growth has R² ~0.57 < 0.99 but is a running total.
+    await forecaster.forecast({
+      targets: [series(Array.from({ length: 12 }, (_, i) => 2 ** i))],
+      horizon: 2,
+    });
+    expect(session.calls).toHaveLength(2);
   });
 });
 

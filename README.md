@@ -229,15 +229,17 @@ The exporter requires `pip install "chronos-forecasting==3.0.0" torch numpy`
 and patches only export-hostile constructs (nanmean/arcsinh/unfold/boolean
 where/decoding cummax). `Chronos3Forecaster` applies the official pipeline's
 inference-time enhancements on top of the graph: negation-symmetric averaging,
-4× context upsampling for histories ≤1024 steps, non-negativity clipping and
-integer snapping; each can be disabled via `Chronos3Options`. Text steering,
+4× context upsampling for histories ≤1024 steps, optional trend differencing
+(auto-enabled for daily or coarser data in the benchmark, matching official
+`predict_df`), non-negativity clipping and integer snapping; each can be
+disabled via `Chronos3Options`. Text steering,
 cross-series groups, aggregation heads and future covariates are outside the
 exported graph's contract. The graph is not bundled with npm packages; the
 same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes. On the
-940-window GIFT-Eval subset, Mini (46M) reaches WQL 0.2817 / normMASE 0.6459 /
-MAE 155.99 and Small (156M) reaches WQL **0.2735** / MASE **2.994** /
-normMASE **0.6446** (Tiny: 0.2821 / 0.6625 / 158.12); see
-[`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
+940-window GIFT-Eval subset with the official `predict_df` pipeline, Mini (46M)
+reaches WQL 0.2815 / normMASE 0.6451 / MAE 155.06 and Small (156M) reaches
+WQL **0.2732** / MASE **3.064** / normMASE **0.6423** (Tiny: 0.2819 / 0.6605 /
+156.07); see [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
 
 ## Additional Capabilities (in `@agentix-e/timesfm-core`)
 
@@ -349,26 +351,27 @@ comparisons. Full methodology and tables:
 | --------------------------- | ------: | ----: | -----: | -----------: | -------------: |
 | TimesFM 2.5                 |     940 | 3.364 | 0.3296 |        0.802 |         0.6766 |
 | Chronos-2                   |     940 | 3.268 | 0.3251 |        0.769 |         0.6631 |
-| Chronos-3 Tiny              |     940 | 3.091 | 0.2821 |        0.862 |         0.6625 |
+| Chronos-3 Tiny              |     940 | 3.145 | 0.2819 |        0.854 |         0.6605 |
 | Ensemble equal (TF + Ch2)   |     940 | 3.260 | 0.3219 |        0.787 |         0.6587 |
-| Ensemble equal (TF + Ch3)   |     940 | 3.195 | 0.3018 |        0.837 |         0.6598 |
-| Ensemble equal (Ch2 + Ch3)  |     940 | 3.125 | 0.3008 |        0.820 |         0.6537 |
-| Ensemble equal (TF+Ch2+Ch3) |     940 | 3.176 | 0.3064 |        0.812 |         0.6539 |
+| Ensemble equal (TF + Ch3)   |     940 | 3.226 | 0.3017 |        0.832 |         0.6590 |
+| Ensemble equal (Ch2 + Ch3)  |     940 | 3.160 | 0.3007 |        0.814 |         0.6530 |
+| Ensemble equal (TF+Ch2+Ch3) |     940 | 3.199 | 0.3063 |        0.809 |         0.6535 |
 | Seasonal naive              |     940 | 4.402 | 0.5018 |        0.129 |          1.000 |
 
 Paired head-to-head: Chronos-3 Tiny beats TimesFM 2.5 on WQL (geometric-mean
-ratio 0.9617, 490 wins / 419 losses) and MAE (0.9437), and beats Chronos-2 on
-MAE (0.9462) with a near-unity paired WQL ratio (0.9910) while lowering pooled
-WQL from 0.3251 to **0.2821** (largest gains on Energy and Nature configs).
+ratio 0.9531, 502 wins / 407 losses) and MAE (0.9413), and beats Chronos-2 on
+MAE (0.9434) with a near-unity paired WQL ratio (0.9825) while lowering pooled
+WQL from 0.3251 to **0.2819** (largest gains on Energy and Nature configs).
 Equal-weight Vincentized ensembles are label-free: Ch2+Ch3 gives the best
-config-averaged normMASE (**0.6537**), TF+Ch3 the best pooled MAE (155.08), but
+config-averaged normMASE (**0.6530**), TF+Ch3 the best pooled MAE (153.83), but
 no ensemble beats Chronos-3 Tiny's pooled WQL. On the public 97-config
 leaderboard no shipped weight set is SOTA; the report lists the leaders,
 roadmap, and notes that TimesFM-3 is intentionally unsupported for license
-reasons. Chronos-3 size scaling with the same script shows Mini reach WQL
-0.2817 / normMASE 0.6459 and Small WQL **0.2735** / MASE **2.994** / normMASE
-**0.6446**; Chronos-2 + Small gives the best ensemble normMASE **0.6458** and
-TimesFM 2.5 + Small the best pooled MAE **153.78**.
+reasons. Chronos-3 official trend differencing (auto for daily or coarser
+frequencies) plus size scaling shows Mini reach WQL 0.2815 / normMASE 0.6451 /
+MAE 155.06 and Small WQL **0.2732** / MASE **3.064** / normMASE **0.6423**;
+Chronos-2 + Small gives the best ensemble normMASE **0.6443** and TimesFM 2.5 +
+Mini the best pooled MAE **152.68**.
 
 ## ForecastConfig Reference
 

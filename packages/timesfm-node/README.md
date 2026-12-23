@@ -164,6 +164,7 @@ const forecaster = await createChronos3Forecaster('./models/chronos-3-tiny.onnx'
   maxContext: 2048, // default
   symmetricAveraging: true, // default: average f(x) with -f(-x)
   contextUpsampling: true, // default: 4x upsampling for histories <= 1024
+  trendDifferencing: false, // default false (match predict()); enable for daily or coarser data
   clipNonnegative: true, // default: clamp at 0 for non-negative contexts
   snapIntegers: true, // default: round for integer-valued contexts
 });
@@ -175,10 +176,11 @@ await forecaster.dispose();
 
 The graph is not bundled with the npm package; export it from the public
 Apache-2.0 weights (`amazon/chronos-3-tiny`, `-mini`, `-small`, ...). On the
-940-window GIFT-Eval subset Chronos-3 Tiny reaches WQL **0.2821** (vs 0.3251
-Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.091** (vs 3.268 / 3.364); Mini
-reaches 0.2817 / 3.053 / normMASE 0.6459 and Small **0.2735** / **2.994** /
-normMASE **0.6446** (see the size-scaling table in
+940-window GIFT-Eval subset (official `predict_df` pipeline with trend
+differencing for daily or coarser data) Chronos-3 Tiny reaches WQL **0.2819**
+(vs 0.3251 Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.145** (vs 3.268 / 3.364);
+Mini reaches 0.2815 / 3.102 / normMASE 0.6451 and Small **0.2732** / **3.064** /
+normMASE **0.6423** (see the size-scaling table in
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md)). TimesFM-3 is
 intentionally not supported because its license restricts redistribution.
 
