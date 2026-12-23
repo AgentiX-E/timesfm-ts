@@ -32,11 +32,24 @@ do not change the mathematical function:
 The wrapper derives `num_output_patches` from the future-covariate length so
 one dynamic graph serves every horizon up to 64 output patches (1024 steps).
 
+The exporter writes float32 weights by default.  Pass `--dtype float16` to
+export memory-heavy checkpoints such as Chronos-3 Large (3.0 GB of weights):
+the fp16 checkpoint loads in about 1 GB of RAM and exports inside an 8 GB host,
+while its ONNX graph cannot run directly on ONNX Runtime's CPU provider and
+must be converted with `scripts/quantize-chronos3-onnx.py` first.
+
 Usage (requires `pip install "chronos-forecasting==3.0.0" torch numpy`):
 
     python3 scripts/export-chronos3-onnx.py \
         --model amazon/chronos-3-tiny \
         --output models/chronos-3-tiny.onnx
+
+    # Chronos-3 Large (fp16 export, then CPU int8 conversion)
+    python3 scripts/export-chronos3-onnx.py --model amazon/chronos-3-large \
+        --dtype float16 --output models/chronos-3-large-fp16.onnx --skip-verify
+    python3 scripts/quantize-chronos3-onnx.py \
+        --input models/chronos-3-large-fp16.onnx \
+        --output models/chronos-3-large-int8.onnx
 
 Then run the benchmark:
 
@@ -188,9 +201,11 @@ def resolve_checkpoint(model: str) -> str:
     return model
 
 
-def build_export_model(model_name: str) -> tuple[torch.nn.Module, int]:
+def build_export_model(
+    model_name: str, dtype: torch.dtype = torch.float32
+) -> tuple[torch.nn.Module, int]:
     checkpoint = resolve_checkpoint(model_name)
-    model = Chronos3Model.from_pretrained(checkpoint, dtype=torch.float32)
+    model = Chronos3Model.from_pretrained(checkpoint, dtype=dtype)
     model.eval()
     config = model.chronos_config
     if config.input_patch_size != SUPPORTED_PATCH_SIZE or config.input_patch_stride != SUPPORTED_PATCH_SIZE:
@@ -211,10 +226,10 @@ def build_export_model(model_name: str) -> tuple[torch.nn.Module, int]:
     return wrapper, config.output_patch_size
 
 
-def export(model: torch.nn.Module, output: Path) -> None:
-    context = torch.randn(2, DEFAULT_EXPORT_CONTEXT)
+def export(model: torch.nn.Module, output: Path, dtype: torch.dtype = torch.float32) -> None:
+    context = torch.randn(2, DEFAULT_EXPORT_CONTEXT, dtype=dtype)
     context[0, :5] = float("nan")
-    future = torch.full((2, DEFAULT_EXPORT_HORIZON), float("nan"))
+    future = torch.full((2, DEFAULT_EXPORT_HORIZON), float("nan"), dtype=dtype)
     group_ids = torch.zeros(2, dtype=torch.long)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(
@@ -232,15 +247,22 @@ def export(model: torch.nn.Module, output: Path) -> None:
         opset_version=20,
         dynamo=True,
         optimize=False,
-        external_data=False,
+        external_data=dtype == torch.float16,
     )
 
 
-def verify(output: Path) -> None:
+def verify(output: Path, dtype: torch.dtype = torch.float32) -> None:
+    if dtype == torch.float16:
+        print(
+            "float16 graph cannot be verified on the CPU execution provider; "
+            "convert it first with scripts/quantize-chronos3-onnx.py",
+            file=sys.stderr,
+        )
+        return
     try:
         import numpy as np
         import onnxruntime as ort
-    except ImportError:
+    except ImportError:  # pragma: no cover - optional verification dependency
         print("onnxruntime/numpy not installed; skipping ONNX verification", file=sys.stderr)
         return
     session = ort.InferenceSession(str(output), providers=["CPUExecutionProvider"])
@@ -293,24 +315,31 @@ def main() -> int:
         help="Destination ONNX file path (default: models/chronos-3-tiny.onnx)",
     )
     parser.add_argument(
+        "--dtype",
+        choices=("float32", "float16"),
+        default="float32",
+        help="Weight dtype of the exported graph (float16 for Chronos-3 Large)",
+    )
+    parser.add_argument(
         "--skip-verify",
         action="store_true",
         help="Skip dynamic-shape verification with onnxruntime",
     )
     args = parser.parse_args()
+    dtype = torch.float16 if args.dtype == "float16" else torch.float32
 
     patch_patch(chronos3_layers)
     patch_instance_norm(chronos3_layers)
     patch_text_visible(chronos3_text_layers)
     patch_decode(sys.modules["chronos.chronos3.model"])
 
-    model, _ = build_export_model(args.model)
+    model, _ = build_export_model(args.model, dtype)
     output = Path(args.output).resolve()
-    export(model, output)
+    export(model, output, dtype)
     size_mb = os.path.getsize(output) / (1024 * 1024)
     print(f"Exported Chronos-3 ONNX: {output} ({size_mb:.1f} MiB)")
     if not args.skip_verify:
-        verify(output)
+        verify(output, dtype)
     return 0
 
 

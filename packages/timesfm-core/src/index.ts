@@ -281,6 +281,26 @@ export type {
   EnsembleForecastLike,
 } from './ensemble.js';
 
+// ---- Agentic forecasting advisor and feature-gated combiner ----
+export {
+  CROSS_LEARNING_PATCH_BUDGET,
+  DEFAULT_CONTEXT_CAP,
+  DEFAULT_MAX_BATCH_SIZE,
+  FeatureGatedCombiner,
+  FORECAST_PATCH_SIZE,
+  isDailyOrCoarserFrequency,
+  memoryAwareBatchSize,
+  profileSeries,
+  recommendForecastPlan,
+} from './forecast-advisor.js';
+export type {
+  AdvisorCapabilities,
+  AdvisorOptions,
+  FeatureGateConfig,
+  ForecastPlan,
+  SeriesProfile,
+} from './forecast-advisor.js';
+
 export * from './benchmarks/index.js';
 
 // ---- Engine-agnostic ONNX session abstraction ----

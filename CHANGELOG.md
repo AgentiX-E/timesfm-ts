@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Chronos-3 Large fp16/int8 CPU path, third-party ONNX survey and agentic forecast advisor**
+  (`scripts/export-chronos3-onnx.py`, `scripts/quantize-chronos3-onnx.py`,
+  `packages/timesfm-core/src/forecast-advisor.ts`): the exporter gains
+  `--dtype float16` (Chronos-3 Large 1.1B loads in ~1.0 GB and exports in
+  190.8 s to a 31 MiB graph + 2.90 GB external data because fp32 export is
+  OOM-killed in 8 GB and ONNX Runtime CPU has no fp16 MatMul/CastLike
+  kernels). The new quantization script streams fp16 → fp32 and replaces each
+  MatMul(Transpose(W))/Gemm weight with per-output-channel int8
+  (`DynamicQuantizeLinear` + `MatMulInteger`; 31 MiB + 1.52 GB, 0.34 s per
+  2048-step CPU row, 0.45 % relative weight error; `--fp32-only` is exact,
+  Tiny max abs diff 0.0). Large int8 cross-learning with 8-row batches
+  reaches normMASE **0.6237** / WQL 0.1749 / MAE 145.89 (949 s, ~3.3 GB RSS);
+  a matched 8-row-batch control on Small gives 0.6197 / 0.1728 / 143.94, so
+  Small at 128 rows remains the best CPU point (**0.6153** / **0.1725** /
+  **142.70**). Third-party survey: TiRex-2 (Apache-2.0 ONNX) scores 0.6672
+  raw and 0.6623 with its official post-processor (trend differencing on
+  78/940 windows + bandwidth recalibration); Toto-2 is Apache-2.0 but not
+  yet exported; ChakraTS is non-commercial, PDM-Nano API-only, Acto-Agent-1
+  agentic and TimesFM-3 unsupported. Learned combiner study: causal Hedge
+  (WQL 0.1737), per-config weight oracles (0.1705–0.1721), the 0.1-step
+  global grid (0.1725, optimum at Small) and leave-one-config-out feature
+  gating (0.1746, in-sample 0.1706) do not beat Small alone, so no fitted
+  weights are shipped. `forecast-advisor.ts` exports `profileSeries`,
+  `recommendForecastPlan`, `memoryAwareBatchSize`,
+  `isDailyOrCoarserFrequency` and `FeatureGatedCombiner` (softmax gate with
+  strict validation, max-shifted softmax) from core and browser entries; 42
+  new unit tests cover every branch (100 % statements/branches/functions/
+  lines). `docs/benchmark/GIFT-EVAL.md`, README, ARCHITECTURE,
+  GETTING-STARTED, llms files and package READMEs updated with the Large
+  results, quantization contract, TiRex-2 comparison, licence table and
+  combiner negative results.
+
 - **Chronos-3 cross-learning size scaling and native-context combination**
   (`scripts/gift-eval-benchmark.mts`, `scripts/export-chronos3-onnx.py`
   contract): added `--chronos3-batch-size <n>` and a row·patch² memory-aware

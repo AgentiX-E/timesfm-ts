@@ -551,7 +551,7 @@ await forecaster.dispose();
 
 #### Native Chronos-3 backend (`@agentix-e/timesfm-node`)
 
-Chronos-3 (`amazon/chronos-3-tiny`, plus `-mini`/`-small` on CPU,
+Chronos-3 (`amazon/chronos-3-tiny`, plus `-mini`/`-small`/`-base` on CPU,
 Apache-2.0) is exported locally from the public weights (univariate path) and
 loaded through the same Node runtime:
 
@@ -559,6 +559,14 @@ loaded through the same Node runtime:
 pip install "chronos-forecasting==3.0.0" torch numpy
 pnpm export:chronos3    # writes models/chronos-3-tiny.onnx
 ```
+
+Chronos-3 Large (1.1B) needs a two-step CPU path: export in float16
+(`--dtype float16`, ~1.0 GB load), then convert with
+`scripts/quantize-chronos3-onnx.py` (streams fp16 → fp32, per-channel int8
+MatMul weights; `--fp32-only` for exact fp32 promotion). The int8 graph runs
+on CPU at 0.34 s per 2048-step row (0.45% weight error) and scores normMASE
+0.6237 / WQL 0.1749 with cross-learning; Small cross-learning remains best
+(0.6153).
 
 ```typescript
 import { createChronos3Forecaster } from '@agentix-e/timesfm-node';
@@ -833,7 +841,9 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 
 - `combineQuantileForecasts` blends the point path and all nine quantile paths with normalized weights; non-finite values are handled position-by-position with finite-weight renormalization.
 - `AdaptiveEnsemble` implements the Hedge update `w_i <- w_i * exp(-eta * loss_i)` with an optional `minWeight` floor (`0 <= minWeight < 1/count`), initial weights and `reset()`.
-- On the 940-window GIFT-Eval subset with Chronos-3's official `predict_df` pipeline (including trend differencing for daily or coarser data and cross-learning group attention) and the official per-config WQL / macro-over-config aggregation, Chronos-3 Tiny reaches MAE **146.70**, WQL **0.1798** and normalized MASE **0.6520** versus 0.1913 / 0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); independent Tiny scores 151.26 / 0.1825 / 0.6603. Larger Apache-2.0 checkpoints improve the independent protocol to WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (Mini) and 0.1747 / 0.6422 / 151.51 (Small, MASE 3.051); with cross-learning Mini reaches 0.1756 / 0.6398 / 145.13 and Small **0.1725** / **0.6153** / **142.70** (MASE 2.933), the best CPU result, while Base (batch 16) reaches 0.1756 / 0.6492 / 164.80. Small with its native 32768 context reaches normMASE **0.6407** / MAE 149.38 independent and 0.6164 / 142.07 with cross-learning (2048 cross-learning remains canonical). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.1822 / normMASE 0.6580; Chronos-2 + Chronos-3 Tiny (cross) reaches normMASE **0.6484** (WQL 0.1776); Small + Mini (independent) reaches 0.6413 / WQL 0.1758; TimesFM 2.5 + Chronos-3 Mini gives the best independent macro MAE **147.42**. Full sweeps, trend/cross-learning/native-context ablations, size scaling and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
+- `FeatureGatedCombiner` blends components with softmax feature-gate weights; it validates shapes and finiteness and ships no pre-fitted weights (leave-one-config-out validation degraded WQL 0.1725 → 0.1746).
+- Planning helpers in the same module encode the measured ablations: `profileSeries(history, frequency, horizon)`, `recommendForecastPlan(profile, capabilities, options)`, `memoryAwareBatchSize(contextLength, maxBatchSize, patchBudget, patchSize)` and `isDailyOrCoarserFrequency(freq)`; see `packages/timesfm-core/README.md`.
+- On the 940-window GIFT-Eval subset with Chronos-3's official `predict_df` pipeline (including trend differencing for daily or coarser data and cross-learning group attention) and the official per-config WQL / macro-over-config aggregation, Chronos-3 Tiny reaches MAE **146.70**, WQL **0.1798** and normalized MASE **0.6520** versus 0.1913 / 0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); independent Tiny scores 151.26 / 0.1825 / 0.6603. Larger Apache-2.0 checkpoints improve the independent protocol to WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (Mini) and 0.1747 / 0.6422 / 151.51 (Small, MASE 3.051); with cross-learning Mini reaches 0.1756 / 0.6398 / 145.13 and Small **0.1725** / **0.6153** / **142.70** (MASE 2.933), the best CPU result, while Base (batch 16) reaches 0.1756 / 0.6492 / 164.80. Small with its native 32768 context reaches normMASE **0.6407** / MAE 149.38 independent and 0.6164 / 142.07 with cross-learning (2048 cross-learning remains canonical). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.1822 / normMASE 0.6580; Chronos-2 + Chronos-3 Tiny (cross) reaches normMASE **0.6484** (WQL 0.1776); Small + Mini (independent) reaches 0.6413 / WQL 0.1758; TimesFM 2.5 + Chronos-3 Mini gives the best independent macro MAE **147.42**. Chronos-3 Large (1.1B, float16 export + int8 CPU conversion) reaches normMASE **0.6237** / WQL 0.1749 / MAE 145.89 with 8-row cross-learning batches (Small with the same 8-row batches scores 0.6197); third-party TiRex-2 (Apache-2.0 ONNX) reaches 0.6672 raw and 0.6623 with its official post-processor, behind both Tiny and Small cross-learning. Causal Hedge (WQL 0.1737), per-config weight oracles (0.1705–0.1721) and leave-one-config-out feature gating (0.1746) do not beat Small cross-learning. Full sweeps, trend/cross-learning/native-context ablations, size scaling, quantization and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
 
 ---
 

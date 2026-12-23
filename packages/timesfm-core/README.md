@@ -80,7 +80,8 @@ Key exports:
 - XReg: `forecastWithCovariates`, `OneHotEncoder` (or call `model.forecastWithCovariates(params)`)
 - Hierarchical: `reconcileForecast`, `reconcileBaseForecasts`, `computeProjectionMatrix`, `buildSummingMatrix`
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
-- Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble` — weighted quantile averaging (Vincentization) and online Hedge weights for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
+- Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble`, `FeatureGatedCombiner` — weighted quantile averaging (Vincentization), online Hedge weights and softmax feature gates for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
+- Forecasting advisor: `profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`, `isDailyOrCoarserFrequency` — history profiling and memory-aware planning (context cap, cross-learning, trend differencing, batch size) encoding the measured GIFT-Eval ablations
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 
 ## Deterministic Forecasting & Host Integration
@@ -223,8 +224,47 @@ blending reaches macro WQL **0.1822** (vs 0.1913 TimesFM, 0.1799 Chronos-2)
 and normalized MASE **0.6580** (vs 0.6765 / 0.6621); Chronos-2 + Chronos-3
 Tiny (cross-learning) reaches **0.6484** and Chronos-3 Small with
 cross-learning alone reaches **0.6153** (WQL **0.1725**; Mini 0.6398, Base
-0.6492); see
+0.6492, Large int8 0.6237 with 8-row batches, Small with the same 8-row
+batches 0.6197). Causal Hedge, per-config oracles and leave-one-config-out
+feature gating do not beat Small alone, so `FeatureGatedCombiner` ships no
+fitted weights; see
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md).
+
+## Forecast Advisor
+
+```typescript
+import {
+  profileSeries,
+  recommendForecastPlan,
+  FeatureGatedCombiner,
+} from '@agentix-e/timesfm-core';
+
+const profile = profileSeries(history, 'D', 24);
+const plan = recommendForecastPlan(
+  profile,
+  { nativeContext: 32768, hasCrossLearning: true },
+  { seriesCount: 32 },
+);
+// plan.contextCap, plan.crossLearning, plan.trendDifferencing,
+// plan.batchSize, plan.rationale
+
+const combiner = new FeatureGatedCombiner({
+  componentCount: 2,
+  featureCount: 1,
+  coefficients: [[0.5], [-0.5]], // fit on your own validation data
+});
+const blended = combiner.combine([componentA, componentB], [featureValue]);
+```
+
+`profileSeries` derives history-only statistics (length, missing fraction,
+GluonTS seasonality, OLS trend R²/score, volatility, seasonal autocorrelation).
+`recommendForecastPlan` applies the measured rules: shared 2048-step cap with
+cross-learning, native context for independent long histories, automatic
+trend differencing for daily-or-coarser frequencies and memory-aware batches
+(rows × padded-patches² ≤ 10M by default). `FeatureGatedCombiner` validates
+all shapes/finiteness and uses a max-shifted softmax for numerical stability;
+no pre-fitted weights are shipped because leave-one-config-out validation on
+the GIFT-Eval subset degraded macro WQL from 0.1725 to 0.1746.
 
 ## Benchmark Protocol Adapters
 

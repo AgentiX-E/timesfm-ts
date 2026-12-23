@@ -7,7 +7,9 @@ backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3, with Tiny 25M using
 cross-learning group attention as the canonical checkpoint and Mini 46M /
 Small 156M / Base 383M size scaling and cross-learning ablations measured
 below)
-under identical conditions. The latest results are in
+under identical conditions, plus Chronos-3 Large on CPU (float16 export +
+int8 quantization), a third-party Apache-2.0 ONNX comparison (TiRex-2) and a
+learned-combiner/advisor study. The latest results are in
 [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md) and the
 machine-readable JSON report is in
 [`gift-eval-head-to-head.json`](./gift-eval-head-to-head.json).
@@ -106,6 +108,13 @@ python3 scripts/prepare-gift-eval-subset.py \
 #                 (requires `pip install "chronos-forecasting==3.0.0" torch numpy`;
 #                  pass amazon/chronos-3-mini or amazon/chronos-3-small and a
 #                  matching --output/--chronos3-model path for size scaling)
+#    Chronos-3 Large (1.1B, 3.0 GB fp16 weights) needs a two-step CPU path:
+#    export in float16, then promote/quantize for onnxruntime-node:
+python3 scripts/export-chronos3-onnx.py --model amazon/chronos-3-large \
+  --dtype float16 --output models/chronos-3-large-fp16.onnx --skip-verify
+python3 scripts/quantize-chronos3-onnx.py \
+  --input models/chronos-3-large-fp16.onnx \
+  --output models/chronos-3-large-int8.onnx
 
 # 4. Run all three backends on the same windows (~4 min on CPU for 940 windows)
 pnpm benchmark:gift-eval \
@@ -147,11 +156,12 @@ constructs: nanmean → masked sums, arcsinh → log form, unfold → reshape,
 boolean `where` → bitwise ops, and moves the final quantile `cummax` to the
 runtime (enforced in `Chronos3Forecaster`). It supports the univariate path;
 text steering, aggregation heads and future covariates are not exported. The
-same script can export `amazon/chronos-3-mini`, `-small` and `-base` (Base via
-a low-memory dynamo + external-data variant) once downloaded locally; Tiny,
-Mini, Small and Base all run on CPU, while Large is impractical in the 8 GB
-CPU sandbox. Legacy two-input exports remain supported by the forecaster with
-cross-learning disabled.
+same script can export `amazon/chronos-3-mini`, `-small`, `-base` and `-large`
+once downloaded locally; Mini, Small, Base and Large all run on CPU, with
+Large exported in float16 and converted to int8 by
+`scripts/quantize-chronos3-onnx.py` (see the Large section below). Legacy
+two-input exports remain supported by the forecaster with cross-learning
+disabled.
 
 ## Results (940 windows, 2026-12-23)
 
@@ -379,6 +389,148 @@ batches at 2048 and shrinks to 2 rows at 32768 through the
 `CHRONOS3_CROSS_LEARNING_PATCH_BUDGET` row·patch² limit (override with
 `--chronos3-batch-size`).
 
+### Chronos-3 Large (1.1B) on CPU: float16 export and int8 quantization
+
+Chronos-3 Large (`amazon/chronos-3-large`, Apache-2.0; 36 layers, `d_model`
+1536, 24 heads, 32768-step native context, 3.02 GB of fp16 safetensors) is the
+largest public Chronos-3 checkpoint and the pretrained leader (full-leaderboard
+normMASE 0.6372). A float32 export cannot fit in the 8 GB sandbox: loading
+the checkpoint reaches ~6.3 GB RSS and the export is killed (SIGKILL, 12 MiB
+free). The reproducible CPU path is therefore two-step:
+
+1. **Float16 export** — `scripts/export-chronos3-onnx.py --dtype float16`
+   loads the checkpoint with `dtype=torch.float16` (~1.0 GB RSS) and exports
+   in 190.8 s to a 31 MiB graph plus 2.90 GB of external fp16 data. ONNX
+   Runtime's CPU provider cannot execute that graph (no fp16 `MatMul` kernel
+   and no CPU `CastLike` kernel; every run is killed after `Could not find a
+CPU kernel ... CastLike`).
+2. **Streaming fp16 → fp32 / int8 conversion** —
+   `scripts/quantize-chronos3-onnx.py` rewrites the graph tensor by tensor so
+   peak memory stays near one weight matrix. It promotes all fp16 initializers,
+   intermediate value types and `Cast(to=FP16)` attributes to fp32, and by
+   default replaces every `MatMul(x, Transpose(W))` (375 nodes) and `Gemm`
+   (3 nodes) with dynamic activation quantization and per-output-channel int8
+   weights:
+
+   ```
+   DynamicQuantizeLinear(A) -> (q_a, s_a, zp_a)
+   MatMulInteger(q_a, W_q^T, zp_a) -> Cast<int32, fp32>
+     -> Mul(per-column weight scale) -> Mul(s_a)
+   ```
+
+   The result is a 31 MiB graph plus 1.52 GB of external data that loads in
+   15.4 s (1.65 GB RSS) and runs a 2048-step single row in 0.34 s on CPU.
+   `--fp32-only` performs only the exact promotion (Tiny max abs difference
+   **0.0** against the native fp32 export); int8 weights add max abs 0.035 /
+   mean abs 0.0039 (0.45% relative) on Small and 0.104 / 0.00997 on Tiny for
+   the same deterministic test input. The residual `CastLike` constant-folding
+   warnings from ORT are harmless.
+
+Large int8 with cross-learning (`--chronos3-batch-size 8`, 949 s wall time,
+~3.3 GB peak RSS; batch size 8 is the largest that fits the 8 GB sandbox for
+this graph, while Small/Mini/Tiny use 128-row batches):
+
+| Checkpoint   | Mode                 |        MAE |       RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| ------------ | -------------------- | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
+| Tiny         | cross-learning       |     146.70 |     182.33 |     3.135 |     0.1798 |        0.834 |         0.6520 |
+| Mini         | cross-learning       |     145.13 |     181.12 |     3.048 |     0.1756 |        0.833 |         0.6398 |
+| **Small**    | **cross-learning**   | **142.70** | **176.26** | **2.933** | **0.1725** |    **0.834** |     **0.6153** |
+| Small        | cross, 8-row batches |     143.94 |     178.04 |     3.023 |     0.1728 |        0.830 |         0.6197 |
+| Large (int8) | cross-learning       |     145.89 |     180.26 |     3.213 |     0.1749 |        0.833 |         0.6237 |
+| Base         | cross-learning       |     164.80 |     203.98 |     3.411 |     0.1756 |        0.823 |         0.6492 |
+
+Large int8 improves on Tiny, Mini and Base cross-learning on normMASE and WQL
+but does not beat Small cross-learning (0.6237 vs 0.6153, WQL 0.1749 vs
+0.1725, MAE 145.89 vs 142.70); its MASE (3.213) is also above Small (2.933).
+A batch-size control isolates the memory constraint: rerunning Small with the
+same 8-row cross-learning batches (`--chronos3-batch-size 8`, 155 s) gives
+MAE 143.94, RMSE 178.04, MASE 3.023, WQL 0.1728, 80% coverage 0.830 and
+normMASE **0.6197**, so shrinking the group costs Small 0.0044 normMASE and
+0.0003 WQL. At matched batch size Large int8 is still 0.0040 normMASE above
+Small, so the remaining gap comes from int8 weight error (0.45% relative) and
+from truncating Large's 32768-step native context to the shared 2048 cap (the
+native context cannot be run at 1.1B parameters inside 8 GB). The result
+confirms that the CPU path scales to the 1.1B checkpoint, while Small
+cross-learning remains the best accuracy-per-memory point in this study
+(156M weights, 460 MiB fp32 graph, ~105 s for 940 windows vs 949 s and
+~3.3 GB RSS for Large int8).
+
+### Third-party ONNX checkpoints: licence survey and TiRex-2
+
+Stronger public models on the full leaderboard were surveyed for licence and
+ONNX portability:
+
+| Model            | Licence        | Availability / ONNX portability                                                                               | Verdict                                             |
+| ---------------- | -------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| TiRex-2 (NX-AI)  | Apache-2.0     | ONNX graph (`context` NaN-padded to 2048+320, `group_vector`, `target_mask`); Python `PostProcessor` required | Portable; measured below                            |
+| Toto-2 (Datadog) | Apache-2.0     | PyTorch, Python ≥3.12 or vendoring; 4m–2.5B checkpoints                                                       | Licence allows; no ONNX export yet (next candidate) |
+| ChakraTS-OS-10M  | Non-Commercial | Gated download with registration token                                                                        | Not usable in this project                          |
+| PDM-Nano         | API only       | No downloadable weights                                                                                       | Not usable                                          |
+| Acto-Agent-1     | Agentic system | No standalone weights / ONNX; tool-use layer outside the runtime                                              | Out of scope for an ONNX forecaster                 |
+| TimesFM-3        | Restricted     | —                                                                                                             | Intentionally unsupported                           |
+
+TiRex-2 (`NX-AI/TiRex-2`, Apache-2.0) was evaluated on the same 940 windows
+with its ONNX graph (single row 0.134 s, batch of two 0.203 s, 88 s total) and
+with a faithful port of its official `PostProcessor`: OLS trend detection on
+the full history (`R²` threshold 0.87), first-differenced re-forecasting with
+the official inverse transform (`sign · rss · t^(0.51-0.5) · √1.68` plus the
+restored constant) on trending windows (78 of 940), and bandwidth
+recalibration (`median + √0.90 · t^(0.52-0.5) · (q - median)`) on
+non-differenced rows.
+
+| Variant               |        MAE |       RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| --------------------- | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
+| TiRex-2 raw ONNX      |     156.70 |     189.69 |     3.550 |     0.1871 |        0.818 |         0.6672 |
+| TiRex-2 full postproc |     152.13 |     184.26 |     3.534 |     0.1865 |        0.807 |         0.6623 |
+| Chronos-3 Tiny cross  |     146.70 |     182.33 |     3.135 |     0.1798 |        0.834 |         0.6520 |
+| Chronos-3 Small cross | **142.70** | **176.26** | **2.933** | **0.1725** |    **0.834** |     **0.6153** |
+
+Even with the complete official post-processing, TiRex-2 trails both the
+Tiny and Small cross-learning checkpoints on every metric of this protocol.
+Its ONNX graph is portable (Apache-2.0, no bespoke operators), but its
+accuracy advantage on the 97-config leaderboard (0.6777) does not transfer to
+this 21-config short-term subset, and it would add a Python-only pre/post
+processing contract without a CPU accuracy gain. Toto-2 is the remaining
+Apache-2.0 candidate that could plausibly beat Small; it is recorded as the
+next export experiment rather than an admitted dependency.
+
+### Learned combiners, online Hedge and the agentic advisor layer
+
+All combiner experiments used the cached per-window quantile forecasts of the
+four cross-learning checkpoints (Tiny, Mini, Small, Base) aligned by window ID,
+scored with the official per-config WQL:
+
+| Combiner                                                |     Macro WQL | normMASE (geo) |    MAE | Verdict                                   |
+| ------------------------------------------------------- | ------------: | -------------: | -----: | ----------------------------------------- |
+| Small cross-learning (single model)                     |        0.1725 |         0.6153 | 142.70 | Best fixed choice                         |
+| Global 0.1-step weight grid oracle                      |        0.1725 |              — |      — | Optimum is the Small vertex               |
+| Per-config weight-grid oracle                           |        0.1705 |              — |      — | Headroom ≤0.002, needs label leakage      |
+| Best-model-per-config oracle                            | 0.1706–0.1721 |              — |      — | Same ceiling                              |
+| Causal Hedge (`eta = 0.05`, 4 models)                   |        0.1737 |         0.6253 | 141.88 | Better MAE, worse WQL/normMASE than Small |
+| Feature-gated softmax combiner (10 features, in-sample) |        0.1706 |              — |      — | Overfits                                  |
+| Feature-gated softmax combiner (leave-one-config-out)   |        0.1746 |              — |      — | Worse than Small alone; not shipped       |
+
+The gate was trained with the official config-weighted pinball objective and
+Adam; its analytic gradient matched a numerical check to <0.1%. The
+leave-one-config-out result (0.1746 vs 0.1725 for Small) shows that a fixed
+gate does not transfer across configurations, so the library ships **no
+pre-fitted combiner weights**. Instead, `packages/timesfm-core/src/forecast-advisor.ts`
+exposes the reusable pieces:
+
+- `profileSeries(history, frequency, horizon)` — length, missing fraction,
+  GluonTS seasonality, OLS trend R²/score, volatility and seasonal
+  autocorrelation computed from history only.
+- `memoryAwareBatchSize(contextLength, maxBatchSize, patchBudget, patchSize)` —
+  the same rows × padded-patches² budget used by the benchmark batcher.
+- `recommendForecastPlan(profile, capabilities, options)` — encodes the
+  measured policy (shared 2048 cap with cross-learning; native context for
+  independent long histories; automatic trend differencing on daily-or-coarser
+  frequencies; memory-aware batch size) with a rationale per decision, and
+  validates unsupported requests instead of guessing.
+- `FeatureGatedCombiner` — a softmax-gated quantile combiner over
+  `combineQuantileForecasts` for callers that fit gate weights on their own
+  held-out validation data, with strict shape/finiteness validation.
+
 ### Ensemble (Vincentized quantile averaging)
 
 `combineQuantileForecasts` performs weighted quantile averaging (Vincentization)
@@ -456,10 +608,11 @@ Notes on interpreting the subset numbers:
   per-config WQL matches the leaderboard at r = 0.997–0.998 and subset WQL
   means are 0.003–0.006 below the leaderboard means on the same configs).
   Within the subset, Small cross-learning beats all single models and all
-  measured ensembles, Tiny/Mini cross-learning beat both other backends,
-  native-context independent Small reaches 0.6407, and Base's 2048-cap
-  regression is a truncation effect that the native-context ablation addresses
-  (native context does not improve on Small cross-learning at 2048).
+  measured ensembles, Large int8 (0.6237) improves on Tiny/Mini/Base
+  cross-learning but not on Small, Tiny/Mini cross-learning beat both other
+  backends, native-context independent Small reaches 0.6407, and Base's
+  2048-cap regression is a truncation effect that the native-context ablation
+  addresses (native context does not improve on Small cross-learning at 2048).
 - Per-config WQL reproduction against the public leaderboard was verified on
   the overlapping 21 configurations: Pearson r = 0.997 (Tiny), 0.998 (Small),
   0.997 (Base) with subset means 0.1825 / 0.1747 / 0.1763 (independent) vs
@@ -495,14 +648,30 @@ Notes on interpreting the subset numbers:
      two-row batches) reaches 0.6164 / WQL 0.1741 / MAE 142.07 and does not
      beat the 2048 cross-learning result (0.6153 / 0.1725 / 142.70), so the
      remaining runtime levers are exhausted for the exported checkpoints.
-  3. Ensemble/stacking: implemented (`combineQuantileForecasts` /
-     `AdaptiveEnsemble`) and quantified above — no blend, including blends of
-     cross-learning checkpoints, beats Small cross-learning's 0.6153 / WQL
-     0.1725. Closing the gap to PDM-Nano / Chronos-3 Large on the full
-     benchmark requires larger weights or a learned combiner.
-  4. Evaluate portable TiRex-2 / Toto-2 / ChakraTS ONNX exports if compatible
-     license terms allow redistribution; agentic Acto-style tool use needs a
-     model/agent layer outside the runtime's scope.
+  3. **Done (learned combiners and ensembles)**: implemented
+     `combineQuantileForecasts` / `AdaptiveEnsemble` /
+     `FeatureGatedCombiner` and quantified causal Hedge (WQL 0.1737), the
+     0.1-step weight-grid oracle (0.1725, optimum at Small), per-config
+     oracles (0.1705–0.1721) and leave-one-config-out feature gating (0.1746)
+     — no blend or learned combiner beats Small cross-learning's 0.6153 / WQL
+     0.1725. The library therefore ships generic combiner and advisor tools
+     (`profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`,
+     `FeatureGatedCombiner`) without pre-fitted weights.
+  4. **Done (Large on CPU)**: Chronos-3 Large (1.1B) exported in float16 and
+     converted by `scripts/quantize-chronos3-onnx.py` to an int8 CPU graph;
+     cross-learning with 8-row batches reaches normMASE 0.6237 / WQL 0.1749 /
+     MAE 145.89 (949 s, ~3.3 GB RSS). Small with matched 8-row batches reaches
+     0.6197, so Small at 128 rows (0.6153) remains the best point.
+  5. **Done (third-party licence/ONNX survey)**: TiRex-2 (Apache-2.0, official
+     ONNX) reaches 0.6672 raw and 0.6623 with its full post-processor — behind
+     Tiny and Small cross-learning. Toto-2 (Apache-2.0) is the only remaining
+     plausible export; ChakraTS is non-commercial, PDM-Nano is API-only,
+     Acto-Agent-1 is agentic, and TimesFM-3 is unsupported for licence
+     reasons.
+  6. **Remaining**: Toto-2 ONNX export (Apache-2.0, Python ≥3.12) is the only
+     untested portable checkpoint that could plausibly improve on Small;
+     closing the rest of the gap to the 97-config leaders requires those
+     weights (or a validated Toto-2 export).
 - Product-level SOTA claim is limited to the TypeScript/Node/browser runtime
   axis (deterministic output, browser WASM verified in Chromium, full
   protocol/covariate tooling, typed errors), not to raw forecasting accuracy.
@@ -538,8 +707,19 @@ Notes on interpreting the subset numbers:
   4× upsampling for histories ≤1024) trade CPU time for accuracy; no latency
   comparison is made here. CPU wall time for the 940 windows at 2048 context is
   ~25s Tiny / ~43s Mini / ~105s Small; Base cross-learning (16-row batches)
-  takes ~7.5 min and ~4.5 GB RSS, and Small native-context cross-learning
-  (2-row batches) takes ~10 min and ~5.0 GB RSS. Large (3.0 GB fp32 weights)
-  is not practical in the 8 GB CPU sandbox.
+  takes ~7.5 min and ~4.5 GB RSS, Small native-context cross-learning
+  (2-row batches) takes ~10 min and ~5.0 GB RSS, and Large int8 cross-learning
+  (8-row batches) takes ~16 min and ~3.3 GB RSS. Large is only available
+  through float16 export + int8 quantization: the fp32 checkpoint (3.0 GB)
+  cannot be exported or loaded in 8 GB, fp16 ONNX has no CPU kernel, and the
+  int8 weights add a measured 0.45% relative weight error (Small max abs
+  0.035 / mean abs 0.0039; Tiny 0.104 / 0.00997). The official Large score
+  (0.6372 on 97 configs) therefore cannot be reproduced exactly on CPU; the
+  int8 subset result (0.6237) is an upper-bound comparison under the shared
+  2048-step cap and 8-row batches.
+- Combiner experiments are offline post-hoc analyses over cached forecasts;
+  the learned gate was validated leave-one-config-out (0.1746 vs Small 0.1725)
+  and is not shipped with fitted weights. Online Hedge results depend on the
+  deterministic window order and are reported only as a causality check.
 - CPU timings are not a throughput comparison; use `pnpm benchmark` for latency
   measurements.

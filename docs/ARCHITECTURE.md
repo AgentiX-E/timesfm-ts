@@ -259,7 +259,7 @@ confidence intervals per metric.
 
 ### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
-**Files**: `packages/timesfm-core/src/{onnx-session.ts,chronos2.ts,chronos3.ts}`, `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `packages/timesfm-web/src/{web-onnx.ts,chronos.ts}`, `scripts/export-chronos3-onnx.py`
+**Files**: `packages/timesfm-core/src/{onnx-session.ts,chronos2.ts,chronos3.ts,forecast-advisor.ts}`, `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `packages/timesfm-web/src/{web-onnx.ts,chronos.ts}`, `scripts/{export-chronos3-onnx.py,quantize-chronos3-onnx.py}`
 
 An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
@@ -313,8 +313,16 @@ forecasters are engine-agnostic: `packages/timesfm-node/src/chronos*.ts` add
 `onnxruntime-node` loaders while `packages/timesfm-web/src/chronos.ts` adds
 `onnxruntime-web` equivalents for browser execution.
 The exporter and loader are size-agnostic; Tiny (25M), Mini (46M), Small
-(156M) and Base (383M, low-memory dynamo export) all run on CPU with the same
-code path, while Large is impractical on 8 GB CPU; `docs/benchmark/GIFT-EVAL.md`
+(156M), Base (383M, low-memory dynamo export) and Large (1.1B) all run on CPU
+with the same code path. Large cannot be exported or loaded in fp32 inside
+8 GB, so `scripts/export-chronos3-onnx.py --dtype float16` writes a 31 MiB
+fp16 graph + 2.90 GB external data and `scripts/quantize-chronos3-onnx.py`
+streams it to fp32 or per-output-channel int8 (`DynamicQuantizeLinear` +
+`MatMulInteger`; 31 MiB + 1.52 GB, 0.34 s per 2048-step CPU row, 0.45% weight
+error); `--fp32-only` is exact (Tiny max abs diff 0.0). Large int8
+cross-learning reaches normMASE 0.6237 / WQL 0.1749 / MAE 145.89 with 8-row
+batches; Small cross-learning (0.6153) remains the best CPU point and Small
+with matched 8-row batches scores 0.6197. `docs/benchmark/GIFT-EVAL.md`
 tabulates the measured size scaling.
 TimesFM-3 is intentionally not integrated due to license restrictions.
 
@@ -337,9 +345,9 @@ TimesFM-3 is intentionally not integrated due to license restrictions.
 
 **Lazy-load contract**: `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node` only when no `options.engine` is supplied. A missing optional package is reported as `RuntimeUnavailableError` (`ERR_RUNTIME_UNAVAILABLE`), while engine construction/load errors propagate unchanged. `TimesFMNodeEngine.load()` rejects empty/missing files with `ModelNotFoundError` before creating an ONNX session. `ERROR_CODES` and the typed hierarchy (`ModelNotCompiledError`, `ModelNotFoundError`, `RuntimeUnavailableError`, `ConfigValidationError`, `InvalidHorizonError`, `HorizonExceededError`, `InvalidContextError`, `ForecasterDisposedError`, `DownloadError`, `ProxyAuthError`, `ChecksumMismatchError`, `InferenceError`, `HierarchyValidationError`, `CovariateError`) are exported from the package root; `isTimesFMError()` also recognises cross-realm errors carrying an `ERR_*` code.
 
-### 14. Forecast Ensembling
+### 14. Forecast Ensembling and Agentic Forecast Advisor
 
-**Files**: `packages/timesfm-core/src/ensemble.ts`
+**Files**: `packages/timesfm-core/src/{ensemble.ts,forecast-advisor.ts}`
 
 Statistical layer for combining probabilistic forecasts from multiple backends
 (e.g. the shipped TimesFM 2.5 and Chronos-2 ONNX models):
@@ -360,7 +368,31 @@ Chronos-3 cross-learning group attention (`crossLearning: true`, dynamic-batch
 `group_ids` export) lifts Tiny to 0.6520 / 0.1798, Mini to 0.6398 / 0.1756
 and Small to **0.6153** / **0.1725**, the best CPU result (Base 0.6492;
 native-context cross-learning Small is 0.6164, so 2048 with cross-learning
-remains canonical).
+remains canonical; Large int8 with 8-row batches reaches 0.6237 / 0.1749 and
+Small with the same 8-row batches 0.6197).
+
+`forecast-advisor.ts` turns the measured ablations into reusable, data-driven
+planning helpers: `profileSeries(history, frequency, horizon)` computes length,
+missing fraction, GluonTS seasonality, OLS trend R²/score, volatility and
+seasonal autocorrelation from the observed history only;
+`memoryAwareBatchSize(contextLength, maxBatchSize, patchBudget, patchSize)`
+computes the rows that fit the rows × padded-patches² budget;
+`recommendForecastPlan(profile, capabilities, options)` maps a profile and
+model capabilities (`nativeContext`, `hasCrossLearning`, `maxBatchSize`) onto
+`{contextCap, crossLearning, trendDifferencing, batchSize, rationale}` using
+the measured rules (shared 2048 cap with cross-learning, native context for
+independent long histories, automatic daily-or-coarser trend differencing,
+memory-aware batches) and throws `ConfigValidationError` for unsupported
+requests; `isDailyOrCoarserFrequency` mirrors the official frequency rule.
+`FeatureGatedCombiner` implements a numerically stable softmax feature gate
+`w_k(x) = softmax(bias_k + Σ_f coefficients[k][f] · x_f)` over
+`combineQuantileForecasts` with strict shape/finiteness validation; the
+library ships no pre-fitted weights because leave-one-config-out validation on
+the 21-config subset degraded macro WQL from 0.1725 (Small) to 0.1746
+(in-sample 0.1706). The same study found that causal Hedge (best WQL 0.1737),
+per-config weight oracles (0.1705–0.1721) and the 0.1-step global grid oracle
+(0.1725, optimum at the Small vertex) do not beat Small cross-learning; see
+`docs/benchmark/GIFT-EVAL.md`.
 
 ---
 
