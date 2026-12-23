@@ -19,10 +19,15 @@ so Node.js applications only need a single dependency for forecasting, XReg
 covariates, hierarchical reconciliation, multivariate dependence forecasting and
 benchmark protocol adapters.
 
-This package is automatically loaded by `TimesFMModel.fromPretrained()` when no
-custom engine is provided. Browser users who inject `TimesFMWebInferenceEngine`
-(from `@agentix-e/timesfm-web`) never install this package or the native ONNX
-Runtime addon.
+This package is **lazily** loaded by `TimesFMModel.fromPretrained()` only when no
+custom engine is provided; `@agentix-e/timesfm-core` has no hard dependency on it.
+If the package is absent, core stays fully usable and the dynamic call rejects
+with `RuntimeUnavailableError` (`code: 'ERR_RUNTIME_UNAVAILABLE'`). Browser users
+who inject `TimesFMWebInferenceEngine` (from `@agentix-e/timesfm-web`) never
+install this package or the native ONNX Runtime addon. `TimesFMNodeEngine.load()`
+rejects empty or missing model paths with `ModelNotFoundError` before creating a
+session. Pass `deterministic: true` to `fromPretrained()` (or
+`intraOpNumThreads: 1` directly) to pin single-thread deterministic execution.
 
 ```bash
 npm install @agentix-e/timesfm-node

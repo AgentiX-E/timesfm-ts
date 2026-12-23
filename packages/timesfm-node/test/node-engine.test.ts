@@ -6,14 +6,39 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { TimesFMNodeEngine } from '../src/node-engine';
-import { TIMESFM_25_CONFIG } from '@agentix-e/timesfm-core';
+import { ModelNotFoundError, TIMESFM_25_CONFIG } from '@agentix-e/timesfm-core';
 import { getTestModelPath } from '../../timesfm-core/test/helpers';
 
 const MODEL_PATH = getTestModelPath();
 const mc = TIMESFM_25_CONFIG;
 
-// The real exported ONNX model has fixed shape [1, MODEL_PATCHES, tokenizerInputDims]
+/**
+ * Detect whether the model next to the ONNX file exports a dynamic sequence
+ * axis.  Fixed-shape models (input_shape [1, P, 64]) and dynamic-sequence
+ * models (input_shape [1, capacity, 64]) share the same test file, so the
+ * dynamic-only suite is gated on the sibling descriptor rather than assumed.
+ */
+function modelSupportsDynamicSequence(): boolean {
+  if (!MODEL_PATH) return false;
+  const descriptorPath = join(dirname(MODEL_PATH), 'model-descriptor.json');
+  if (!existsSync(descriptorPath)) return false;
+  try {
+    const desc = JSON.parse(readFileSync(descriptorPath, 'utf-8')) as {
+      onnx?: { dynamic_sequence?: unknown };
+    };
+    return desc.onnx?.dynamic_sequence === true;
+  } catch {
+    return false;
+  }
+}
+
+const MODEL_SUPPORTS_DYNAMIC = modelSupportsDynamicSequence();
+
+// The real exported ONNX model has shape [1, MODEL_PATCHES, tokenizerInputDims]
+// for fixed exports, or [1, capacity, tokenizerInputDims] for dynamic exports.
 const MODEL_BATCH = 1;
 const MODEL_PATCHES = mc.exportedPatches;
 
@@ -64,6 +89,17 @@ function generateZeroInput(numPatches: number): { input: Float32Array; mask: Uin
     mask: new Uint8Array(totalLen),
   };
 }
+
+describe('TimesFMNodeEngine — load validation', () => {
+  it('throws ModelNotFoundError for empty or missing model paths', async () => {
+    const eng = new TimesFMNodeEngine();
+    await expect(eng.load('')).rejects.toThrow(ModelNotFoundError);
+    await expect(eng.load('/definitely/missing/timesfm-2.5.onnx')).rejects.toThrow(
+      ModelNotFoundError,
+    );
+    expect(eng.isLoaded()).toBe(false);
+  });
+});
 
 if (!MODEL_PATH) {
   console.warn('[engine.test] ONNX model not found — all engine tests will be skipped.');
@@ -493,7 +529,7 @@ describe('TimesFMNodeEngine — edge cases', () => {
   });
 });
 
-const dynamicEngineDescribe = MODEL_PATH ? describe : describe.skip;
+const dynamicEngineDescribe = MODEL_PATH && MODEL_SUPPORTS_DYNAMIC ? describe : describe.skip;
 
 dynamicEngineDescribe('TimesFMNodeEngine — dynamic sequence models', () => {
   const dynamicConfig = { ...mc, exportedPatches: 512, dynamicSequence: true };

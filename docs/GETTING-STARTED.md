@@ -195,8 +195,15 @@ Load a pretrained model.
 const model = await TimesFMModel.fromPretrained({
   modelPath: './models/timesfm-2.5.onnx', // Required
   executionProvider: 'cpu', // Optional: 'cpu' | 'cuda' | 'dml'
+  intraOpNumThreads: 0, // Optional: 0 = auto, 1 = deterministic default
+  deterministic: false, // Optional: true defaults intraOpNumThreads to 1
+  engine: undefined, // Optional: inject a custom IInferenceEngine (skips dynamic import)
 });
 ```
+
+**Lazy runtime loading**: `@agentix-e/timesfm-core` never statically depends on ONNX Runtime. The dynamic `import('@agentix-e/timesfm-node')` happens only when `fromPretrained()` is called without `engine`. If the optional package is absent, the call rejects with `RuntimeUnavailableError` (`code: 'ERR_RUNTIME_UNAVAILABLE'`). Hosts that integrate optionally can catch that code or `await import('@agentix-e/timesfm-node')` themselves before calling; tests and browsers can inject `engine` and never install the Node addon.
+
+**`forecastBatch(requests, sharedOptions?)`**: forecasts an ordered list of independent `{ horizon, inputs, options? }` requests. Every request is validated before any inference runs; results are index-aligned with `requests`; an empty list returns `[]`.
 
 #### `compile(config)`
 
@@ -299,6 +306,20 @@ const { pointForecast, quantileForecast } = await model.forecast(30, [
 // pointForecast[0] → Sales forecast (30 steps)
 // pointForecast[1] → Revenue forecast (30 steps)
 // pointForecast[2] → Users forecast (30 steps)
+
+// Ordered batch API (pre-validated; per-request horizons/options):
+const outputs = await model.forecastBatch([
+  { horizon: 12, inputs: [salesData] },
+  {
+    horizon: 30,
+    inputs: [revenueData],
+    options: { configOverrides: { forceFlipInvariance: false } },
+  },
+]);
+// outputs[0].pointForecast[0].length === 12, outputs[1].pointForecast[0].length === 30
+
+// Forecaster batch API (one series per element, input order preserved):
+const perSeries = await forecaster.forecastBatch([salesData, revenueData, usersData], 30);
 ```
 
 ### 3.4 Evaluating Forecast Accuracy
@@ -498,6 +519,109 @@ const suite = await evaluateSuite(episodes, forecaster, {
 ```
 
 ---
+
+### 3.9 Deterministic Forecasting, Validation & Lifecycle
+
+#### Deterministic mode
+
+```typescript
+import {
+  createTimesfmForecaster,
+  serializeForecast,
+  forecastFingerprint,
+} from '@agentix-e/timesfm-core';
+
+const model = await TimesFMModel.fromPretrained({ modelPath, deterministic: true });
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+
+const forecaster = createTimesfmForecaster({
+  model,
+  seed: 42,
+  roundDigits: 6, // default 6; null disables; integer in [0, 12]
+});
+const result = await forecaster.forecast(24, [data]);
+const json = forecaster.serialize(result); // canonical JSON
+const hash = forecastFingerprint(result, { roundDigits: 6 }); // 8-char hex
+await forecaster.dispose();
+```
+
+- `deterministic: true` on `fromPretrained()` sets `intraOpNumThreads: 1` on the default Node engine unless `intraOpNumThreads` is passed explicitly. Univariate forecasting is already deterministic for identical inputs and session settings; `seed` is consumed by stochastic workflows (`forecastJoint()`), and a per-call `seed` overrides the forecaster seed.
+- `roundForecastOutput(output, digits)` rounds `pointForecast`, `quantileForecast`, `backcast` and `xregOutputs`; `-0` becomes `0`; non-finite values pass through untouched.
+- `serializeForecast(output, options)` / `forecaster.serialize(output)` sorts keys, converts typed arrays to arrays, and excludes wall-clock fields (`predictedAt`, `generatedAt`, `createdAt`, `updatedAt`, `timestamp`, `serverTime`) by default. Pass `{ excludeWallClock: false }` to keep them, or customise with `wallClockFields` / `extraExcludedFields`.
+- Stable fields across processes: `pointForecast`, `quantileForecast`, `backcast`. Canonical JSON for identical inputs and rounding settings is byte-identical across runs/processes.
+
+#### Input validation and context requirements
+
+```typescript
+import {
+  assertForecastable,
+  validateForecastRequest,
+  RECOMMENDED_MIN_CONTEXT_PER_HORIZON,
+} from '@agentix-e/timesfm-core';
+
+const issues = validateForecastRequest(
+  { horizon: 24, inputs: [data] },
+  {
+    maxHorizon: 256,
+    minContextLength: 32,
+    minContextPerHorizon: RECOMMENDED_MIN_CONTEXT_PER_HORIZON, // 4 → context >= 96
+  },
+);
+assertForecastable({ horizon: 24, inputs: [data] }, { maxHorizon: 256 });
+```
+
+| Rule                                              | Default                                        | Error code             |
+| ------------------------------------------------- | ---------------------------------------------- | ---------------------- |
+| Inputs array non-empty, series array-like         | enforced                                       | `ERR_CONTEXT_INVALID`  |
+| `series.length >= minContextLength`               | `1`                                            | `ERR_CONTEXT_INVALID`  |
+| Recommended context length                        | `32` (one input patch)                         | —                      |
+| `series.length >= horizon * minContextPerHorizon` | `0` (disabled; recommended `4`)                | `ERR_CONTEXT_INVALID`  |
+| Horizon is a positive finite integer              | enforced                                       | `ERR_HORIZON_INVALID`  |
+| `horizon <= maxHorizon`                           | compiled ceiling (rounded up to 128 multiples) | `ERR_HORIZON_EXCEEDED` |
+
+Short series are not rejected by default — the pipeline left-pads them with a validity mask. Choose stricter gates via `createTimesfmForecaster({ minContextLength, minContextPerHorizon })` when a host needs them. `validateForecastRequest` returns all issues at once; `assertForecastable` throws the first as a typed error.
+
+#### Lifecycle and caching
+
+```typescript
+const sharedModel = await TimesFMModel.fromPretrained({ modelPath });
+sharedModel.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+
+// One wrapper per model; ownsModel defaults to false.
+const forecaster = createTimesfmForecaster({ model: sharedModel, seed: 7 });
+const output = await forecaster.forecast(24, [data]);
+await forecaster.dispose(); // idempotent; does not dispose sharedModel
+
+// Later use throws ForecasterDisposedError:
+// await forecaster.forecast(24, [data]);
+
+await sharedModel.dispose(); // release ONNX session when shutting down
+```
+
+- Load and compile **once per process**; the model holds ~1.5 GB RAM (885 MB ONNX + activations). Reuse the session across requests and multiple forecasters.
+- Sessions are process-local: multiple replicas or worker processes each need their own model instance. Within a process, concurrent `forecast()` calls are safe; `compile()` mutates shared config, so call it at startup.
+- With `ownsModel: true`, `forecaster.dispose()` also disposes the model.
+- `model.forecastBatch` / `forecaster.forecastBatch` validate every request before executing inference and preserve input order; empty inputs return `[]`.
+
+#### Error taxonomy
+
+All errors extend `TimesFMError` and expose a stable `code`; `isTimesFMError(err)` performs a cross-realm check.
+
+| Error class                        | Code                                     |
+| ---------------------------------- | ---------------------------------------- |
+| `ModelNotFoundError`               | `ERR_MODEL_NOT_FOUND`                    |
+| `RuntimeUnavailableError`          | `ERR_RUNTIME_UNAVAILABLE`                |
+| `ModelNotCompiledError`            | `ERR_MODEL_NOT_COMPILED`                 |
+| `ConfigValidationError`            | `ERR_CONFIG_INVALID`                     |
+| `InvalidHorizonError`              | `ERR_HORIZON_INVALID`                    |
+| `HorizonExceededError`             | `ERR_HORIZON_EXCEEDED`                   |
+| `InvalidContextError`              | `ERR_CONTEXT_INVALID`                    |
+| `DownloadError` / `ProxyAuthError` | `ERR_DOWNLOAD_FAILED` / `ERR_PROXY_AUTH` |
+| `ChecksumMismatchError`            | `ERR_CHECKSUM_MISMATCH`                  |
+| `InferenceError`                   | `ERR_INFERENCE_FAILED`                   |
+| `HierarchyValidationError`         | `ERR_HIERARCHY_INVALID`                  |
+| `CovariateError`                   | `ERR_COVARIATE`                          |
+| `ForecasterDisposedError`          | `ERR_FORECASTER_DISPOSED`                |
 
 ## 4. CLI Tools
 

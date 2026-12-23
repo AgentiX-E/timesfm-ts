@@ -645,6 +645,22 @@ describe('forecastWithCovariates', () => {
     expect(Number.isFinite(result.pointForecast[0][0])).toBe(true);
   });
 
+  it('handles mixed empty and non-empty input series', async () => {
+    const result = await forecastWithCovariates(model, {
+      inputs: [new Float32Array(0), new Float32Array(40).fill(2)],
+      dynamicNumericalCovariates: {
+        x: [new Float32Array(8).fill(1), new Float32Array(48).fill(1)],
+      },
+      xregMode: 'xreg + timesfm',
+    });
+    expect(result.pointForecast.length).toBe(2);
+    expect(result.pointForecast[0].length).toBe(8);
+    expect(result.pointForecast[1].length).toBe(8);
+    for (const forecast of result.pointForecast) {
+      expect(Array.from(forecast).every(Number.isFinite)).toBe(true);
+    }
+  });
+
   // ── Engine contract violations (defensive validation) ────────────────────
 
   it('rejects timesfm + xreg when the model omits backcast', async () => {

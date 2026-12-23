@@ -11,14 +11,15 @@
 
 `@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages:
 
-| Capability       | Import path                              | Key exports                                                                                                  |
-| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Core forecasting | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                      |
-| XReg covariates  | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                    |
-| Hierarchical     | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                         |
-| Multivariate     | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                      |
-| Benchmarks       | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics |
-| Root re-export   | `@agentix-e/timesfm-core`                | All of the above                                                                                             |
+| Capability              | Import path                              | Key exports                                                                                                  |
+| ----------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Core forecasting        | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                      |
+| Determinism & lifecycle | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`   |
+| XReg covariates         | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                    |
+| Hierarchical            | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                         |
+| Multivariate            | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                      |
+| Benchmarks              | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics |
+| Root re-export          | `@agentix-e/timesfm-core`                | All of the above                                                                                             |
 
 ### Architecture
 
@@ -63,7 +64,11 @@ await model.dispose();
 
 Key exports:
 
-- `TimesFMModel` — Main model class (`fromPretrained`, `compile`, `forecast`, `forecastWithCovariates`)
+- `TimesFMModel` — Main model class (`fromPretrained`, `compile`, `forecast`, `forecastBatch`, `forecastWithCovariates`); dynamically imports `@agentix-e/timesfm-node` only when no `engine` is supplied, rejecting with `RuntimeUnavailableError` when absent
+- `createTimesfmForecaster`, `TimesFMForecaster` — Lifecycle wrapper with seed defaults, deterministic rounding, ordered `forecastBatch`, covariate/joint delegation and idempotent `dispose()` (`ownsModel`)
+- `validateForecastRequest`, `assertForecastable` — Context/horizon gates (`minContextLength`, `minContextPerHorizon`, `maxHorizon`) with typed errors
+- `roundForecastOutput`, `serializeForecast`, `canonicalizeValue`, `forecastFingerprint` — Deterministic rounding, canonical JSON (wall-clock fields excluded) and FNV-1a fingerprints
+- `TimesFMError` hierarchy + `ERROR_CODES`, `isTimesFMError` — Stable machine-readable error codes for host integrations
 - `IInferenceEngine`, `RawModelOutput` — Engine abstraction (implementations: `@agentix-e/timesfm-node`, `@agentix-e/timesfm-web`)
 - `downloadModel` / `defaultModelPath` / `isModelCached` — Model download & cache management
 - `createForecastConfig` / `validateAndNormalizeConfig` — Configuration builder
@@ -75,6 +80,44 @@ Key exports:
 - Hierarchical: `reconcileForecast`, `reconcileBaseForecasts`, `computeProjectionMatrix`, `buildSummingMatrix`
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
+
+## Deterministic Forecasting & Host Integration
+
+```typescript
+import {
+  TimesFMModel,
+  createForecastConfig,
+  createTimesfmForecaster,
+  serializeForecast,
+  forecastFingerprint,
+} from '@agentix-e/timesfm-core';
+
+// Missing @agentix-e/timesfm-node rejects with RuntimeUnavailableError
+// (code: 'ERR_RUNTIME_UNAVAILABLE') only when no `engine` is supplied.
+const model = await TimesFMModel.fromPretrained({
+  modelPath,
+  deterministic: true, // Node engine defaults intraOpNumThreads to 1
+});
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+
+const forecaster = createTimesfmForecaster({
+  model,
+  seed: 42,
+  roundDigits: 6, // default 6; null disables; range 0..12
+});
+const output = await forecaster.forecast(24, [series]);
+const json = forecaster.serialize(output); // canonical JSON, wall-clock fields excluded
+const id = forecastFingerprint(output, { roundDigits: 6 }); // 8-char hex
+
+// Ordered batch API, pre-validated before inference:
+await model.forecastBatch([{ horizon: 12, inputs: [series] }]);
+await forecaster.forecastBatch([series], 12);
+await forecaster.dispose();
+```
+
+Validation: `assertForecastable({ horizon, inputs }, { maxHorizon, minContextLength, minContextPerHorizon })` throws `InvalidHorizonError`, `HorizonExceededError` or `InvalidContextError`; `validateForecastRequest` returns all issues with stable codes (`ERR_*`). Short series are left-padded by default (recommended context: 32; recommended `minContextPerHorizon: 4`). `serializeForecast` excludes wall-clock fields (`predictedAt`, `generatedAt`, `createdAt`, `updatedAt`, `timestamp`, `serverTime`) unless `excludeWallClock: false`; stable fields across processes are `pointForecast`, `quantileForecast` and `backcast`.
+
+Lifecycle: load and compile one model per process (~1.5 GB RAM), share it across requests/forecasters, and dispose at shutdown. `forecaster.dispose()` is idempotent and leaves the shared model usable unless `ownsModel: true`. All errors extend `TimesFMError` and expose a stable `code` (`ERROR_CODES`); `isTimesFMError` works across realms.
 
 ## XReg Covariates
 

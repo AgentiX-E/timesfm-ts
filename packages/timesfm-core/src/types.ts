@@ -321,6 +321,15 @@ export interface ModelLoadOptions {
    * ```
    */
   intraOpNumThreads?: number;
+  /**
+   * Request deterministic execution when using the default Node.js engine.
+   *
+   * When `true`, the engine defaults `intraOpNumThreads` to `1` (unless an
+   * explicit value is provided) to keep floating-point reduction order stable
+   * across runs.  Has no effect when a custom `engine` is injected; configure
+   * determinism on that engine directly.
+   */
+  deterministic?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -359,6 +368,20 @@ export interface ForecastCallOptions {
    * a global recompile (avoiding race conditions).
    */
   configOverrides?: Partial<ForecastConfig>;
+}
+
+/**
+ * One request in a batched forecast call.
+ *
+ * Results are returned in the same order as the request array.
+ */
+export interface BatchForecastRequest {
+  /** Number of future time points to forecast. */
+  horizon: number;
+  /** Series to forecast in this request. */
+  inputs: Series[];
+  /** Optional per-request options; merged over shared batch options. */
+  options?: ForecastCallOptions;
 }
 
 // ---------------------------------------------------------------------------

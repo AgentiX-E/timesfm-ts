@@ -18,6 +18,12 @@ import {
   InferenceError,
   HierarchyValidationError,
   CovariateError,
+  RuntimeUnavailableError,
+  InvalidHorizonError,
+  InvalidContextError,
+  ForecasterDisposedError,
+  ERROR_CODES,
+  isTimesFMError,
 } from '@agentix-e/timesfm-core';
 
 describe('Typed error hierarchy', () => {
@@ -119,6 +125,30 @@ describe('Typed error hierarchy', () => {
     expect(e.name).toBe('CovariateError');
   });
 
+  it('exposes stable error codes for host integrations', () => {
+    expect(new RuntimeUnavailableError('missing').code).toBe(ERROR_CODES.RUNTIME_UNAVAILABLE);
+    expect(new InvalidHorizonError('bad').code).toBe('ERR_HORIZON_INVALID');
+    expect(new InvalidContextError('short').code).toBe('ERR_CONTEXT_INVALID');
+    expect(new ForecasterDisposedError('closed').code).toBe('ERR_FORECASTER_DISPOSED');
+    expect(new TimesFMError('base').code).toBe('ERR_TIMESFM');
+    expect(new ModelNotFoundError('missing').code).toBe('ERR_MODEL_NOT_FOUND');
+  });
+
+  it('isTimesFMError recognises instances and cross-realm duck types', () => {
+    expect(isTimesFMError(new ModelNotFoundError('x'))).toBe(true);
+    expect(isTimesFMError({ message: 'boom', code: 'ERR_CONTEXT_INVALID' })).toBe(true);
+    expect(isTimesFMError({ message: 'boom', code: 'E_OTHER' })).toBe(false);
+    expect(isTimesFMError(new Error('plain'))).toBe(false);
+    expect(isTimesFMError(null)).toBe(false);
+    expect(isTimesFMError('string')).toBe(false);
+  });
+
+  it('InvalidHorizonError is a ConfigValidationError', () => {
+    const e = new InvalidHorizonError('bad horizon');
+    expect(e).toBeInstanceOf(ConfigValidationError);
+    expect(e.name).toBe('InvalidHorizonError');
+  });
+
   it('catch by base TimesFMError', () => {
     const allErrors: TimesFMError[] = [
       new ModelNotCompiledError(),
@@ -131,6 +161,10 @@ describe('Typed error hierarchy', () => {
       new InferenceError('failed'),
       new HierarchyValidationError(),
       new CovariateError(),
+      new RuntimeUnavailableError(),
+      new InvalidHorizonError(),
+      new InvalidContextError(),
+      new ForecasterDisposedError(),
     ];
 
     for (const e of allErrors) {

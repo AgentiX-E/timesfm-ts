@@ -37,14 +37,11 @@ import {
   type ITimesFMModel,
   type CovariateForecastParams,
   type CovariateForecastOutput,
+  type BatchForecastRequest,
 } from './types.js';
-import {
-  ModelNotFoundError,
-  ModelNotCompiledError,
-  HorizonExceededError,
-  ConfigValidationError,
-} from './errors.js';
+import { ModelNotFoundError, ModelNotCompiledError, RuntimeUnavailableError } from './errors.js';
 import { validateAndNormalizeConfig } from './config.js';
+import { assertForecastable } from './validation.js';
 import { preprocess } from './preprocessor.js';
 import { decode } from './inference/decode-loop.js';
 import { postProcess } from './postprocessor.js';
@@ -168,7 +165,7 @@ export class TimesFMModel implements ITimesFMModel {
         const nodeEngineModule = '@agentix-e/timesfm-node';
         nodeMod = (await _nodeImportFn(nodeEngineModule)) as typeof nodeMod;
       } catch (_e) {
-        throw new Error(
+        throw new RuntimeUnavailableError(
           'No inference engine provided. Install @agentix-e/timesfm-node for the ' +
             'Node.js default engine, or pass options.engine with a custom IInferenceEngine ' +
             'implementation (e.g. TimesFMWebInferenceEngine for browser/WASM).',
@@ -178,7 +175,7 @@ export class TimesFMModel implements ITimesFMModel {
       // misreported as a missing package.
       engine = nodeMod.createDefaultEngine(mc, {
         executionProvider: options.executionProvider,
-        intraOpNumThreads: options.intraOpNumThreads,
+        intraOpNumThreads: options.intraOpNumThreads ?? (options.deterministic ? 1 : undefined),
       });
     }
 
@@ -261,13 +258,7 @@ export class TimesFMModel implements ITimesFMModel {
     // Check for early abort
     signal?.throwIfAborted();
 
-    if (!Number.isFinite(horizon) || horizon <= 0) {
-      throw new ConfigValidationError(`Horizon must be a positive finite number, got ${horizon}.`);
-    }
-
-    if (horizon > fc.maxHorizon) {
-      throw new HorizonExceededError(`Horizon ${horizon} exceeds maxHorizon ${fc.maxHorizon}.`);
-    }
+    assertForecastable({ horizon, inputs }, { maxHorizon: fc.maxHorizon });
 
     // Clean raw series before any statistics are computed.  The Python
     // reference cleans (linear interpolation of NaN, leading-NaN strip)
@@ -441,6 +432,53 @@ export class TimesFMModel implements ITimesFMModel {
       quantileForecast: allQuantileForecasts,
       backcast: allBackcasts.length > 0 ? allBackcasts : undefined,
     };
+  }
+
+  /**
+   * Forecast a sequence of independent requests in deterministic input order.
+   *
+   * All requests are validated up front (before any inference runs) so an
+   * invalid item never causes partial work.  The returned array is index-
+   * aligned with `requests`; an empty input array returns `[]`.  Errors thrown
+   * while executing a request propagate unchanged (for example an
+   * `AbortError` when the shared `AbortSignal` fires).
+   */
+  async forecastBatch(
+    requests: readonly BatchForecastRequest[],
+    sharedOptions?: ForecastCallOptions,
+  ): Promise<ForecastOutput[]> {
+    if (!this._compiled || !this._forecastConfig) {
+      throw new ModelNotCompiledError('Model not compiled. Call compile() before forecast().');
+    }
+    if (!Array.isArray(requests)) {
+      throw new TypeError('forecastBatch: requests must be an array.');
+    }
+    if (requests.length === 0) return [];
+
+    // Validate every request before executing any of them.
+    for (const request of requests) {
+      const options = { ...sharedOptions, ...request.options };
+      const fc: ForecastConfig = options.configOverrides
+        ? { ...this._forecastConfig, ...options.configOverrides }
+        : this._forecastConfig;
+      assertForecastable(
+        { horizon: request.horizon, inputs: request.inputs },
+        { maxHorizon: fc.maxHorizon },
+      );
+    }
+
+    const results: ForecastOutput[] = [];
+    for (const request of requests) {
+      const options = { ...sharedOptions, ...request.options };
+      if (sharedOptions?.configOverrides || request.options?.configOverrides) {
+        options.configOverrides = {
+          ...sharedOptions?.configOverrides,
+          ...request.options?.configOverrides,
+        };
+      }
+      results.push(await this.forecast(request.horizon, request.inputs, options));
+    }
+    return results;
   }
 
   /**

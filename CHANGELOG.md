@@ -5,6 +5,23 @@ All notable changes to timesfm-ts will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Deterministic forecasting (`packages/timesfm-core/src/deterministic.ts`)** — `roundDeterministic`, `roundForecastOutput`, `canonicalizeValue`, `serializeForecast`, `forecastFingerprint`, `validateRoundDigits`, `MAX_DETERMINISTIC_DIGITS` and `DEFAULT_WALL_CLOCK_FIELDS`. Rounding defaults to 6 decimals, normalises `-0`, leaves non-finite values untouched and supports point/quantile/backcast/xreg arrays without mutating inputs. Canonical JSON sorts keys, converts typed arrays, omits `undefined` properties and excludes wall-clock fields (`predictedAt`, `generatedAt`, `createdAt`, `updatedAt`, `timestamp`, `serverTime`) unless `excludeWallClock: false`.
+- **Forecast validation (`packages/timesfm-core/src/validation.ts`)** — `validateForecastRequest`, `assertForecastable`, `forecastValidationError`, `MIN_CONTEXT_LENGTH`, `RECOMMENDED_CONTEXT_LENGTH`, `RECOMMENDED_MIN_CONTEXT_PER_HORIZON` with `minContextLength`, `minContextPerHorizon` and `maxHorizon` gates and typed error mapping.
+- **Lifecycle forecaster (`packages/timesfm-core/src/forecaster.ts`)** — `TimesFMForecaster` / `createTimesfmForecaster({ model, seed, deterministic, roundDigits, minContextLength, minContextPerHorizon, ownsModel, defaultForecastOptions })`, seed inheritance for `forecastJoint`, ordered `forecastBatch`, covariate/joint delegation, canonical `serialize()` and idempotent `dispose()`.
+- **Batch API** — `TimesFMModel.forecastBatch(requests, sharedOptions?)` and index-aligned per-series `forecaster.forecastBatch(inputs, horizon, options?)`; all requests are validated before inference and results preserve input order (empty input returns `[]`).
+- **Deterministic model option and engine guard** — `ModelLoadOptions.deterministic` defaults the Node engine to `intraOpNumThreads: 1` unless overridden; `TimesFMNodeEngine.load()` validates the model path before session creation and raises `ModelNotFoundError`.
+- **Stable error taxonomy** — `ERROR_CODES`, `isTimesFMError`, `RuntimeUnavailableError`, `InvalidHorizonError`, `InvalidContextError`, `ForecasterDisposedError`, and typed `code` on every `TimesFMError`; missing optional runtime now rejects with `RuntimeUnavailableError` instead of a generic `Error`.
+- **Documentation** — README, GETTING-STARTED, ARCHITECTURE (new section 13), docs/llms.txt, docs/llms-full.txt, landing page and package READMEs document the lazy-load contract, deterministic mode, context requirements, model lifecycle/caching, batch API and error taxonomy.
+- **Tests** — unit suites for deterministic helpers, validation, forecaster lifecycle and expanded error hierarchy (100% statements/lines/functions, 100% branches on new modules); integration coverage for `forecastBatch` ordering/validation/option merging and deterministic thread forwarding.
+
+### Fixed
+
+- **`xreg + timesfm` with empty target histories** — public `TimesFMModel.forecast()` now rejects empty series (`InvalidContextError`), so `forecastWithCovariates()` builds zero residual forecasts for empty/mixed-empty residual slots instead of passing empty series into TimesFM; regression tests cover both all-empty and mixed inputs.
+
 ## [2.0.1] — 2026-12-18
 
 ### Fixed

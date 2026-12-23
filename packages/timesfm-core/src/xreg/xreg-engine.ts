@@ -310,6 +310,49 @@ function renormalizeXregOutputs(
   });
 }
 
+/**
+ * Forecast residual series through TimesFM while tolerating zero-length
+ * residual histories.
+ *
+ * `xreg + timesfm` can be used with covariates only (empty target inputs) or
+ * with a mix of empty and non-empty targets. Public `model.forecast()`
+ * rejects empty series with `InvalidContextError`, so empty residual slots are
+ * filled with zero forecasts and only non-empty residuals are sent to TimesFM.
+ */
+async function forecastResiduals(
+  model: TimesFMModel,
+  residuals: Float32Array[],
+  horizon: number,
+): Promise<ForecastOutput> {
+  const nonEmpty: number[] = [];
+  for (let i = 0; i < residuals.length; i++) {
+    if (residuals[i]!.length > 0) nonEmpty.push(i);
+  }
+  if (nonEmpty.length === residuals.length) {
+    return model.forecast(horizon, residuals);
+  }
+
+  const numQuantiles = model.modelConfig.numQuantiles;
+  const pointForecast: Float32Array[] = residuals.map(() => new Float32Array(horizon));
+  const quantileForecast: Float32Array[][] = residuals.map(() =>
+    Array.from({ length: numQuantiles }, () => new Float32Array(horizon)),
+  );
+  if (nonEmpty.length === 0) {
+    return { pointForecast, quantileForecast };
+  }
+
+  const partial = await model.forecast(
+    horizon,
+    nonEmpty.map((index) => residuals[index]!),
+  );
+  for (let k = 0; k < nonEmpty.length; k++) {
+    const index = nonEmpty[k]!;
+    pointForecast[index] = partial.pointForecast[k]!;
+    quantileForecast[index] = partial.quantileForecast[k]!;
+  }
+  return { pointForecast, quantileForecast };
+}
+
 // ---------------------------------------------------------------------------
 // Main XReg forecast function
 // ---------------------------------------------------------------------------
@@ -582,8 +625,8 @@ export async function forecastWithCovariates(
       trainOffset += trainLens[s]!;
     }
 
-    // Step 3: Forecast residuals with TimesFM
-    const tsResult = await model.forecast(fc.maxHorizon, residuals);
+    // Step 3: Forecast residuals with TimesFM (zero-residual slots tolerated)
+    const tsResult = await forecastResiduals(model, residuals, fc.maxHorizon);
 
     // Step 4: Extract per-series xreg forecast and (optionally) renormalize
     // the combined forecast back to the original target scale.

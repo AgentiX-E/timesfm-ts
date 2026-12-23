@@ -36,6 +36,8 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Joint multivariate forecasting** — residual copula/VAR dependence layer over TimesFM marginals (deterministic joint samples, aggregate quantiles, event probabilities) and a native Chronos-2 ONNX backend with joint attention and known-future covariates (with a verified model downloader and CI cache)
 - **Benchmark protocol adapters** — fev-bench, GIFT-Eval and ProbTS loaders, metrics, joint scoring rules and bootstrap suite evaluation
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
+- **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
+- **Host integration** — lazy optional runtime loading, explicit forecast validation, ordered batch API, lifecycle-managed forecaster and stable error codes
 - **Verified accuracy** — Scaled MAE < 1.0 (better than naive baseline), see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/)
 
 ## Packages
@@ -288,6 +290,107 @@ Loaders for GIFT-Eval (`loadGiftEvalEpisodes`) and ProbTS (`loadProbtsEpisodes`)
 | `quantileForecast[b][5]` | `(H)`        | 50th percentile (= `pointForecast[b]`)       |
 | `quantileForecast[b][9]` | `(H)`        | 90th percentile                              |
 
+## Deterministic Forecasting, Lifecycle & Host Integration
+
+### Lazy-loading contract
+
+`@agentix-e/timesfm-core` has **no hard dependency** on `@agentix-e/timesfm-node`, `onnxruntime-node` or `@agentix-e/timesfm-web`. The optional runtime is imported dynamically **only** when `TimesFMModel.fromPretrained({ modelPath })` is called without `options.engine`. If the optional package is absent, that call rejects with `RuntimeUnavailableError` (`code: 'ERR_RUNTIME_UNAVAILABLE'`) instead of a cryptic module-resolution error; every other core export (validation, deterministic helpers, preprocessing, metrics, XReg, reconciliation, multivariate layer, benchmark adapters) stays usable.
+
+Hosts that opt in at runtime can either call `TimesFMModel.fromPretrained(...)` lazily inside a `try`/`catch` keyed on `error.code === 'ERR_RUNTIME_UNAVAILABLE'`, or `await import('@agentix-e/timesfm-node')` themselves before creating the model. Passing `options.engine` (for example `TimesFMWebInferenceEngine` in a browser) bypasses the Node import entirely.
+
+### Deterministic inference mode
+
+```typescript
+import {
+  TimesFMModel,
+  createForecastConfig,
+  createTimesfmForecaster,
+  serializeForecast,
+  forecastFingerprint,
+} from '@agentix-e/timesfm-core';
+
+const model = await TimesFMModel.fromPretrained({
+  modelPath,
+  deterministic: true, // Node engine defaults intraOpNumThreads to 1
+});
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+
+const forecaster = createTimesfmForecaster({
+  model,
+  seed: 42, // used when forecastJoint() has no per-call seed
+  roundDigits: 6, // default 6; null disables rounding; range 0..12
+});
+const output = await forecaster.forecast(24, [series]);
+const json = forecaster.serialize(output); // canonical JSON, wall-clock fields dropped
+const fingerprint = forecastFingerprint(output, { roundDigits: 6 }); // 8-char hex
+await forecaster.dispose();
+```
+
+- **Execution determinism**: `deterministic: true` sets `intraOpNumThreads: 1` on the default Node engine unless `intraOpNumThreads` is given explicitly. Univariate inference itself is deterministic for identical inputs and session settings (no seed is consumed); `seed` applies to stochastic workflows such as `forecastJoint()`.
+- **Rounding**: `roundDigits` (default `6` in the forecaster) rounds `pointForecast`, `quantileForecast`, `backcast` and `xregOutputs`; `-0` is normalised to `0`; `null` disables rounding.
+- **Stable across processes**: `pointForecast`, `quantileForecast` and `backcast` are pure numeric outputs. `serializeForecast()` emits canonical JSON with sorted keys, typed arrays converted to plain arrays and wall-clock metadata fields (`predictedAt`, `generatedAt`, `createdAt`, `updatedAt`, `timestamp`, `serverTime`) excluded by default (`excludeWallClock: false` keeps them; `wallClockFields`/`extraExcludedFields` customise the set).
+
+### Context and horizon requirements
+
+Validate requests before inference with `assertForecastable` / `validateForecastRequest` (or rely on the built-in checks in `model.forecast`, `model.forecastBatch` and `TimesFMForecaster`):
+
+| Check                 | Rule                                                                                | Error code             |
+| --------------------- | ----------------------------------------------------------------------------------- | ---------------------- |
+| Inputs                | Non-empty array of array-like series                                                | `ERR_CONTEXT_INVALID`  |
+| Minimum context       | `series.length >= minContextLength` (default `1`)                                   | `ERR_CONTEXT_INVALID`  |
+| Recommended context   | `32` observations (one full input patch)                                            | —                      |
+| Context/horizon ratio | optional `minContextPerHorizon` (e.g. `4` enforces `horizon <= context.length / 4`) | `ERR_CONTEXT_INVALID`  |
+| Horizon               | Positive finite integer                                                             | `ERR_HORIZON_INVALID`  |
+| Compiled ceiling      | `horizon <= forecastConfig.maxHorizon`                                              | `ERR_HORIZON_EXCEEDED` |
+
+Short series are **not** rejected by default: the pipeline left-pads them with a validity mask and forecasts them normally. Set `minContextLength` / `minContextPerHorizon` on `createTimesfmForecaster()` (or pass them to the validators) when a host wants stricter quality gates. `compile()` rounds `maxHorizon` up to the next multiple of the 128-step output patch size.
+
+### Model lifecycle and caching
+
+- **Load once, share**: construct one `TimesFMModel` per process, compile once at startup, and reuse it. A loaded model holds ~1.5 GB of RAM (885 MB ONNX weights plus activations) — never build one per request.
+- **Process and thread safety**: ONNX Runtime sessions are process-local. Hosts with multiple replicas or worker processes must create one model per process; there is no cross-process session sharing. Inside one process, concurrent `forecast()` calls are safe, while `compile()` mutates shared configuration and should only run during startup.
+- **`createTimesfmForecaster({ model, seed })`**: thin lifecycle wrapper. `dispose()` is idempotent and releases only wrapper state by default; set `ownsModel: true` to dispose the underlying model as well. Using a disposed forecaster throws `ForecasterDisposedError`.
+- **Fail fast on paths**: `TimesFMModel.fromPretrained` with an empty/missing path raises `ModelNotFoundError`, and `TimesFMNodeEngine.load()` validates the file existence before creating an ONNX session.
+
+### Batch API
+
+```typescript
+import { createTimesfmForecaster } from '@agentix-e/timesfm-core';
+
+const forecaster = createTimesfmForecaster({ model });
+
+// Model-level: heterogeneous horizons/options, all requests validated up front.
+const outputs = await model.forecastBatch([
+  { horizon: 12, inputs: [seriesA] },
+  { horizon: 24, inputs: [seriesB], options: { configOverrides: { forceFlipInvariance: false } } },
+]);
+
+// Forecaster-level: one series per element, results index-aligned with input order.
+const perSeries = await forecaster.forecastBatch([seriesA, seriesB], 24);
+```
+
+Both return results in deterministic input order, return `[]` for empty inputs, and fail before any inference runs if a request violates validation rules. Divide series across concurrent `forecast()` calls instead when maximum throughput matters.
+
+### Error taxonomy
+
+All errors extend `TimesFMError` and expose `name`, `message` and a stable `code`; use `isTimesFMError(error)` for cross-realm checks.
+
+| Error class                        | Code                                     | Raised when                                                    |
+| ---------------------------------- | ---------------------------------------- | -------------------------------------------------------------- |
+| `ModelNotFoundError`               | `ERR_MODEL_NOT_FOUND`                    | Missing model path or model file                               |
+| `RuntimeUnavailableError`          | `ERR_RUNTIME_UNAVAILABLE`                | Optional engine package not installed and no `engine` supplied |
+| `ModelNotCompiledError`            | `ERR_MODEL_NOT_COMPILED`                 | `forecast()` before `compile()`                                |
+| `ConfigValidationError`            | `ERR_CONFIG_INVALID`                     | Invalid configuration or validation options                    |
+| `InvalidHorizonError`              | `ERR_HORIZON_INVALID`                    | Horizon is not a positive finite integer                       |
+| `HorizonExceededError`             | `ERR_HORIZON_EXCEEDED`                   | Horizon exceeds compiled `maxHorizon`                          |
+| `InvalidContextError`              | `ERR_CONTEXT_INVALID`                    | Empty, malformed or too-short input context                    |
+| `DownloadError` / `ProxyAuthError` | `ERR_DOWNLOAD_FAILED` / `ERR_PROXY_AUTH` | Model download failure / HTTP 407                              |
+| `ChecksumMismatchError`            | `ERR_CHECKSUM_MISMATCH`                  | Integrity verification failure                                 |
+| `InferenceError`                   | `ERR_INFERENCE_FAILED`                   | ONNX Runtime execution failure                                 |
+| `HierarchyValidationError`         | `ERR_HIERARCHY_INVALID`                  | Invalid hierarchy definition                                   |
+| `CovariateError`                   | `ERR_COVARIATE`                          | XReg covariate engine failure                                  |
+| `ForecasterDisposedError`          | `ERR_FORECASTER_DISPOSED`                | Forecaster used after `dispose()`                              |
+
 ## Project Structure
 
 ```
@@ -298,6 +401,10 @@ timesfm-ts/
 │   │   │   ├── index.ts            # Public API (re-exports every capability)
 │   │   │   ├── model.ts            # TimesFMModel class
 │   │   │   ├── config.ts           # Configuration management
+│   │   │   ├── validation.ts       # Request validation (context/horizon gates)
+│   │   │   ├── deterministic.ts    # Rounding, canonical JSON, fingerprints
+│   │   │   ├── forecaster.ts       # Lifecycle-managed deterministic forecaster
+│   │   │   ├── errors.ts           # Typed error hierarchy + stable codes
 │   │   │   ├── preprocessor.ts     # Data preprocessing
 │   │   │   ├── postprocessor.ts    # Output postprocessing
 │   │   │   ├── downloader.ts       # Shared download engine (proxy, retries, hashing, zip)

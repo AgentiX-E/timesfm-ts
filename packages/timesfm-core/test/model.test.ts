@@ -11,11 +11,18 @@
  *   4. Edge cases (NaN, short series, batch padding, negative values)
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { TimesFMModel, __test_setNodeImport } from '../src/model';
+import {
+  ModelNotCompiledError,
+  RuntimeUnavailableError,
+  InvalidContextError,
+  InvalidHorizonError,
+  HorizonExceededError,
+} from '../src/errors';
 import { createForecastConfig } from '../src/config';
 import { getTestModelPath } from './helpers';
 import {
@@ -90,6 +97,78 @@ describe('TimesFMModel (with real TimesFM 2.5 200M)', () => {
     ]);
     expect(result.pointForecast.length).toBe(2);
     expect(result.pointForecast[0].length).toBe(12);
+  });
+
+  it('forecastBatch returns results in deterministic order', async () => {
+    model.compile(createForecastConfig({ maxContext: 256, maxHorizon: 128 }));
+    const rising = new Float32Array(Array.from({ length: 96 }, (_, i) => i));
+    const falling = new Float32Array(Array.from({ length: 96 }, (_, i) => 1000 - i));
+    const results = await model.forecastBatch([
+      { horizon: 4, inputs: [rising] },
+      { horizon: 8, inputs: [falling] },
+    ]);
+    expect(results).toHaveLength(2);
+    expect(results[0]!.pointForecast[0]!.length).toBe(4);
+    expect(results[1]!.pointForecast[0]!.length).toBe(8);
+    // Batch results must match individually computed forecasts exactly.
+    const single = await model.forecast(4, [rising]);
+    expect(Array.from(results[0]!.pointForecast[0]!)).toEqual(Array.from(single.pointForecast[0]!));
+    expect(Array.from(results[0]!.quantileForecast[0]![0]!)).toEqual(
+      Array.from(single.quantileForecast[0]![0]!),
+    );
+  });
+
+  it('forecastBatch merges shared and per-request options', async () => {
+    model.compile(createForecastConfig({ maxContext: 256, maxHorizon: 128 }));
+    const data = new Float32Array(Array.from({ length: 64 }, (_, i) => i + 1));
+    const results = await model.forecastBatch(
+      [
+        { horizon: 4, inputs: [data] },
+        { horizon: 4, inputs: [data], options: { configOverrides: { numSamples: 1 } } },
+      ],
+      { configOverrides: { forceFlipInvariance: false } },
+    );
+    expect(results).toHaveLength(2);
+    expect(results[0]!.pointForecast[0]!.every(Number.isFinite)).toBe(true);
+    expect(results[1]!.pointForecast[0]!.every(Number.isFinite)).toBe(true);
+  });
+
+  it('forecastBatch returns [] for an empty request list', async () => {
+    expect(await model.forecastBatch([])).toEqual([]);
+  });
+
+  it('forecastBatch validates all requests before inferring', async () => {
+    model.compile(createForecastConfig({ maxContext: 256, maxHorizon: 32 }));
+    const data = new Float32Array(16).fill(1);
+    const spy = vi.spyOn(model, 'forecast');
+    try {
+      await expect(
+        model.forecastBatch([
+          { horizon: 4, inputs: [data] },
+          { horizon: 129, inputs: [data] },
+        ]),
+      ).rejects.toThrow(HorizonExceededError);
+      await expect(model.forecastBatch([{ horizon: 0, inputs: [data] }])).rejects.toThrow(
+        InvalidHorizonError,
+      );
+      await expect(model.forecastBatch([{ horizon: 4, inputs: [] }])).rejects.toThrow(
+        InvalidContextError,
+      );
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('forecastBatch rejects non-array requests and uncompiled models', async () => {
+    const fresh = await TimesFMModel.fromPretrained({ modelPath: MODEL_PATH });
+    try {
+      await expect(fresh.forecastBatch([], {})).rejects.toThrow(ModelNotCompiledError);
+      fresh.compile(createForecastConfig({ maxContext: 64, maxHorizon: 16 }));
+      await expect(fresh.forecastBatch(null as never)).rejects.toThrow(TypeError);
+    } finally {
+      await fresh.dispose();
+    }
   });
 
   it('handles very short inputs', async () => {
@@ -533,8 +612,52 @@ describe('TimesFMModel — contract and fallback coverage (real model)', () => {
     __test_setNodeImport(() => Promise.reject(new Error('Cannot find module')));
     try {
       await expect(TimesFMModel.fromPretrained({ modelPath: MODEL_PATH })).rejects.toThrow(
-        'No inference engine provided',
+        RuntimeUnavailableError,
       );
+    } finally {
+      __test_setNodeImport(null);
+    }
+  });
+
+  it('defaults default-engine threads to 1 in deterministic mode', async () => {
+    const calls: Array<{ config: unknown; options: unknown }> = [];
+    const fakeEngine = {
+      isLoaded: () => true,
+      load: async () => {},
+      forward: async () => {
+        throw new Error('not used');
+      },
+      dispose: async () => {},
+      executionProvider: 'cpu',
+    };
+    __test_setNodeImport(async () => ({
+      createDefaultEngine: (config: unknown, options: unknown) => {
+        calls.push({ config, options });
+        return fakeEngine;
+      },
+    }));
+    try {
+      const deterministic = await TimesFMModel.fromPretrained({
+        modelPath: MODEL_PATH,
+        deterministic: true,
+      });
+      await deterministic.dispose();
+      const explicit = await TimesFMModel.fromPretrained({
+        modelPath: MODEL_PATH,
+        deterministic: true,
+        intraOpNumThreads: 4,
+        executionProvider: 'cpu',
+      });
+      await explicit.dispose();
+      const defaulted = await TimesFMModel.fromPretrained({ modelPath: MODEL_PATH });
+      await defaulted.dispose();
+
+      expect(calls[0]!.options).toEqual({ executionProvider: undefined, intraOpNumThreads: 1 });
+      expect(calls[1]!.options).toEqual({ executionProvider: 'cpu', intraOpNumThreads: 4 });
+      expect(calls[2]!.options).toEqual({
+        executionProvider: undefined,
+        intraOpNumThreads: undefined,
+      });
     } finally {
       __test_setNodeImport(null);
     }

@@ -8,6 +8,7 @@
  * @module timesfm-node
  */
 
+import { existsSync } from 'node:fs';
 import {
   TIMESFM_25_CONFIG,
   type IInferenceEngine,
@@ -15,6 +16,7 @@ import {
   type ModelConfig,
   type ModelLoadOptions,
   InferenceError,
+  ModelNotFoundError,
 } from '@agentix-e/timesfm-core';
 
 const PROVIDER_MAP: Record<string, string> = {
@@ -67,6 +69,12 @@ export class TimesFMNodeEngine implements IInferenceEngine {
    *     Production callers should leave this at the default (`false`).
    */
   async load(modelPath: string, options?: { skipWarmup?: boolean }): Promise<void> {
+    if (!modelPath || !existsSync(modelPath)) {
+      throw new ModelNotFoundError(
+        `Model file not found: ${modelPath || '(empty path)'}. ` +
+          'Run "timesfm setup" or pass a valid ONNX model path.',
+      );
+    }
     this._ortModule = await import('onnxruntime-node');
 
     const commonOpts = {

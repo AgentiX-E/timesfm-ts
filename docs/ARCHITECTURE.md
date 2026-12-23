@@ -274,6 +274,25 @@ are tracked with an integrity sidecar and re-downloaded when tampered with. `scr
 on the command line; `.github/workflows/chronos2-model-release.yml` packages and
 publishes the release asset, and CI caches the verified file.
 
+### 13. Validation, Deterministic Output, Forecaster Lifecycle and Error Taxonomy
+
+**Files**: `packages/timesfm-core/src/{validation.ts,deterministic.ts,forecaster.ts,errors.ts}`
+
+| File               | Responsibility                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `validation.ts`    | `validateForecastRequest` / `assertForecastable` / `forecastValidationError` — input, context and horizon gates |
+| `deterministic.ts` | `roundDeterministic`, `roundForecastOutput`, `canonicalizeValue`, `serializeForecast`, `forecastFingerprint`    |
+| `forecaster.ts`    | `TimesFMForecaster` / `createTimesfmForecaster` — lifecycle, seed defaults, rounded outputs, ordered batches    |
+| `errors.ts`        | `ERROR_CODES`, `TimesFMError` subclasses, `isTimesFMError`                                                      |
+
+**Validation**: `TimesFMModel.forecast()`, `forecastBatch()` and the forecaster call `assertForecastable({ horizon, inputs }, { maxHorizon })` before inference. `validateForecastRequest()` returns every issue with a stable code and optional `seriesIndex`; `assertForecastable()` throws the first issue as `InvalidHorizonError`, `HorizonExceededError` or `InvalidContextError`. Options add `minContextLength` (default 1) and `minContextPerHorizon` (default 0; recommended 4) without changing short-series padding semantics.
+
+**Determinism**: univariate inference is deterministic for identical inputs and session settings. `ModelLoadOptions.deterministic` defaults the Node engine's `intraOpNumThreads` to 1 unless explicitly overridden. `roundForecastOutput()` rounds point/quantile/backcast/xreg arrays and normalises `-0`; `canonicalizeValue()` recursively sorts keys, converts typed arrays, drops `undefined` properties and excludes wall-clock metadata (`DEFAULT_WALL_CLOCK_FIELDS`) unless disabled; `serializeForecast()` returns canonical JSON; `forecastFingerprint()` hashes it with 32-bit FNV-1a (8 hex chars). The JSON contains only output fields, so identical inputs/settings yield byte-identical output across processes.
+
+**Forecaster lifecycle**: `createTimesfmForecaster({ model, seed, deterministic, roundDigits, minContextLength, minContextPerHorizon, ownsModel, defaultForecastOptions })` wraps a loaded model without owning its ONNX session by default. `forecast()` merges default/per-call options, validates, calls the model and applies deterministic rounding; `forecastBatch()` validates all series up front and executes sequentially in input order; `forecastWithCovariates()` validates against the explicit horizon or only the minimum context gate; `forecastJoint()` injects the forecaster seed when omitted; `serialize()` applies forecaster rounding defaults with wall-clock exclusion; `dispose()` marks the wrapper disposed (subsequent calls throw `ForecasterDisposedError`) and disposes the model only when `ownsModel` is true.
+
+**Lazy-load contract**: `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node` only when no `options.engine` is supplied. A missing optional package is reported as `RuntimeUnavailableError` (`ERR_RUNTIME_UNAVAILABLE`), while engine construction/load errors propagate unchanged. `TimesFMNodeEngine.load()` rejects empty/missing files with `ModelNotFoundError` before creating an ONNX session. `ERROR_CODES` and the typed hierarchy (`ModelNotCompiledError`, `ModelNotFoundError`, `RuntimeUnavailableError`, `ConfigValidationError`, `InvalidHorizonError`, `HorizonExceededError`, `InvalidContextError`, `ForecasterDisposedError`, `DownloadError`, `ProxyAuthError`, `ChecksumMismatchError`, `InferenceError`, `HierarchyValidationError`, `CovariateError`) are exported from the package root; `isTimesFMError()` also recognises cross-realm errors carrying an `ERR_*` code.
+
 ---
 
 ## Data Flow
@@ -320,6 +339,8 @@ ForecastOutput   — { pointForecast, quantileForecast, backcast? }
 CanonicalEpisode — strictly causal benchmark episode used by all adapters
 ITimesFMModel    — public interface for dependency injection
 IInferenceEngine — pluggable backend (ONNX)
+TimesFMForecaster — lifecycle-managed deterministic wrapper
+TimesFMError     — typed error base with stable machine-readable code
 ```
 
 ---
@@ -333,6 +354,7 @@ IInferenceEngine — pluggable backend (ONNX)
 5. **Python parity**: Every source file cites the corresponding Python source for cross-verification
 6. **Progressive disclosure**: Public API exports both high-level (`TimesFMModel`) and advanced (`decode`, `preprocess`, `revin`, protocol adapters) APIs
 7. **Four packages, one API surface**: Node.js and Web packages re-export core; capabilities are reachable via root entries and explicit subpaths
+8. **Deterministic, documented contracts**: validation gates, output rounding/canonicalization, lifecycle disposal and stable error codes are explicit public APIs rather than implicit host assumptions
 
 ---
 

@@ -9,11 +9,17 @@
 
 // ---- Errors (public hierarchy) ----
 export {
+  ERROR_CODES,
+  isTimesFMError,
   TimesFMError,
   ModelNotCompiledError,
   ModelNotFoundError,
+  RuntimeUnavailableError,
   ConfigValidationError,
+  InvalidHorizonError,
   HorizonExceededError,
+  InvalidContextError,
+  ForecasterDisposedError,
   DownloadError,
   ProxyAuthError,
   ChecksumMismatchError,
@@ -21,9 +27,38 @@ export {
   HierarchyValidationError,
   CovariateError,
 } from './errors.js';
+export type { TimesFMErrorCode } from './errors.js';
 
 // ---- Public API ----
 export { TimesFMModel } from './model.js';
+
+// ---- Deterministic forecaster, validation & serialization ----
+export { createTimesfmForecaster, TimesFMForecaster, DEFAULT_ROUND_DIGITS } from './forecaster.js';
+export type { TimesFMForecasterModel, TimesFMForecasterOptions } from './forecaster.js';
+export {
+  assertForecastable,
+  forecastValidationError,
+  validateForecastRequest,
+  MIN_CONTEXT_LENGTH,
+  RECOMMENDED_CONTEXT_LENGTH,
+  RECOMMENDED_MIN_CONTEXT_PER_HORIZON,
+} from './validation.js';
+export type {
+  ForecastRequestLike,
+  ForecastValidationIssue,
+  ForecastValidationOptions,
+} from './validation.js';
+export {
+  DEFAULT_WALL_CLOCK_FIELDS,
+  MAX_DETERMINISTIC_DIGITS,
+  canonicalizeValue,
+  forecastFingerprint,
+  roundDeterministic,
+  roundForecastOutput,
+  serializeForecast,
+  validateRoundDigits,
+} from './deterministic.js';
+export type { DeterministicSerializeOptions } from './deterministic.js';
 
 // ---- Model Downloader ----
 export {
@@ -85,6 +120,7 @@ export type {
   ModelLoadOptions,
   ForecastOutput,
   ForecastCallOptions,
+  BatchForecastRequest,
   ProgressEvent,
   ProgressCallback,
   ITimesFMModel,
