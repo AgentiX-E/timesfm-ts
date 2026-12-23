@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-cli
 
-> Command-line interface for TimesFM — download models and forecast time series from CSV files.
+> Command-line interface for TimesFM and Chronos-3 — download models and forecast time series from CSV files.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-cli.html)
@@ -44,9 +44,21 @@ timesfm forecast --model ./custom.onnx --horizon 52 --context 512 data.csv
 # JSON output
 timesfm forecast --horizon 24 --output-format json data.csv > forecast.json
 
+# Forecast with the Chronos-3 ONNX backend (local Apache-2.0 export)
+timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx \
+  --trend-differencing --horizon 24 data.csv
+
 # Show model info
 timesfm info --model ./models/timesfm-2.5.onnx
 ```
+
+## Backends
+
+`--backend timesfm` (default) uses the TimesFM 2.5 model and resolution rules
+below. `--backend chronos3` loads a local Chronos-3 ONNX graph with
+`createChronos3Forecaster` (same enhancement pipeline as the Node.js API,
+`--trend-differencing` toggles official trend differencing); `--model` must
+point to the exported graph.
 
 ## Model Path Resolution
 

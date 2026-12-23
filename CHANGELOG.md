@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Chronos-3 CSV forecasting in the CLI** (`@agentix-e/timesfm-cli`):
+  `timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx`
+  (plus `--trend-differencing`) runs every CSV series through
+  `createChronos3Forecaster`, supports CSV/JSON output (JSON reports
+  `"model": "chronos-3"`) and rejects unknown backends before any file or
+  model I/O.
+
 ### Added
 
 - **Chronos-2 and Chronos-3 in the browser** (`@agentix-e/timesfm-web`,

@@ -57,6 +57,10 @@ export interface CSVForecastOptions {
   useContinuousQuantileHead: boolean;
   /** Optional progress logger (defaults to console.error). */
   logger?: CSVForecastLogger;
+  /** Forecasting backend: TimesFM 2.5 (default) or Chronos-3. */
+  backend?: 'timesfm' | 'chronos3';
+  /** Chronos-3 trend differencing (default false; official predict_df enables it for daily data). */
+  trendDifferencing?: boolean;
 }
 
 interface ParsedCSV {
@@ -135,11 +139,56 @@ export function removeTrailingNaN(arr: Float32Array): Float32Array {
 
 export async function csvForecast(options: CSVForecastOptions): Promise<void> {
   const log = options.logger ?? defaultLogger;
+  const backend = options.backend ?? 'timesfm';
+  if (backend !== 'timesfm' && backend !== 'chronos3') {
+    throw new Error(`Unsupported backend "${String(backend)}" (expected "timesfm" or "chronos3").`);
+  }
 
   // Parse input
   const { series } = parseCSVData(options.inputPath, options.dateCol, options.valueCols);
 
   log.info(`Loaded ${series.size} series from ${options.inputPath}`);
+
+  const inputList: Float32Array[] = [];
+  const seriesNames: string[] = [];
+
+  for (const [name, data] of series) {
+    inputList.push(data);
+    seriesNames.push(name);
+  }
+
+  const writeResult = (result: {
+    pointForecast: Float32Array[];
+    quantileForecast: Float32Array[][];
+  }): void => {
+    if (options.outputFormat === 'json') {
+      outputJSON(result, seriesNames, options, log);
+    } else {
+      outputCSV(result, seriesNames, options, log);
+    }
+  };
+
+  if (backend === 'chronos3') {
+    const { createChronos3Forecaster } = await import('@agentix-e/timesfm-node');
+    const forecaster = await createChronos3Forecaster(options.modelPath, {
+      maxContext: options.maxContext,
+      trendDifferencing: options.trendDifferencing ?? false,
+    });
+    try {
+      log.info(
+        `Forecasting ${inputList.length} series for ${options.horizon} steps with Chronos-3...`,
+      );
+      const result = await forecaster.forecast({
+        targets: inputList,
+        horizon: options.horizon,
+      });
+      writeResult(result);
+    } finally {
+      await forecaster.dispose();
+    }
+    log.info('Done.');
+    return;
+  }
 
   // Create model
   const model = await TimesFMModel.fromPretrained({
@@ -162,23 +211,10 @@ export async function csvForecast(options: CSVForecastOptions): Promise<void> {
     log.info(`Compiled model with maxContext=${fc.maxContext}, maxHorizon=${fc.maxHorizon}`);
 
     // Forecast
-    const inputList: Float32Array[] = [];
-    const seriesNames: string[] = [];
-
-    for (const [name, data] of series) {
-      inputList.push(data);
-      seriesNames.push(name);
-    }
-
     log.info(`Forecasting ${inputList.length} series for ${options.horizon} steps...`);
     const result = await model.forecast(options.horizon, inputList);
 
-    // Output
-    if (options.outputFormat === 'json') {
-      outputJSON(result, seriesNames, options, log);
-    } else {
-      outputCSV(result, seriesNames, options, log);
-    }
+    writeResult(result);
   } finally {
     await model.dispose();
   }
@@ -233,7 +269,7 @@ export function outputJSON(
 ): void {
   const logFn = log ?? defaultLogger;
   const output: Record<string, unknown> = {
-    model: 'timesfm-2.5',
+    model: options.backend === 'chronos3' ? 'chronos-3' : 'timesfm-2.5',
     horizon: options.horizon,
     series: {},
   };

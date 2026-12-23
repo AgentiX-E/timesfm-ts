@@ -16,6 +16,22 @@ const { mockFromPretrained, mockForecast, mockCompile, mockDispose, mockCreateFo
     mockCreateForecastConfig: vi.fn(),
   }));
 
+const { mockCreateChronos3Forecaster, mockChronos3Forecast, mockChronos3Dispose } = vi.hoisted(
+  () => ({
+    mockCreateChronos3Forecaster: vi.fn(),
+    mockChronos3Forecast: vi.fn(),
+    mockChronos3Dispose: vi.fn(),
+  }),
+);
+
+vi.mock('@agentix-e/timesfm-node', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agentix-e/timesfm-node')>();
+  return {
+    ...actual,
+    createChronos3Forecaster: mockCreateChronos3Forecaster,
+  };
+});
+
 vi.mock('@agentix-e/timesfm-core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agentix-e/timesfm-core')>();
   return {
@@ -62,6 +78,12 @@ beforeEach(() => {
   mockCompile.mockReturnValue(undefined);
   mockDispose.mockResolvedValue(undefined);
   mockForecast.mockResolvedValue(makeForecastResult());
+  mockCreateChronos3Forecaster.mockResolvedValue({
+    forecast: mockChronos3Forecast,
+    dispose: mockChronos3Dispose,
+  });
+  mockChronos3Forecast.mockResolvedValue(makeForecastResult());
+  mockChronos3Dispose.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -592,5 +614,113 @@ describe('warnIfLargeCSV', () => {
     warnIfLargeCSV(100 * 1024 * 1024);
     warnIfLargeCSV(1024);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Chronos-3 backend
+// ---------------------------------------------------------------------------
+
+describe('csvForecast with Chronos-3 backend', () => {
+  it('forecasts every CSV series through createChronos3Forecaster', async () => {
+    const inPath = writeTempCsv('date,a,b\n2024-01-01,1,10\n2024-01-02,2,20\n');
+    const outPath = path.join(tmpDir, 'chronos3.json');
+    const expected = {
+      pointForecast: [new Float32Array([1.5, 2.5]), new Float32Array([3.5, 4.5])],
+      quantileForecast: [
+        Array.from({ length: 10 }, () => new Float32Array([0.5, 1.5])),
+        Array.from({ length: 10 }, () => new Float32Array([2.5, 3.5])),
+      ],
+    };
+    mockChronos3Forecast.mockResolvedValue(expected);
+
+    await csvForecast(
+      makeOptions({
+        inputPath: inPath,
+        outputPath: outPath,
+        outputFormat: 'json',
+        horizon: 2,
+        backend: 'chronos3',
+        trendDifferencing: true,
+        maxContext: 1024,
+      }),
+    );
+
+    expect(mockCreateChronos3Forecaster).toHaveBeenCalledWith('/fake/model', {
+      maxContext: 1024,
+      trendDifferencing: true,
+    });
+    const params = mockChronos3Forecast.mock.calls[0]![0] as {
+      targets: Float32Array[];
+      horizon: number;
+    };
+    expect(params.horizon).toBe(2);
+    expect(params.targets).toHaveLength(2);
+    expect(Array.from(params.targets[0]!)).toEqual([1, 2]);
+    expect(Array.from(params.targets[1]!)).toEqual([10, 20]);
+    expect(mockChronos3Dispose).toHaveBeenCalled();
+    expect(mockFromPretrained).not.toHaveBeenCalled();
+
+    const json = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
+    expect(json.model).toBe('chronos-3');
+    expect(json.series.a.point_forecast).toEqual([1.5, 2.5]);
+    expect(json.series.b.point_forecast).toEqual([3.5, 4.5]);
+  });
+
+  it('writes Chronos-3 CSV output and defaults trendDifferencing to false', async () => {
+    const inPath = writeTempCsv('date,value\n2024-01-01,5\n2024-01-02,6\n');
+    const outPath = path.join(tmpDir, 'chronos3.csv');
+
+    await csvForecast(
+      makeOptions({
+        inputPath: inPath,
+        outputPath: outPath,
+        outputFormat: 'csv',
+        horizon: 3,
+        backend: 'chronos3',
+      }),
+    );
+
+    expect(mockCreateChronos3Forecaster).toHaveBeenCalledWith('/fake/model', {
+      maxContext: 512,
+      trendDifferencing: false,
+    });
+    const content = fs.readFileSync(outPath, 'utf-8');
+    expect(content).toContain('series_id,horizon_step,point_forecast');
+    expect(content).toContain('value');
+  });
+
+  it('disposes the Chronos-3 forecaster when forecasting fails', async () => {
+    const inPath = writeTempCsv('date,value\n2024-01-01,5\n2024-01-02,6\n');
+    mockChronos3Forecast.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(
+      csvForecast(makeOptions({ inputPath: inPath, horizon: 2, backend: 'chronos3' })),
+    ).rejects.toThrow('boom');
+    expect(mockChronos3Dispose).toHaveBeenCalled();
+  });
+
+  it('rejects unknown backends before parsing or loading models', async () => {
+    await expect(
+      csvForecast(
+        makeOptions({
+          inputPath: '/does/not/exist.csv',
+          backend: 'unknown' as unknown as 'timesfm',
+        }),
+      ),
+    ).rejects.toThrow('Unsupported backend "unknown"');
+    expect(mockCreateChronos3Forecaster).not.toHaveBeenCalled();
+    expect(mockFromPretrained).not.toHaveBeenCalled();
+  });
+
+  it('records the chronos-3 model name in JSON output', () => {
+    const outPath = path.join(tmpDir, 'model-name.json');
+    outputJSON(
+      makeForecastResult(),
+      ['s1'],
+      makeOptions({ outputFormat: 'json', outputPath: outPath, backend: 'chronos3' }),
+    );
+    const json = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
+    expect(json.model).toBe('chronos-3');
   });
 });

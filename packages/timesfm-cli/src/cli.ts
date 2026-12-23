@@ -289,6 +289,8 @@ program
   .option('--proxy-url <url>', 'Proxy URL for auto-downloading model through corporate firewall')
   .option('--proxy-username <user>', 'Proxy authentication username')
   .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
+  .option('--backend <backend>', 'Forecast backend: timesfm (default) or chronos3', 'timesfm')
+  .option('--trend-differencing', 'Enable Chronos-3 trend differencing (default: off)', false)
   .action(async (input: string, options: Record<string, unknown>) => {
     try {
       // Build proxy config from CLI args (only used for auto-download fallback)
@@ -323,6 +325,8 @@ program
         inferIsPositive: options.positive !== false,
         fixQuantileCrossing: options.fixQuantileCrossing !== false,
         useContinuousQuantileHead: options.continuousQuantileHead !== false,
+        backend: ((options.backend as string) || 'timesfm') as 'timesfm' | 'chronos3',
+        trendDifferencing: options.trendDifferencing === true,
       };
 
       await csvForecast(forecastOptions);

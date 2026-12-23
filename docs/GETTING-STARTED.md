@@ -577,6 +577,13 @@ official `predict()`; enable per call for daily or coarser data). The exported
 graph does not include text steering, cross-series groups, aggregation heads or
 future covariates. TimesFM-3 is intentionally unsupported for license reasons.
 
+The CLI exposes the same backend for CSV forecasting:
+
+```bash
+timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx \
+  --trend-differencing --horizon 24 data.csv
+```
+
 ### 3.7 Hierarchical Reconciliation
 
 ```typescript
