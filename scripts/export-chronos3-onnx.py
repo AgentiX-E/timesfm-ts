@@ -2,16 +2,19 @@
 """Export an Apache-2.0 Chronos-3 checkpoint to a dynamic fp32 ONNX graph.
 
 The exported graph is the contract consumed by
-`packages/timesfm-node/src/chronos3.ts`:
+`packages/timesfm-core/src/chronos3.ts`:
 
-    inputs:  context [1, T] float32 (T a multiple of 16, NaN where missing),
-             future_covariates [1, H] float32 (H a multiple of 16, NaN = unknown)
-    output:  quantile_preds [1, 103, H] float32 (native q0.001..q0.999 grid)
+    inputs:  context [B, T] float32 (T a multiple of 16, NaN where missing),
+             future_covariates [B, H] float32 (H a multiple of 16, NaN = unknown),
+             group_ids [B] int64 (rows with the same id attend to each other's
+             series in the group attention layers; pass distinct ids for
+             independent forecasts, or all zeros to enable cross-learning)
+    output:  quantile_preds [B, 103, H] float32 (native q0.001..q0.999 grid)
 
 The script only supports the univariate inference path (no text steering, no
-cross-series groups, no aggregation head, no future covariates). It applies the
-following export-only patches to the upstream `chronos-forecasting` reference
-implementation, which do not change the mathematical function:
+aggregation head, no future covariates). It applies the following export-only
+patches to the upstream `chronos-forecasting` reference implementation, which
+do not change the mathematical function:
 
   1. `Patch.forward` uses a reshape instead of `unfold`, and expects the caller
      to have padded the sequence to a multiple of the patch size (the runtime
@@ -37,7 +40,7 @@ Usage (requires `pip install "chronos-forecasting==3.0.0" torch numpy`):
 
 Then run the benchmark:
 
-    pnpm benchmark:gift-eval -- --chronos3-model models/chronos-3-tiny.onnx
+    pnpm benchmark:gift-eval --chronos3-model models/chronos-3-tiny.onnx
 """
 
 from __future__ import annotations
@@ -149,18 +152,30 @@ def patch_decode(module: types.ModuleType) -> None:
 
 
 class ExportWrapper(torch.nn.Module):
-    """Wrap the encoder + quantile head with dynamic horizon derivation."""
+    """Wrap the encoder + quantile head with dynamic horizon derivation.
+
+    ``group_ids`` selects the cross-learning groups: distinct ids reproduce
+    independent per-row forecasts (matching the group_ids=None shortcut within
+    float32 rounding), while identical ids make the group attention layers read
+    the other rows of the batch.
+    """
 
     def __init__(self, model: Chronos3Model, output_patch_size: int) -> None:
         super().__init__()
         self.model = model
         self.output_patch_size = output_patch_size
 
-    def forward(self, context: torch.Tensor, future_covariates: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        context: torch.Tensor,
+        future_covariates: torch.Tensor,
+        group_ids: torch.Tensor,
+    ) -> torch.Tensor:
         num_output_patches = future_covariates.shape[-1] // self.output_patch_size
         output = self.model(
             context=context,
             future_covariates=future_covariates,
+            group_ids=group_ids,
             num_output_patches=num_output_patches,
         )
         return output.quantile_preds
@@ -197,17 +212,23 @@ def build_export_model(model_name: str) -> tuple[torch.nn.Module, int]:
 
 
 def export(model: torch.nn.Module, output: Path) -> None:
-    context = torch.randn(1, DEFAULT_EXPORT_CONTEXT)
+    context = torch.randn(2, DEFAULT_EXPORT_CONTEXT)
     context[0, :5] = float("nan")
-    future = torch.full((1, DEFAULT_EXPORT_HORIZON), float("nan"))
+    future = torch.full((2, DEFAULT_EXPORT_HORIZON), float("nan"))
+    group_ids = torch.zeros(2, dtype=torch.long)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(
         model,
-        (context, future),
+        (context, future, group_ids),
         str(output),
-        input_names=["context", "future_covariates"],
+        input_names=["context", "future_covariates", "group_ids"],
         output_names=["quantile_preds"],
-        dynamic_axes={"context": {1: "T"}, "future_covariates": {1: "H"}},
+        dynamic_axes={
+            "context": {0: "B", 1: "T"},
+            "future_covariates": {0: "B", 1: "H"},
+            "group_ids": {0: "B"},
+            "quantile_preds": {0: "B", 2: "H"},
+        },
         opset_version=20,
         dynamo=True,
         optimize=False,
@@ -226,15 +247,36 @@ def verify(output: Path) -> None:
     inputs = {item.name: item.shape for item in session.get_inputs()}
     outputs = {item.name: item.shape for item in session.get_outputs()}
     rng = np.random.default_rng(0)
-    for length, horizon in ((512, 48), (336, 96), (1024, 192)):
-        context = rng.normal(size=(1, length)).astype(np.float32)
+    for batch, length, horizon, coherent in (
+        (1, 512, 48, False),
+        (3, 336, 96, False),
+        (4, 1024, 192, True),
+    ):
+        context = rng.normal(size=(batch, length)).astype(np.float32)
         context[0, :3] = np.nan
-        future = np.full((1, horizon), np.nan, dtype=np.float32)
-        result = session.run(None, {"context": context, "future_covariates": future})[0]
-        if result.shape != (1, EXPECTED_NATIVE_QUANTILES, horizon):
-            raise RuntimeError(f"unexpected output shape {result.shape} for horizon {horizon}")
+        future = np.full((batch, horizon), np.nan, dtype=np.float32)
+        group_ids = np.zeros(batch, dtype=np.int64) if coherent else np.arange(batch, dtype=np.int64)
+        result = session.run(
+            None,
+            {"context": context, "future_covariates": future, "group_ids": group_ids},
+        )[0]
+        if result.shape != (batch, EXPECTED_NATIVE_QUANTILES, horizon):
+            raise RuntimeError(
+                f"unexpected output shape {result.shape} for batch {batch}, horizon {horizon}"
+            )
         if not np.isfinite(result).all():
-            raise RuntimeError(f"non-finite output for horizon {horizon}")
+            raise RuntimeError(f"non-finite output for batch {batch}, horizon {horizon}")
+        if batch > 1 and not coherent:
+            single = session.run(
+                None,
+                {
+                    "context": context[:1],
+                    "future_covariates": future[:1],
+                    "group_ids": group_ids[:1],
+                },
+            )[0]
+            if not np.allclose(result[:1], single, rtol=1e-4, atol=1e-4):
+                raise RuntimeError("batched independent rows differ from the single-row forecast")
     print(f"ONNX verified: inputs={inputs} outputs={outputs}")
 
 

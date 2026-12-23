@@ -11,17 +11,24 @@
  *     deterministic per-config subsample is selected by the Python helper
  *     `scripts/prepare-gift-eval-subset.py` (default 50 windows/config).
  *   - Every neural model receives the same recent context window
- *     (last `--max-context` observations, default 2048) and the same horizon
- *     (`future.length`), using the repository's TimesFM core model and
- *     Chronos-2 ONNX backend.
+ *     (last `--max-context` observations, default 2048; missing JSON `null`
+ *     observations remain NaN / masked) and the same horizon (`future.length`),
+ *     using the repository's TimesFM core model, Chronos-2 ONNX backend and
+ *     Chronos-3 ONNX backend. When the Chronos-3 graph exposes `group_ids`,
+ *     cross-learning is enabled (`--chronos3-cross-learning auto`): targets of
+ *     one configuration are batched up to 128 by rolling-window index, so
+ *     windows of the same series never share a batch (official GIFT-Eval
+ *     protocol).
  *   - Metrics follow the GIFT-Eval / fev definitions
  *     (`scoreGiftEvalWindow`): MASE scaled by GluonTS seasonality,
  *     |y|-normalized WQL over q10..q90, MAE, RMSE, 80% coverage, with NaN
  *     future labels masked.
- *   - Aggregation: equal weight per window; per-config MASE is additionally
- *     normalized by the seasonal-naive MASE of the same windows and combined
- *     with a geometric mean across configs, matching the GIFT-Eval
- *     leaderboard's normalized MASE statistic.
+ *   - Aggregation: WQL follows GluonTS `MeanWeightedSumQuantileLoss`
+ *     (total weighted quantile loss / total |y| within each config); all
+ *     metrics are macro-averaged over configs (equal weight per config).
+ *     Per-config MASE is additionally normalized by the seasonal-naive MASE
+ *     of the same windows and combined with a geometric mean across configs,
+ *     matching the GIFT-Eval leaderboard's normalized MASE statistic.
  *
  * Usage
  * -----
@@ -46,6 +53,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
+  averageGiftEvalSummaries,
   bootstrapCI,
   compareGiftEvalScores,
   geometricMean,
@@ -129,6 +137,7 @@ const { values } = parseArgs({
     'chronos-model': { type: 'string' },
     'chronos3-model': { type: 'string' },
     'chronos3-trend-differencing': { type: 'string', default: 'auto' },
+    'chronos3-cross-learning': { type: 'string', default: 'auto' },
     configs: { type: 'string' },
     'limit-per-config': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -151,6 +160,7 @@ if (values.help) {
       `      --chronos-model <path> Chronos-2 ONNX model path\n` +
       `      --chronos3-model <path> Chronos-3 ONNX model path\n` +
       `      --chronos3-trend-differencing <auto|on|off>  Trend differencing mode (default: auto = daily or coarser)\n` +
+      `      --chronos3-cross-learning <auto|on|off>  Cross-learning group attention (default: auto = when the model exposes group_ids)\n` +
       `      --configs <list>       Comma-separated config filter\n` +
       `      --limit-per-config <n> Cap windows per config\n` +
       `  -h, --help                 Show help`,
@@ -167,6 +177,10 @@ if (!['auto', 'on', 'off'].includes(chronos3TrendMode)) {
   throw new Error(
     `--chronos3-trend-differencing must be auto, on or off, got ${chronos3TrendMode}`,
   );
+}
+const chronos3CrossMode = values['chronos3-cross-learning'] as string;
+if (!['auto', 'on', 'off'].includes(chronos3CrossMode)) {
+  throw new Error(`--chronos3-cross-learning must be auto, on or off, got ${chronos3CrossMode}`);
 }
 const maxWindowsPerConfig = values['limit-per-config']
   ? Number(values['limit-per-config'])
@@ -309,13 +323,28 @@ async function loadWindows(dataPath: string): Promise<GiftEvalWindow[]> {
 // Model adapters
 // ---------------------------------------------------------------------------
 
+interface ModelRunnerEntry {
+  index: number;
+  window: GiftEvalWindow;
+  context: Float32Array;
+  horizon: number;
+}
+
 interface ModelRunner {
   name: string;
+  /** Whether the runner can forecast a whole config group jointly. */
+  crossLearning?: boolean;
   forecast(
     window: GiftEvalWindow,
     context: Float32Array,
     horizon: number,
   ): Promise<GiftEvalForecast>;
+  /**
+   * Optional batch forecast over entries of one config, grouped by rolling
+   * window index so windows of the same series never share a cross-learning
+   * batch (the official GIFT-Eval Chronos-3 protocol).
+   */
+  forecastMany?(entries: readonly ModelRunnerEntry[]): Promise<GiftEvalForecast[]>;
   dispose(): Promise<void>;
 }
 
@@ -388,34 +417,104 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
   };
 }
 
+function rowToForecast(
+  pointRow: Float32Array,
+  quantileRow: readonly Float32Array[],
+  horizon: number,
+): GiftEvalForecast {
+  const point = new Array<number>(horizon);
+  for (let h = 0; h < horizon; h++) point[h] = pointRow[h]!;
+  const quantiles: number[][] = [];
+  for (let q = 1; q <= 9; q++) {
+    const row = quantileRow[q]!;
+    const values = new Array<number>(horizon);
+    for (let h = 0; h < horizon; h++) values[h] = row[h]!;
+    quantiles.push(values);
+  }
+  return { point, quantiles };
+}
+
+function giftEvalWindowIndex(itemId: string | undefined): number {
+  const match = /_window(\d+)\//.exec(itemId ?? '');
+  return match ? Number(match[1]) : 0;
+}
+
 async function createChronos3Runner(modelPath: string, name: string): Promise<ModelRunner> {
   const forecaster = await createChronos3Forecaster(modelPath, { maxContext });
-  return {
+  const supportsCrossLearning = forecaster.supportsCrossLearning;
+  if (chronos3CrossMode === 'on' && !supportsCrossLearning) {
+    await forecaster.dispose();
+    throw new Error(
+      `Chronos-3 model ${modelPath} does not expose the "group_ids" input required for cross-learning; ` +
+        're-export it with scripts/export-chronos3-onnx.py or pass --chronos3-cross-learning off.',
+    );
+  }
+  const crossLearning =
+    chronos3CrossMode === 'on' || (chronos3CrossMode === 'auto' && supportsCrossLearning);
+  const trendFor = (frequency: string): boolean =>
+    chronos3TrendMode === 'on'
+      ? true
+      : chronos3TrendMode === 'off'
+        ? false
+        : isDailyOrCoarserFrequency(frequency);
+  const runner: ModelRunner = {
     name,
+    crossLearning,
     async forecast(window, context, horizon) {
-      const trendDifferencing =
-        chronos3TrendMode === 'on'
-          ? true
-          : chronos3TrendMode === 'off'
-            ? false
-            : isDailyOrCoarserFrequency(window.frequency);
       const out = await forecaster.forecast({
         targets: [context],
         horizon,
-        trendDifferencing,
+        trendDifferencing: trendFor(window.frequency),
       });
-      const pointRow = out.pointForecast[0]!;
-      const point = new Array<number>(horizon);
-      for (let h = 0; h < horizon; h++) point[h] = pointRow[h]!;
-      return {
-        point,
-        quantiles: toQuantilePaths(out.quantileForecast as Float32Array[][], horizon),
-      };
+      return rowToForecast(out.pointForecast[0]!, out.quantileForecast[0]!, horizon);
     },
     async dispose() {
       await forecaster.dispose();
     },
   };
+  if (crossLearning) {
+    runner.forecastMany = async (entries) => {
+      const groups = new Map<string, ModelRunnerEntry[]>();
+      for (const entry of entries) {
+        const key = `${giftEvalWindowIndex(entry.window.itemId)}|${entry.horizon}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(entry);
+      }
+      const results = new Array<GiftEvalForecast>(entries.length);
+      const position = new Map<ModelRunnerEntry, number>();
+      entries.forEach((entry, index) => position.set(entry, index));
+      for (const group of groups.values()) {
+        group.sort((a, b) =>
+          (a.window.itemId ?? '') < (b.window.itemId ?? '')
+            ? -1
+            : (a.window.itemId ?? '') > (b.window.itemId ?? '')
+              ? 1
+              : 0,
+        );
+        for (let start = 0; start < group.length; start += 128) {
+          const chunk = group.slice(start, start + 128);
+          const horizon = chunk[0]!.horizon;
+          const out = await forecaster.forecast({
+            targets: chunk.map((entry) => entry.context),
+            horizon,
+            trendDifferencing: trendFor(chunk[0]!.window.frequency),
+            crossLearning: true,
+            batchSize: 128,
+          });
+          for (let i = 0; i < chunk.length; i++) {
+            const entry = chunk[i]!;
+            results[position.get(entry)!] = rowToForecast(
+              out.pointForecast[i]!,
+              out.quantileForecast[i]!,
+              entry.horizon,
+            );
+          }
+        }
+      }
+      return results;
+    };
+  }
+  return runner;
 }
 
 // ---------------------------------------------------------------------------
@@ -604,15 +703,20 @@ async function main(): Promise<void> {
     (w) => `${w.config}|${w.itemId ?? ''}|${w.frequency}|${w.future.length}`,
   );
   const loadedFromCache = new Set<string>();
+  let cachedChronos3Cross = false;
+  let cachedSchema = 0;
   if (cachePath && fs.existsSync(cachePath)) {
     const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as {
       schema: number;
       contextCap: number;
       windows: string[];
+      chronos3CrossLearning?: boolean;
       models: Record<string, Record<string, GiftEvalForecast>>;
     };
+    cachedSchema = cached.schema;
+    cachedChronos3Cross = cached.chronos3CrossLearning === true;
     const matches =
-      cached.schema === 1 &&
+      (cached.schema === 1 || cached.schema === 2) &&
       cached.contextCap === maxContext &&
       Array.isArray(cached.windows) &&
       cached.windows.length === windowSignature.length &&
@@ -641,6 +745,37 @@ async function main(): Promise<void> {
     chronos2: 'chronos-2',
     chronos3: chronos3Name,
   };
+  let resolvedChronos3CrossLearning: boolean | null = null;
+  let preloadedChronos3: ModelRunner | null = null;
+  if (enabledModels.has('chronos3') && loadedFromCache.has(chronos3Name)) {
+    resolvedChronos3CrossLearning = cachedChronos3Cross;
+    const needCheck =
+      chronos3CrossMode === 'auto' ||
+      cachedChronos3Cross !== (chronos3CrossMode === 'on') ||
+      cachedSchema !== 2;
+    if (needCheck) {
+      const runner = await createChronos3Runner(resolveChronos3Model(), chronos3Name);
+      if (runner.crossLearning !== cachedChronos3Cross) {
+        forecastsByModel.get(chronos3Name)!.clear();
+        scoresByModel.get(chronos3Name)!.clear();
+        loadedFromCache.delete(chronos3Name);
+        resolvedChronos3CrossLearning = runner.crossLearning ?? false;
+        preloadedChronos3 = runner;
+      } else {
+        resolvedChronos3CrossLearning = runner.crossLearning ?? false;
+        await runner.dispose();
+      }
+    }
+  }
+
+  const pushError = (model: string, window: GiftEvalWindow, error: unknown): void => {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push({ model, config: window.config, itemId: window.itemId ?? '', message });
+    if (errors.length <= 5) {
+      console.warn(`[gift-eval] ${model} failed on ${window.config}: ${message}`);
+    }
+  };
+
   const pendingKinds = runnerNames.filter((kind) => !loadedFromCache.has(kindModelName[kind]));
   if (pendingKinds.length > 0) {
     for (const kind of pendingKinds) {
@@ -655,40 +790,88 @@ async function main(): Promise<void> {
           ? await createTimesfmRunner(modelPath)
           : kind === 'chronos2'
             ? await createChronosRunner(modelPath)
-            : await createChronos3Runner(modelPath, chronos3Name);
-      console.log(`[gift-eval] loaded ${runner.name} from ${modelPath}`);
+            : (preloadedChronos3 ?? (await createChronos3Runner(modelPath, chronos3Name)));
+      if (kind === 'chronos3') preloadedChronos3 = null;
+      if (kind === 'chronos3') resolvedChronos3CrossLearning = runner.crossLearning ?? false;
+      console.log(
+        `[gift-eval] loaded ${runner.name} from ${modelPath}` +
+          (kind === 'chronos3' ? ` (cross-learning ${runner.crossLearning ? 'on' : 'off'})` : ''),
+      );
       const startedAt = Date.now();
       let processed = 0;
       let lastLog = startedAt;
+      const logProgress = (): void => {
+        const now = Date.now();
+        if (now - lastLog > 15000 || processed === orderedEntries.length) {
+          lastLog = now;
+          const elapsed = ((now - startedAt) / 1000).toFixed(0);
+          console.log(
+            `[gift-eval] ${runner.name}: ${processed}/${orderedEntries.length} windows (${elapsed}s)`,
+          );
+        }
+      };
+      const recordForecast = (
+        index: number,
+        window: GiftEvalWindow,
+        forecast: GiftEvalForecast,
+      ): void => {
+        forecastsByModel.get(runner.name)!.set(index, forecast);
+        recordWindow(runner.name, index, window, forecast);
+        processed += 1;
+        logProgress();
+      };
       try {
-        for (let index = 0; index < orderedEntries.length; index++) {
-          const window = orderedEntries[index]!;
-          const horizon = window.future.length;
-          const context = truncateGiftEvalContext(window.history, maxContext);
-          try {
-            const forecast = await runner.forecast(window, context, horizon);
-            forecastsByModel.get(runner.name)!.set(index, forecast);
-            recordWindow(runner.name, index, window, forecast);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            errors.push({
-              model: runner.name,
-              config: window.config,
-              itemId: window.itemId ?? '',
-              message,
+        if (runner.forecastMany) {
+          for (const config of configOrder) {
+            const entries: ModelRunnerEntry[] = (indicesByConfig.get(config) ?? []).map((index) => {
+              const window = orderedEntries[index]!;
+              return {
+                index,
+                window,
+                context: truncateGiftEvalContext(window.history, maxContext),
+                horizon: window.future.length,
+              };
             });
-            if (errors.length <= 5) {
-              console.warn(`[gift-eval] ${runner.name} failed on ${window.config}: ${message}`);
+            try {
+              const forecasts = await runner.forecastMany(entries);
+              for (let i = 0; i < entries.length; i++) {
+                recordForecast(entries[i]!.index, entries[i]!.window, forecasts[i]!);
+              }
+            } catch (batchError) {
+              console.warn(
+                `[gift-eval] ${runner.name} batch failed on ${config}: ${
+                  batchError instanceof Error ? batchError.message : String(batchError)
+                }; retrying windows individually`,
+              );
+              for (const entry of entries) {
+                try {
+                  const forecast = await runner.forecast(
+                    entry.window,
+                    entry.context,
+                    entry.horizon,
+                  );
+                  recordForecast(entry.index, entry.window, forecast);
+                } catch (error) {
+                  pushError(runner.name, entry.window, error);
+                  processed += 1;
+                  logProgress();
+                }
+              }
             }
           }
-          processed += 1;
-          const now = Date.now();
-          if (now - lastLog > 15000 || processed === orderedEntries.length) {
-            lastLog = now;
-            const elapsed = ((now - startedAt) / 1000).toFixed(0);
-            console.log(
-              `[gift-eval] ${runner.name}: ${processed}/${orderedEntries.length} windows (${elapsed}s)`,
-            );
+        } else {
+          for (let index = 0; index < orderedEntries.length; index++) {
+            const window = orderedEntries[index]!;
+            const horizon = window.future.length;
+            const context = truncateGiftEvalContext(window.history, maxContext);
+            try {
+              const forecast = await runner.forecast(window, context, horizon);
+              recordForecast(index, window, forecast);
+            } catch (error) {
+              pushError(runner.name, window, error);
+              processed += 1;
+              logProgress();
+            }
           }
         }
       } finally {
@@ -704,7 +887,13 @@ async function main(): Promise<void> {
       }
       fs.writeFileSync(
         path.resolve(cachePath),
-        JSON.stringify({ schema: 1, contextCap: maxContext, windows: windowSignature, models }),
+        JSON.stringify({
+          schema: 2,
+          contextCap: maxContext,
+          chronos3CrossLearning: resolvedChronos3CrossLearning,
+          windows: windowSignature,
+          models,
+        }),
       );
       console.log(`[gift-eval] wrote forecast cache: ${cachePath}`);
     }
@@ -712,16 +901,9 @@ async function main(): Promise<void> {
 
   const seasonalNaiveScores = scoresByModel.get('seasonal-naive')!;
 
-  const scoresInOrder = (map: Map<number, GiftEvalWindowScores>): GiftEvalWindowScores[] => {
-    const out: GiftEvalWindowScores[] = [];
-    for (let index = 0; index < orderedEntries.length; index++) {
-      const scores = map.get(index);
-      if (scores) out.push(scores);
-    }
-    return out;
-  };
   const summarizeMap = (map: Map<number, GiftEvalWindowScores>): EnsembleSweepPoint => {
     const ratios: number[] = [];
+    const configSummaries: GiftEvalSummary[] = [];
     for (const config of configOrder) {
       const candidate: GiftEvalWindowScores[] = [];
       const baseline: GiftEvalWindowScores[] = [];
@@ -733,8 +915,10 @@ async function main(): Promise<void> {
           baseline.push(b);
         }
       }
+      if (candidate.length === 0) continue;
       const candidateSummary = summarizeGiftEval(candidate);
       const baselineSummary = summarizeGiftEval(baseline);
+      configSummaries.push(candidateSummary);
       if (
         candidateSummary.windows > 0 &&
         Number.isFinite(candidateSummary.mase) &&
@@ -744,7 +928,7 @@ async function main(): Promise<void> {
       }
     }
     return {
-      summary: summarizeGiftEval(scoresInOrder(map)),
+      summary: averageGiftEvalSummaries(configSummaries),
       normalizedMase: geometricMean(ratios),
     };
   };
@@ -1036,32 +1220,34 @@ async function main(): Promise<void> {
     });
   }
 
-  // ---- Overall aggregation ----
+  // ---- Overall aggregation (macro average across configurations) ----
   const allIndices = orderedEntries.map((_, index) => index);
   const overall: Record<string, GiftEvalSummary> = {};
   for (const name of scoresByModel.keys()) {
-    if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
-    if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
-    const scores = scoresFor(name, allIndices);
-    if (scores.length > 0) overall[name] = summarizeGiftEval(scores);
+    const summaries = configReports
+      .map((report) => report.summary[name])
+      .filter((summary): summary is GiftEvalSummary => summary !== undefined);
+    if (summaries.length > 0) overall[name] = averageGiftEvalSummaries(summaries);
   }
 
   const domainOrder = [...new Set(configReports.map((r) => r.domain))].sort();
   const byDomain: Record<string, Record<string, GiftEvalSummary>> = {};
   const indicesByDomain = new Map<string, number[]>();
   for (const domain of domainOrder) {
+    const reportsInDomain = configReports.filter((r) => r.domain === domain);
     const indices: number[] = [];
-    for (const report of configReports.filter((r) => r.domain === domain)) {
+    for (const report of reportsInDomain) {
       indices.push(...indicesByConfig.get(report.config)!);
     }
     indicesByDomain.set(domain, indices);
     const summaries: Record<string, GiftEvalSummary> = {};
     for (const name of scoresByModel.keys()) {
-      if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
-      if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
-      if (name === chronos3Name && !enabledModels.has('chronos3')) continue;
-      const scores = scoresFor(name, indices);
-      if (scores.length > 0) summaries[name] = summarizeGiftEval(scores);
+      const domainSummaries = reportsInDomain
+        .map((report) => report.summary[name])
+        .filter((summary): summary is GiftEvalSummary => summary !== undefined);
+      if (domainSummaries.length > 0) {
+        summaries[name] = averageGiftEvalSummaries(domainSummaries);
+      }
     }
     byDomain[domain] = summaries;
   }
@@ -1130,7 +1316,7 @@ async function main(): Promise<void> {
   }
 
   const report = {
-    schema: 4,
+    schema: 5,
     benchmark: 'gift-eval-parquet-subset',
     generatedAt: new Date().toISOString(),
     protocol: {
@@ -1147,12 +1333,16 @@ async function main(): Promise<void> {
       })),
       contextCap: maxContext,
       chronos3TrendDifferencing: chronos3TrendMode,
+      chronos3CrossLearning: resolvedChronos3CrossLearning,
       metrics: {
         mase: 'MAE / mean |y_t - y_{t-m}| over history, m = GluonTS seasonality',
-        wql: 'mean over q10..q90 of mean pinball loss (x2) / mean |y_true|',
+        wql:
+          'per config: sum of weighted pinball losses (q10..q90, x2) / sum |y_true| ' +
+          '(GluonTS MeanWeightedSumQuantileLoss)',
         masking: 'NaN future positions ignored; forecasts must be finite',
         aggregation:
-          'equal weight per window; normalized MASE = model MASE / seasonal-naive MASE per config, geometric mean over configs',
+          'MAE/RMSE/MASE/WQL/coverage macro-averaged across configs (equal weight per config); ' +
+          'normalized MASE = model MASE / seasonal-naive MASE per config, geometric mean over configs',
       },
       leaderboardReference: LEADERBOARD_REFERENCE,
     },
@@ -1188,6 +1378,7 @@ interface ReportShape {
     windows: number;
     contextCap: number;
     chronos3TrendDifferencing?: string;
+    chronos3CrossLearning?: boolean | null;
     windowsPerConfig: Array<{
       config: string;
       windows: number;
@@ -1262,13 +1453,13 @@ function renderMarkdown(report: ReportShape): string {
     `- **Context**: last ${report.protocol.contextCap} observations for every model; horizon = window future length.`,
   );
   lines.push(
-    `- **Chronos-3 enhancements**: official pipeline (symmetric averaging, 4× context upsampling, non-negative clipping, integer snapping), trend differencing mode \`${report.protocol.chronos3TrendDifferencing ?? 'auto'}\` (\`auto\` = daily or coarser, matching \`predict_df\`).`,
+    `- **Chronos-3 enhancements**: official pipeline (symmetric averaging, 4× context upsampling, non-negative clipping, integer snapping), trend differencing mode \`${report.protocol.chronos3TrendDifferencing ?? 'auto'}\` (\`auto\` = daily or coarser, matching \`predict_df\`), cross-learning group attention \`${report.protocol.chronos3CrossLearning ? 'on (batch 128, grouped by rolling-window index)' : 'off'}\`.`,
   );
   lines.push(
-    '- **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90, |y|-normalized), MAE, RMSE, 80% coverage; NaN future labels masked.',
+    '- **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90; per config total pinball loss / total `|y|`, matching GluonTS `MeanWeightedSumQuantileLoss`), MAE, RMSE, 80% coverage; NaN future labels masked.',
   );
   lines.push(
-    '- **Aggregation**: equal weight per window; `normMASE (geo)` = geometric mean across configs of `MASE_model / MASE_seasonal-naive`, matching the GIFT-Eval leaderboard statistic.',
+    '- **Aggregation**: MAE/RMSE/MASE/WQL/coverage are macro-averaged over configs (equal weight per config); `normMASE (geo)` = geometric mean across configs of `MASE_model / MASE_seasonal-naive`, matching the GIFT-Eval leaderboard statistic.',
   );
   lines.push('');
   lines.push('### Dataset coverage (all seven GIFT-Eval domains)');

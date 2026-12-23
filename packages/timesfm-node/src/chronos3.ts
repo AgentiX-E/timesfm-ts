@@ -4,10 +4,12 @@
  *
  * Model contract (local fp32 ONNX export of `amazon/chronos-3-*`,
  * Apache-2.0 weights, produced by `scripts/export-chronos3-onnx.py`):
- *   inputs:  context [1, T] float32 (T a multiple of the input patch size,
- *            NaN where missing), future_covariates [1, H] float32
- *            (H a multiple of the output patch size, NaN = unknown)
- *   output:  quantile_preds [1, 103, H] float32
+ *   inputs:  context [B, T] float32 (T a multiple of the input patch size,
+ *            NaN where missing), future_covariates [B, H] float32
+ *            (H a multiple of the output patch size, NaN = unknown),
+ *            group_ids [B] int64 (same ids enable cross-learning group
+ *            attention across rows; distinct ids are independent rows)
+ *   output:  quantile_preds [B, 103, H] float32
  */
 
 import {

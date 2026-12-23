@@ -288,9 +288,13 @@ are tracked with an integrity sidecar and re-downloaded when tampered with. `scr
 on the command line; `.github/workflows/chronos2-model-release.yml` packages and
 publishes the release asset, and CI caches the verified file.
 
-**Chronos-3** (`chronos3.ts`) wraps a dynamic fp32 export of the Apache-2.0
-`amazon/chronos-3-*` univariate path (`context [1,T]`, `future_covariates
-[1,H]`, `quantile_preds [1,103,H]`, with `T`/`H` multiples of 16). The
+**Chronos-3** (`chronos3.ts`) wraps a dynamic-batch fp32 export of the
+Apache-2.0 `amazon/chronos-3-*` univariate path (`context [B,T]`,
+`future_covariates [B,H]`, `group_ids [B]` → `quantile_preds [B,103,H]`, with
+`T`/`H` multiples of 16). Distinct row group ids reproduce independent
+forecasts; identical ids enable cross-learning group attention across series
+(`crossLearning: true`, batches up to 128, grouped by rolling-window index).
+The legacy two-input graph remains supported (cross-learning disabled). The
 exporter (`scripts/export-chronos3-onnx.py`) patches only export-hostile
 constructs (masked sums instead of nanmean, log-form arcsinh, reshape instead
 of unfold, bitwise boolean masks, runtime quantile cummax) and derives
@@ -298,17 +302,20 @@ of unfold, bitwise boolean masks, runtime quantile cummax) and derives
 context with NaN to a patch multiple, applies the official pipeline's
 inference-time enhancements on top of the graph (negation-symmetric averaging
 with symmetric-level flip, trend differencing with linear-R²/running-total
-detection and cumulative-spread reconstruction, 4× context upsampling for
-histories ≤1024 averaged back to the original horizon, non-negativity clipping,
-half-to-even integer snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
+detection and cumulative-spread reconstruction; for cross-learning the
+differenced pass runs on the trending rows only, matching the official
+pipeline, 4× context upsampling for histories ≤1024 averaged back to the
+original horizon, non-negativity clipping, half-to-even integer snapping,
+all-NaN zero fallback), enforces monotone native quantiles, maps the
 standard q10..q90 levels and integrates the mean across all 103 native levels.
 Each enhancement is independently configurable via `Chronos3Options`. The
 forecasters are engine-agnostic: `packages/timesfm-node/src/chronos*.ts` add
 `onnxruntime-node` loaders while `packages/timesfm-web/src/chronos.ts` adds
 `onnxruntime-web` equivalents for browser execution.
-The exporter and loader are size-agnostic; Tiny (25M), Mini (46M) and Small
-(156M) all export and run on CPU with the same code path (Base/Large require a
-GPU), and `docs/benchmark/GIFT-EVAL.md` tabulates the measured size scaling.
+The exporter and loader are size-agnostic; Tiny (25M), Mini (46M), Small
+(156M) and Base (383M, low-memory dynamo export) all run on CPU with the same
+code path, while Large is impractical on 8 GB CPU; `docs/benchmark/GIFT-EVAL.md`
+tabulates the measured size scaling.
 TimesFM-3 is intentionally not integrated due to license restrictions.
 
 ### 13. Validation, Deterministic Output, Forecaster Lifecycle and Error Taxonomy
@@ -344,10 +351,14 @@ Statistical layer for combining probabilistic forecasts from multiple backends
 `scripts/gift-eval-benchmark.mts` scores `ensemble-equal`, `ensemble-adaptive`
 and sweeps fixed weights and `(eta, minWeight)` grids over the paired GIFT-Eval
 windows (with `--forecast-cache` to persist per-window forecasts), and reports
-paired bootstrap confidence intervals. On the 940-window subset equal-weight
-blending reaches WQL **0.3219** and normalized MASE **0.6587** versus 0.3296 /
-0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); the paired bootstrap
-geometric-mean WQL ratio versus TimesFM 2.5 is 0.9726 [0.9613, 0.9850].
+paired bootstrap confidence intervals. On the 940-window subset (official
+config-level WQL, macro over configs) equal-weight TimesFM 2.5 + Chronos-2
+blending reaches WQL **0.1822** and normalized MASE **0.6580** versus 0.1913 /
+0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); the paired bootstrap
+geometric-mean WQL ratio versus TimesFM 2.5 is 0.9715 [0.9605, 0.9837].
+Chronos-3 cross-learning group attention (`crossLearning: true`, dynamic-batch
+`group_ids` export) lifts Tiny to 0.6520 / 0.1798 and Small to **0.6153** /
+**0.1725**, the best CPU result.
 
 ---
 

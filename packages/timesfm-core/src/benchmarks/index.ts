@@ -71,6 +71,7 @@ export type {
   WindowConfig,
 } from './types.js';
 export {
+  averageGiftEvalSummaries,
   compareGiftEvalScores,
   geometricMean,
   giftEvalBaselineForecast,

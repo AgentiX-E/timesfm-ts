@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Chronos-3 cross-learning group attention (CPU accuracy breakthrough)**
+  (`@agentix-e/timesfm-core`, `scripts/export-chronos3-onnx.py`,
+  `scripts/gift-eval-benchmark.mts`): the exporter now emits a dynamic-batch
+  graph with `context [B,T]`, `future_covariates [B,H]` and `group_ids [B]`
+  int64 → `quantile_preds [B,103,H]` (legacy two-input graphs still load).
+  `Chronos3Forecaster` adds `crossLearning` / `batchSize` options and the
+  `supportsCrossLearning` getter, reproducing the official
+  `cross_learning=True` pipeline (rows left NaN-padded to a common length,
+  per-group upsampling, symmetric averaging on non-floored rows, trend
+  differencing only on the trending subset as an independent group, clip/snap
+  and all-NaN fallback per row). ONNX↔PyTorch parity verified on Tiny and
+  Small (max absolute difference 1.0 = integer-rounding, relative error
+  ≤4.6e-4). The benchmark enables cross-learning automatically for graphs
+  with `group_ids` (`--chronos3-cross-learning auto|on|off`, cache schema 2)
+  and groups targets by rolling-window index in batches of 128 (within each
+  configuration). On the 940-window GIFT-Eval subset: Chronos-3 Tiny normMASE
+  0.6603 → **0.6520**, WQL 0.1825 → **0.1798**, MAE 151.26 → **146.70**
+  (paired WQL ratio 0.9713, 507W/346L); Chronos-3 Small normMASE 0.6422 →
+  **0.6153**, WQL 0.1747 → **0.1725**, MASE 3.051 → **2.933**, MAE 151.51 →
+  **142.70** (paired WQL ratio 0.9508, 553W/296L). The benchmark's canonical
+  report now uses cross-learning Tiny (MAE 146.70, RMSE 182.33, MASE 3.135,
+  WQL 0.1798, 80% coverage 0.834, normMASE 0.6520) and refreshes TimesFM 2.5 /
+  Chronos-2 after the `null`→`NaN` fix. Base native-context (32768) completes
+  the ablation: normMASE 0.6608 → **0.6542**, MAE 163.67 → 158.00, MASE 3.510
+  → 3.428, WQL 0.1763. `truncateGiftEvalContext` now converts
+  JSON `null` observations to `NaN` instead of zero.
+- **GIFT-Eval metric fidelity and CPU accuracy study (schema 5)**
+  (`@agentix-e/timesfm-core`, `scripts/gift-eval-benchmark.mts`,
+  `scripts/export-chronos3-onnx.py`): `summarizeGiftEval` now aggregates WQL as
+  total weighted pinball loss / total `|y|` per configuration (GluonTS
+  `MeanWeightedSumQuantileLoss`) and `averageGiftEvalSummaries` macro-averages
+  per-config metrics across configurations, matching the public leaderboard.
+  Per-config WQL now correlates at r = 0.997–0.998 with the official
+  `gift-eval` results CSV on the 21 overlapping configs. Added the
+  native-context ablation (`--max-context 32768`: Small independent normMASE
+  0.6422 → **0.6407**, MAE 151.51 → 149.38, WQL 0.1747 → 0.1764) and Base
+  (383M) CPU evaluation via the low-memory dynamo + external-data export
+  path; cross-learning is recorded in the entry above.
 - **Chronos-3 CSV forecasting in the CLI** (`@agentix-e/timesfm-cli`):
   `timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx`
   (plus `--trend-differencing`) runs every CSV series through
@@ -37,33 +75,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   official PyTorch pipeline on a trending series; the benchmark defaults to
   `auto` (daily or coarser, matching `predict_df`) with
   `--chronos3-trend-differencing auto|on|off`. On the 940-window GIFT-Eval
-  subset Tiny improves MAE 158.12 → **156.07**, WQL 0.2821 → **0.2819** and
-  normMASE 0.6625 → **0.6605**; Small reaches WQL **0.2732** / normMASE
-  **0.6423** / MAE 157.54 (Mini 0.2815 / 0.6451 / 155.06).
+  subset (official config-level WQL, macro over configs, independent
+  forecasts) Tiny improves MAE 156.93 → **151.26**, WQL 0.1834 → **0.1825**
+  and normMASE 0.6646 → **0.6603**; Small reaches WQL **0.1747** / normMASE
+  **0.6422** / MAE 151.51 (Mini 0.1775 / 0.6451 / 149.60).
 - **Chronos-3 ONNX backend** (`@agentix-e/timesfm-node`): `Chronos3Forecaster`,
   `createChronos3Forecaster` and `loadChronos3Session` run a local fp32 export
   of the Apache-2.0 `amazon/chronos-3-*` univariate graph, with the official
   pipeline's inference-time enhancements (negation-symmetric averaging, 4×
   context upsampling for histories ≤1024 steps, non-negativity clipping,
   half-to-even integer snapping, all-NaN fallback) exposed as toggleable
-  options. On the 940-window GIFT-Eval subset Chronos-3 Tiny lowers WQL from
-  0.3251 (Chronos-2) to **0.2821**, MAE to **158.12** and MASE to **3.091**.
+  options. On the 940-window GIFT-Eval subset Chronos-3 Tiny independent
+  reaches WQL **0.1825**, MAE **151.26** and MASE **3.143** (leaderboard-
+  definition per-config WQL, macro over configs); cross-learning reaches
+  0.1798 / 146.70 / 3.135.
 - **Chronos-3 ONNX exporter**: `scripts/export-chronos3-onnx.py` /
   `pnpm export:chronos3` produces `models/chronos-3-tiny.onnx` from the public
   Apache-2.0 weights, with dynamic context/horizon axes and ONNX Runtime
   verification.
 - **GIFT-Eval three-backend benchmark** (`scripts/gift-eval-benchmark.mts`,
-  schema 4): adds `--chronos3-model`, incremental per-model forecast caches,
+  schema 5): adds `--chronos3-model`, incremental per-model forecast caches,
   generic paired head-to-head blocks, and label-free equal-weight ensemble
   combinations across all enabled backends. Reports and docs updated
   (`docs/benchmark/GIFT-EVAL.md`, `docs/benchmark/gift-eval-head-to-head.*`);
-  the best config-averaged normMASE is **0.6537** (Chronos-2 + Chronos-3 Tiny).
+  with the cross-learning Tiny checkpoint the best config-averaged normMASE
+  of the canonical pairs is **0.6484** (Chronos-2 + Chronos-3 Tiny, WQL
+  0.1776).
 - **Chronos-3 size scaling and generic report labels**: the benchmark derives
   the Chronos-3 row/title from `--chronos3-model`, and the size-agnostic loader
-  was evaluated on CPU for Mini (46M: WQL 0.2817, normMASE 0.6459, MAE 155.99)
-  and Small (156M: WQL **0.2735**, MASE **2.994**, normMASE **0.6446**), with
-  equal-weight ensembles reaching normMASE **0.6458** (Chronos-2 + Small) and
-  pooled MAE **153.78** (TimesFM 2.5 + Small). Base/Large require a GPU.
+  was evaluated on CPU for Mini (46M: WQL 0.1775, normMASE 0.6451, MAE 149.60)
+  and Small (156M: WQL **0.1747**, MASE **3.051**, normMASE **0.6422**), with
+  equal-weight ensembles reaching normMASE **0.6413** (Small + Mini) and
+  **0.6443** (Chronos-2 + Small); Base (383M) is CPU-feasible with the
+  low-memory dynamo + external-data export path and Large remains impractical
+  in the 8 GB CPU sandbox.
 - 32 new unit tests for the Chronos-3 backend (100% statements/branches/
   functions/lines).
 
@@ -77,8 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **GIFT-Eval head-to-head benchmark (`packages/timesfm-core/src/benchmarks/gift-eval.ts`, `scripts/gift-eval-benchmark.mts`, `scripts/prepare-gift-eval-subset.py`, `pnpm benchmark:gift-eval`)** — scores raw `Salesforce/GiftEvalParquet` windows with the leaderboard metric definitions (`scoreGiftEvalWindow` MASE/WQL/MAE/RMSE/80% coverage, NaN-label masking, finite-forecast requirement), deterministic SHA-1-ranked per-config subsampling, paired `compareGiftEvalScores` ratios/win-counts, and `giftEvalBaselineForecast`/`truncateGiftEvalContext`. The committed report (`docs/benchmark/gift-eval-head-to-head.{json,md}`, methodology `docs/benchmark/GIFT-EVAL.md`) covers 21 short-term configs across all seven GIFT-Eval domains (940 windows): TimesFM 2.5 normMASE 0.6766 vs Chronos-2 0.6631, WQL ratio 1.0305 (Chronos-2 lower), MAE ratio 0.9841 (TimesFM lower), plus the gap to the public leaderboard.
-- **Forecast ensembling (`packages/timesfm-core/src/ensemble.ts`)** — `combineQuantileForecasts` (weighted Vincentized averaging over point + q10..q90 with per-position finite-weight renormalization), `normalizeEnsembleWeights` and `AdaptiveEnsemble` (log-domain Hedge `w_i ← w_i·exp(−η·loss_i)` with `minWeight` floor, initial weights and `reset()`). Wired into `scripts/gift-eval-benchmark.mts`: `ensemble-equal` reaches WQL **0.3219** / normMASE **0.6587** vs 0.3296/0.6766 (TimesFM 2.5) and 0.3251/0.6631 (Chronos-2), with paired bootstrap geometric-mean WQL ratio 0.9726 [0.9613, 0.9850] vs TimesFM 2.5; fixed-weight and `(η, minWeight)` sweeps plus `--forecast-cache` forecast reuse are included in the report.
+- **GIFT-Eval head-to-head benchmark (`packages/timesfm-core/src/benchmarks/gift-eval.ts`, `scripts/gift-eval-benchmark.mts`, `scripts/prepare-gift-eval-subset.py`, `pnpm benchmark:gift-eval`)** — scores raw `Salesforce/GiftEvalParquet` windows with the leaderboard metric definitions (`scoreGiftEvalWindow` MASE/WQL/MAE/RMSE/80% coverage, NaN-label masking, finite-forecast requirement), deterministic SHA-1-ranked per-config subsampling, paired `compareGiftEvalScores` ratios/win-counts, and `giftEvalBaselineForecast`/`truncateGiftEvalContext`. The committed report (`docs/benchmark/gift-eval-head-to-head.{json,md}`, methodology `docs/benchmark/GIFT-EVAL.md`) covers 21 short-term configs across all seven GIFT-Eval domains (940 windows): TimesFM 2.5 normMASE 0.6765 vs Chronos-2 0.6621, WQL ratio 1.0318 (Chronos-2 lower), MAE ratio 0.9845 (TimesFM lower), plus the gap to the public leaderboard (current canonical report adds Chronos-3 Tiny cross-learning).
+- **Forecast ensembling (`packages/timesfm-core/src/ensemble.ts`)** — `combineQuantileForecasts` (weighted Vincentized averaging over point + q10..q90 with per-position finite-weight renormalization), `normalizeEnsembleWeights` and `AdaptiveEnsemble` (log-domain Hedge `w_i ← w_i·exp(−η·loss_i)` with `minWeight` floor, initial weights and `reset()`). Wired into `scripts/gift-eval-benchmark.mts`: `ensemble-equal` reaches WQL **0.1822** / normMASE **0.6580** vs 0.1913/0.6765 (TimesFM 2.5) and 0.1799/0.6621 (Chronos-2), with paired bootstrap geometric-mean WQL ratio 0.9715 [0.9605, 0.9837] vs TimesFM 2.5; fixed-weight and `(η, minWeight)` sweeps plus `--forecast-cache` forecast reuse are included in the report.
 - **`TimesFMModel.createForecastConfig(overrides?)`** — builds a config validated against the descriptor loaded with the model (`this.modelConfig`) instead of the canonical 16-patch default, removing the ambiguity when dynamic-sequence exports have a different patch capacity.
 - **Browser-safe core entry (`@agentix-e/timesfm-core/browser`)** — re-exports the full portable API without Node-only modules; `config.ts` and `model-descriptor.ts` now resolve `node:os`/`node:fs` dynamically with browser fallbacks (`navigator.deviceMemory`, `ENOENT`-compatible descriptor errors), and `@agentix-e/timesfm-web` re-exports this entry so `platform: browser` bundles exclude downloaders and Node built-ins.
 - **Real-browser E2E suite (`vitest.e2e.config.ts`, `packages/timesfm-web/test-e2e/`, `pnpm test:e2e`)** — esbuild browser bundle + Playwright/Chromium with COOP/COEP headers and onnxruntime-web WASM; deterministic tiny ONNX fixture covers the full pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, `webgpu → wasm` fallback and structured `InferenceError`s; optional `TIMESFM_WEB_E2E_MODEL` runs the full 885 MB model.

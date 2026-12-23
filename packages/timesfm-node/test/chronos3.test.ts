@@ -868,6 +868,334 @@ describe('Chronos3Forecaster trend differencing', () => {
   });
 });
 
+function makeBatchQuantiles(
+  batch: number,
+  horizon: number,
+  fill: (row: number, q: number, h: number) => number,
+): OnnxTensorLike {
+  const data = new Float32Array(batch * NATIVE_COUNT * horizon);
+  for (let r = 0; r < batch; r++) {
+    for (let q = 0; q < NATIVE_COUNT; q++) {
+      for (let h = 0; h < horizon; h++) {
+        data[(r * NATIVE_COUNT + q) * horizon + h] = fill(r, q, h);
+      }
+    }
+  }
+  return { type: 'float32', data, dims: [batch, NATIVE_COUNT, horizon] };
+}
+
+function createGroupSession(
+  run: (feeds: Record<string, OnnxTensorLike>) => Promise<Record<string, OnnxTensorLike>>,
+  inputNames = ['context', 'future_covariates', 'group_ids'],
+) {
+  return createSession({ inputNames, run });
+}
+
+describe('Chronos3Forecaster cross-learning', () => {
+  it('sends group_ids on single-row forecasts for group-capable models', async () => {
+    const session = createSession({
+      inputNames: ['context', 'future_covariates', 'group_ids'],
+      run: async (feeds) => ({
+        quantile_preds: makeBatchQuantiles(
+          feeds['context']!.dims[0]!,
+          feeds['future_covariates']!.dims[1]!,
+          (r, q, h) => q + h * 0.01,
+        ),
+      }),
+    });
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    const out = await forecaster.forecast({ targets: [series([1, 2, 3])], horizon: 2 });
+    expect(out.pointForecast[0]![0]).toBeCloseTo(51, 5);
+    const feeds = session.calls[0]!;
+    expect(feeds['group_ids']!.type).toBe('int64');
+    expect(feeds['group_ids']!.dims).toEqual([1]);
+    expect(Array.from(feeds['group_ids']!.data as BigInt64Array)).toEqual([0n]);
+  });
+
+  it('forecasts a group jointly with left-padded rows and zero group ids', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      const horizon = feeds['future_covariates']!.dims[1]!;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, horizon, (r, q, h) => 100 * r + q + h * 0.01),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    const out = await forecaster.forecast({
+      targets: [series([1, 2, 3]), series([4, 5]), series([6, 7, 8, 9, 10])],
+      horizon: 24,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(1);
+    const feeds = session.calls[0]!;
+    expect(feeds['context']!.dims).toEqual([3, 16]);
+    const context = feeds['context']!.data as Float32Array;
+    expect(context.slice(0, 13).every((v) => Number.isNaN(v))).toBe(true);
+    expect(Array.from(context.slice(13, 16))).toEqual([1, 2, 3]);
+    expect(context.slice(16, 30).every((v) => Number.isNaN(v))).toBe(true);
+    expect(Array.from(context.slice(30, 32))).toEqual([4, 5]);
+    expect(Array.from(context.slice(43, 48))).toEqual([6, 7, 8, 9, 10]);
+    expect(feeds['future_covariates']!.dims).toEqual([3, 32]);
+    expect(feeds['group_ids']!.dims).toEqual([3]);
+    expect(Array.from(feeds['group_ids']!.data as BigInt64Array)).toEqual([0n, 0n, 0n]);
+    for (let r = 0; r < 3; r++) {
+      expect(out.pointForecast[r]![0]).toBeCloseTo(100 * r + 51, 3);
+      expect(out.quantileForecast[r]![1]![0]).toBeCloseTo(100 * r + 11, 3);
+    }
+  });
+
+  it('splits targets into consecutive cross-learning batches', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, 16, (r, q) => r * 10 + q),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    const out = await forecaster.forecast({
+      targets: [series([1, 2]), series([3, 4]), series([5, 6])],
+      horizon: 4,
+      crossLearning: true,
+      batchSize: 2,
+    });
+    expect(session.calls).toHaveLength(2);
+    expect(session.calls[0]!['context']!.dims[0]).toBe(2);
+    expect(session.calls[1]!['context']!.dims[0]).toBe(1);
+    expect(out.pointForecast.map((row) => row[0])).toEqual([51, 61, 51]);
+  });
+
+  it('returns zero quantiles for all-NaN targets without inference', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, 16, (_r, q) => q),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    const allNaN = new Float32Array([Number.NaN, Number.NaN]);
+    const all = await forecaster.forecast({
+      targets: [allNaN, allNaN],
+      horizon: 4,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(0);
+    for (const row of all.pointForecast) {
+      expect(Array.from(row)).toEqual([0, 0, 0, 0]);
+    }
+    const mixed = await forecaster.forecast({
+      targets: [allNaN, series([1, 2])],
+      horizon: 4,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(1);
+    expect(Array.from(mixed.pointForecast[0]!)).toEqual([0, 0, 0, 0]);
+    expect(mixed.pointForecast[1]![0]).toBeCloseTo(51, 5);
+  });
+
+  it('rejects cross-learning on legacy models and invalid batch sizes', async () => {
+    const legacy = new Chronos3Forecaster(createSession(), cleanOptions);
+    await expect(
+      legacy.forecast({ targets: [series([1, 2])], horizon: 2, crossLearning: true }),
+    ).rejects.toThrow(/group_ids/);
+    const group = new Chronos3Forecaster(
+      createGroupSession(async (feeds) => ({
+        quantile_preds: makeBatchQuantiles(
+          feeds['context']!.dims[0]!,
+          feeds['future_covariates']!.dims[1]!,
+          (_r, q) => q,
+        ),
+      })),
+      cleanOptions,
+    );
+    for (const batchSize of [0, -1, 1.5]) {
+      await expect(
+        group.forecast({
+          targets: [series([1, 2])],
+          horizon: 2,
+          crossLearning: true,
+          batchSize,
+        }),
+      ).rejects.toThrow(/batchSize/);
+    }
+    const ok = await group.forecast({
+      targets: [series([1, 2]), series([3, 4])],
+      horizon: 2,
+      crossLearning: true,
+      batchSize: 1,
+    });
+    expect(ok.pointForecast).toHaveLength(2);
+  });
+
+  it('upsamples the whole group when the longest history is eligible and averages back', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      const horizon = feeds['future_covariates']!.dims[1]!;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, horizon, (_r, q, h) => q + h * 0.01),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      contextUpsampling: true,
+    });
+    const out = await forecaster.forecast({
+      targets: [series([1, 2, 3, 4])],
+      horizon: 2,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(1);
+    const feeds = session.calls[0]!;
+    expect(feeds['context']!.dims).toEqual([1, 16]);
+    expect(feeds['future_covariates']!.dims).toEqual([1, 16]);
+    expect(out.pointForecast[0]![0]).toBeCloseTo(51.015, 4);
+    expect(out.pointForecast[0]![1]).toBeCloseTo(51.055, 4);
+  });
+
+  it('disables group upsampling when any row exceeds the history cap', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      const horizon = feeds['future_covariates']!.dims[1]!;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, horizon, (_r, q) => q),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      contextUpsampling: true,
+    });
+    const long = new Float32Array(1025).fill(1);
+    await forecaster.forecast({
+      targets: [series([1, 2, 3, 4]), long],
+      horizon: 2,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(1);
+    expect(session.calls[0]!['context']!.dims).toEqual([2, 1040]);
+  });
+
+  it('averages the group with the negated forecast unless every row is floored at zero', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      const context = feeds['context']!.data as Float32Array;
+      const negated = context.find((v) => Number.isFinite(v))! < 0;
+      return {
+        quantile_preds: makeBatchQuantiles(batch, 16, (_r, q) => (negated ? q : q)),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, {
+      ...cleanOptions,
+      symmetricAveraging: true,
+    });
+    const out = await forecaster.forecast({
+      targets: [series([0, 1, 2]), series([1, 2, 3])],
+      horizon: 2,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(2);
+    expect(out.pointForecast[0]![0]).toBeCloseTo(51, 5);
+    expect(out.pointForecast[1]![0]).toBeCloseTo(0, 5);
+    const flooredSession = createGroupSession(async (feeds) => ({
+      quantile_preds: makeBatchQuantiles(feeds['context']!.dims[0]!, 16, (_r, q) => q),
+    }));
+    const floored = new Chronos3Forecaster(flooredSession, {
+      ...cleanOptions,
+      symmetricAveraging: true,
+    });
+    await floored.forecast({
+      targets: [series([0, 1, 2]), series([0, 2, 3])],
+      horizon: 2,
+      crossLearning: true,
+    });
+    expect(flooredSession.calls).toHaveLength(1);
+  });
+
+  it('runs trend differencing on the trending rows only as their own group', async () => {
+    const session = createGroupSession(async (feeds) => {
+      const batch = feeds['context']!.dims[0]!;
+      const context = feeds['context']!.data as Float32Array;
+      const isDifferenced = Number.isNaN(context[12]);
+      return {
+        quantile_preds: makeBatchQuantiles(batch, 16, (_r, q, h) =>
+          isDifferenced ? q * 0.01 + h * 0.001 : q + h * 0.01,
+        ),
+      };
+    });
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    const ramp = (start: number) => Float32Array.from({ length: 20 }, (_, i) => start + i);
+    const flat = series(new Array(20).fill(5));
+    const out = await forecaster.forecast({
+      targets: [ramp(0), flat, ramp(10)],
+      horizon: 2,
+      trendDifferencing: true,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(2);
+    const differenced = session.calls[1]!;
+    expect(differenced['context']!.dims).toEqual([2, 32]);
+    const data = differenced['context']!.data as Float32Array;
+    expect(Number.isNaN(data[12])).toBe(true);
+    expect(data[13]).toBe(1);
+    expect(Number.isNaN(data[32 + 12])).toBe(true);
+    expect(data[32 + 13]).toBe(1);
+    expect(out.pointForecast[1]![0]).toBeCloseTo(51, 5);
+    expect(out.pointForecast[0]![0]).toBeLessThan(51);
+  });
+
+  it('skips trend differencing in a group with no trending rows', async () => {
+    const session = createGroupSession(async (feeds) => ({
+      quantile_preds: makeBatchQuantiles(feeds['context']!.dims[0]!, 16, (_r, q) => q),
+    }));
+    const forecaster = new Chronos3Forecaster(session, cleanOptions);
+    await forecaster.forecast({
+      targets: [series(new Array(20).fill(5)), series(new Array(20).fill(7))],
+      horizon: 2,
+      trendDifferencing: true,
+      crossLearning: true,
+    });
+    expect(session.calls).toHaveLength(1);
+  });
+
+  it('surfaces group inference failures and malformed batch outputs', async () => {
+    const failing = new Chronos3Forecaster(
+      createGroupSession(async () => {
+        throw 'boom';
+      }),
+      cleanOptions,
+    );
+    await expect(
+      failing.forecast({ targets: [series([1, 2])], horizon: 2, crossLearning: true }),
+    ).rejects.toThrow(/Chronos-3 inference failed: boom/);
+    const wrongBatch = new Chronos3Forecaster(
+      createGroupSession(async () => ({
+        quantile_preds: makeBatchQuantiles(1, 16, (_r, q) => q),
+      })),
+      cleanOptions,
+    );
+    await expect(
+      wrongBatch.forecast({
+        targets: [series([1, 2]), series([3, 4])],
+        horizon: 2,
+        crossLearning: true,
+      }),
+    ).rejects.toThrow(/expected \[2, 103, >= 2\]/);
+    const nonFinite = new Chronos3Forecaster(
+      createGroupSession(async (feeds) => ({
+        quantile_preds: makeBatchQuantiles(feeds['context']!.dims[0]!, 16, (_r, q, h) =>
+          q === 0 && h === 0 ? Number.NaN : q,
+        ),
+      })),
+      cleanOptions,
+    );
+    await expect(
+      nonFinite.forecast({
+        targets: [series([1, 2]), series([3, 4])],
+        horizon: 2,
+        crossLearning: true,
+      }),
+    ).rejects.toThrow(/non-finite quantile/);
+  });
+});
+
 describe('Chronos3Forecaster dispose', () => {
   it('releases once, is idempotent and blocks later forecasts', async () => {
     const release = vi.fn(async () => {});

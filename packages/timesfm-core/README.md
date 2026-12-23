@@ -217,9 +217,12 @@ const next = combineQuantileForecasts([componentA, componentB], weights.weights)
 weights.update([wqlA, wqlB]); // uses only past observations
 ```
 
-On the shipped GIFT-Eval subset (940 windows, 21 configs) equal-weight blending
-lowers WQL from 0.3296 (TimesFM 2.5) / 0.3251 (Chronos-2) to **0.3219** and
-normalized MASE from 0.6766 / 0.6631 to **0.6587**; see
+On the shipped GIFT-Eval subset (940 windows, 21 configs; official config-level
+WQL and macro-over-config aggregation) equal-weight TimesFM 2.5 + Chronos-2
+blending reaches macro WQL **0.1822** (vs 0.1913 TimesFM, 0.1799 Chronos-2)
+and normalized MASE **0.6580** (vs 0.6765 / 0.6621); Chronos-2 + Chronos-3
+Tiny (cross-learning) reaches **0.6484** and Chronos-3 Small with
+cross-learning alone reaches **0.6153** (WQL **0.1725**); see
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md).
 
 ## Benchmark Protocol Adapters

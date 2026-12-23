@@ -574,8 +574,10 @@ non-negativity clipping and integer snapping are on by default (matching the
 official pipeline) and can be disabled through `Chronos3Options`; trend
 differencing is available via `trendDifferencing` (default `false`, matching
 official `predict()`; enable per call for daily or coarser data). The exported
-graph does not include text steering, cross-series groups, aggregation heads or
-future covariates. TimesFM-3 is intentionally unsupported for license reasons.
+graph takes dynamic batches and a `group_ids` input; pass `crossLearning: true`
+to forecast a rolling-window group jointly (the official GIFT-Eval protocol).
+Text steering, aggregation heads and future covariates are not exported.
+TimesFM-3 is intentionally unsupported for license reasons.
 
 The CLI exposes the same backend for CSV forecasting:
 
@@ -798,7 +800,7 @@ console.log(summary.wql, comparison.wqlRatio, seasonalityFromFreq(window.frequen
   forecasts must be finite.
 - **Paired comparison**: `compareGiftEvalScores` pairs windows by position and
   reports geometric-mean ratios plus win/tie/loss counts for WQL and MAE.
-- **Benchmark CLI**: `pnpm benchmark:gift-eval -- --data <subset.jsonl> --timesfm-model <onnx> --chronos-model <onnx>` runs the deterministic subset created by `python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>` (21 short-term configs, 940 windows) and writes `docs/benchmark/gift-eval-head-to-head.{json,md}`. See `docs/benchmark/GIFT-EVAL.md` for the protocol, measured results and the gap to the public leaderboard.
+- **Benchmark CLI**: `pnpm benchmark:gift-eval --data <subset.jsonl> --timesfm-model <onnx> --chronos-model <onnx>` runs the deterministic subset created by `python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>` (21 short-term configs, 940 windows) and writes `docs/benchmark/gift-eval-head-to-head.{json,md}`. See `docs/benchmark/GIFT-EVAL.md` for the protocol, measured results and the gap to the public leaderboard.
 
 ### 3.12 Forecast Ensembling
 
@@ -831,7 +833,7 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 
 - `combineQuantileForecasts` blends the point path and all nine quantile paths with normalized weights; non-finite values are handled position-by-position with finite-weight renormalization.
 - `AdaptiveEnsemble` implements the Hedge update `w_i <- w_i * exp(-eta * loss_i)` with an optional `minWeight` floor (`0 <= minWeight < 1/count`), initial weights and `reset()`.
-- On the 940-window GIFT-Eval subset with Chronos-3's official `predict_df` pipeline (including trend differencing for daily or coarser data), Chronos-3 Tiny alone reaches WQL **0.2819** and normalized MASE 0.6605 versus 0.3296 / 0.6766 (TimesFM 2.5) and 0.3251 / 0.6631 (Chronos-2); larger Apache-2.0 checkpoints improve this to WQL 0.2815 / normMASE 0.6451 / MAE 155.06 (Mini) and **0.2732** / **0.6423** / MAE 157.54 (Small, MASE 3.064). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.3219 / normMASE 0.6587; Chronos-2 + Chronos-3 Tiny reaches normMASE **0.6530** (pooled WQL 0.3007), and with Small reaches **0.6443** / 0.2966; TimesFM 2.5 + Chronos-3 Mini gives the best pooled MAE **152.68**. Full sweeps, trend ablation, size scaling and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
+- On the 940-window GIFT-Eval subset with Chronos-3's official `predict_df` pipeline (including trend differencing for daily or coarser data and cross-learning group attention) and the official per-config WQL / macro-over-config aggregation, Chronos-3 Tiny reaches MAE **146.70**, WQL **0.1798** and normalized MASE **0.6520** versus 0.1913 / 0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); independent Tiny scores 151.26 / 0.1825 / 0.6603. Larger Apache-2.0 checkpoints improve the independent protocol to WQL 0.1775 / normMASE 0.6451 / MAE 149.60 (Mini) and 0.1747 / 0.6422 / 151.51 (Small, MASE 3.051); with cross-learning Small reaches **0.1725** / **0.6153** / **142.70** (MASE 2.933), the best CPU result. Small with its native 32768 context (independent) reaches normMASE **0.6407** / MAE 149.38. Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.1822 / normMASE 0.6580; Chronos-2 + Chronos-3 Tiny (cross) reaches normMASE **0.6484** (WQL 0.1776); Small + Mini (independent) reaches 0.6413 / WQL 0.1758; TimesFM 2.5 + Chronos-3 Mini gives the best independent macro MAE **147.42**. Full sweeps, trend/cross-learning/native-context ablations, size scaling and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
 
 ---
 

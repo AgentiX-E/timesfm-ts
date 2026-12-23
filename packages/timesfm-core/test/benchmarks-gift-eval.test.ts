@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  averageGiftEvalSummaries,
   compareGiftEvalScores,
   geometricMean,
   giftEvalBaselineForecast,
@@ -41,6 +42,7 @@ describe('scoreGiftEvalWindow', () => {
     // Sum over the horizon per level = 2 + 16l; averaged over q10..q90 the
     // mean is 10; normalization uses sum|y| = 30 => WQL = 10/30.
     expect(scores.wql).toBeCloseTo(1 / 3, 12);
+    expect(scores.absTargetSum).toBe(30);
     expect(scores.coverage80).toBe(0);
   });
 
@@ -72,6 +74,7 @@ describe('scoreGiftEvalWindow', () => {
     expect(Number.isNaN(scores.mase)).toBe(true);
     expect(Number.isNaN(scores.wql)).toBe(true);
     expect(Number.isNaN(scores.coverage80)).toBe(true);
+    expect(scores.absTargetSum).toBe(0);
   });
 
   it('derives the MASE seasonality from the window frequency when not overridden', () => {
@@ -150,10 +153,26 @@ describe('scoreGiftEvalWindow', () => {
 });
 
 describe('summarizeGiftEval', () => {
-  it('averages finite values and skips windows with no evaluated points', () => {
+  it('aggregates window scores with abs-target-weighted WQL', () => {
     const rows: GiftEvalWindowScores[] = [
-      { mae: 1, rmse: 2, mase: 0.5, wql: 0.2, coverage80: 0.8, evaluated: 2 },
-      { mae: 3, rmse: Number.NaN, mase: Number.NaN, wql: 0.4, coverage80: 1, evaluated: 2 },
+      {
+        mae: 1,
+        rmse: 2,
+        mase: 0.5,
+        wql: 0.2,
+        coverage80: 0.8,
+        evaluated: 2,
+        absTargetSum: 1,
+      },
+      {
+        mae: 3,
+        rmse: Number.NaN,
+        mase: Number.NaN,
+        wql: 0.4,
+        coverage80: 1,
+        evaluated: 2,
+        absTargetSum: 3,
+      },
       {
         mae: Number.NaN,
         rmse: Number.NaN,
@@ -161,6 +180,7 @@ describe('summarizeGiftEval', () => {
         wql: Number.NaN,
         coverage80: Number.NaN,
         evaluated: 0,
+        absTargetSum: 0,
       },
     ];
     const summary = summarizeGiftEval(rows);
@@ -168,8 +188,36 @@ describe('summarizeGiftEval', () => {
     expect(summary.mae).toBe(2);
     expect(summary.rmse).toBe(2);
     expect(summary.mase).toBe(0.5);
-    expect(summary.wql).toBeCloseTo(0.3, 12);
+    // GluonTS MeanWeightedSumQuantileLoss: total loss / total |y|.
+    expect(summary.wql).toBeCloseTo((0.2 * 1 + 0.4 * 3) / 4, 12);
     expect(summary.coverage80).toBeCloseTo(0.9, 12);
+  });
+
+  it('returns NaN WQL when no window has a positive target scale', () => {
+    const summary = summarizeGiftEval([
+      {
+        mae: 1,
+        rmse: 1,
+        mase: 1,
+        wql: Number.NaN,
+        coverage80: 0,
+        evaluated: 2,
+        absTargetSum: 0,
+      },
+    ]);
+    expect(Number.isNaN(summary.wql)).toBe(true);
+    const withNonFiniteScale = summarizeGiftEval([
+      {
+        mae: 1,
+        rmse: 1,
+        mase: 1,
+        wql: 0.5,
+        coverage80: 0,
+        evaluated: 2,
+        absTargetSum: Number.NaN,
+      },
+    ]);
+    expect(Number.isNaN(withNonFiniteScale.wql)).toBe(true);
   });
 
   it('returns NaN metrics when no scores are available', () => {
@@ -182,6 +230,47 @@ describe('summarizeGiftEval', () => {
     expect(() => summarizeGiftEval(undefined as unknown as GiftEvalWindowScores[])).toThrow(
       /must be an array/,
     );
+  });
+});
+
+describe('averageGiftEvalSummaries', () => {
+  it('macro-averages per-config summaries with equal config weight', () => {
+    const summary = averageGiftEvalSummaries([
+      { windows: 50, mae: 10, rmse: 20, mase: 2, wql: 0.2, coverage80: 0.9 },
+      { windows: 2, mae: 30, rmse: 40, mase: 4, wql: 0.5, coverage80: 0.7 },
+      {
+        windows: 0,
+        mae: Number.NaN,
+        rmse: Number.NaN,
+        mase: Number.NaN,
+        wql: Number.NaN,
+        coverage80: Number.NaN,
+      },
+    ]);
+    expect(summary.windows).toBe(52);
+    expect(summary.mae).toBe(20);
+    expect(summary.rmse).toBe(30);
+    expect(summary.mase).toBe(3);
+    expect(summary.wql).toBeCloseTo(0.35, 12);
+    expect(summary.coverage80).toBeCloseTo(0.8, 12);
+    const withNonFiniteWindowCount = averageGiftEvalSummaries([
+      { windows: Number.NaN, mae: 1, rmse: 1, mase: 1, wql: 1, coverage80: 1 },
+      { windows: 3, mae: 3, rmse: 3, mase: 3, wql: 3, coverage80: 1 },
+    ]);
+    expect(withNonFiniteWindowCount.windows).toBe(3);
+    expect(withNonFiniteWindowCount.mae).toBe(2);
+  });
+
+  it('returns NaN metrics for an empty list and rejects non-arrays', () => {
+    const empty = averageGiftEvalSummaries([]);
+    expect(empty.windows).toBe(0);
+    expect(Number.isNaN(empty.mae)).toBe(true);
+    expect(Number.isNaN(empty.wql)).toBe(true);
+    expect(() =>
+      averageGiftEvalSummaries(
+        undefined as unknown as Parameters<typeof averageGiftEvalSummaries>[0],
+      ),
+    ).toThrow(/must be an array/);
   });
 });
 
@@ -202,6 +291,7 @@ describe('compareGiftEvalScores', () => {
     wql,
     coverage80: 0.5,
     evaluated: 1,
+    absTargetSum: 1,
   });
 
   it('computes pairwise ratios, win rates and tie/loss counts', () => {
@@ -346,6 +436,8 @@ describe('truncateGiftEvalContext', () => {
     expect(out).toBeInstanceOf(Float32Array);
     expect(Array.from(out)).toEqual([3, Number.NaN, 5]);
     expect(Array.from(truncateGiftEvalContext([1, 2], 10))).toEqual([1, 2]);
+    const withMissing = [1, null, 3] as unknown as number[];
+    expect(Array.from(truncateGiftEvalContext(withMissing, 3))).toEqual([1, Number.NaN, 3]);
     expect(truncateGiftEvalContext([], 4)).toHaveLength(0);
   });
 

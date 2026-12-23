@@ -72,6 +72,12 @@ export interface GiftEvalWindowScores {
   coverage80: number;
   /** Number of finite future observations the scores were computed on. */
   evaluated: number;
+  /**
+   * Sum of |y| over the evaluated future positions. Config-level WQL is the
+   * abs-target-weighted average of window WQL values, matching GluonTS
+   * `MeanWeightedSumQuantileLoss` (total loss / total |y|).
+   */
+  absTargetSum: number;
 }
 
 /** Aggregated scores across a set of windows (equal weight per window). */
@@ -169,6 +175,7 @@ export function scoreGiftEvalWindow(
       wql: Number.NaN,
       coverage80: Number.NaN,
       evaluated: 0,
+      absTargetSum: 0,
     };
   }
 
@@ -217,24 +224,64 @@ export function scoreGiftEvalWindow(
     wql = safeMean(perLevel);
   }
 
-  return { mae, rmse, mase, wql, coverage80, evaluated: count };
+  return { mae, rmse, mase, wql, coverage80, evaluated: count, absTargetSum };
 }
 
 /**
- * Aggregate window scores with equal weight per window (finite values only).
+ * Aggregate window scores of one dataset configuration.
+ *
+ * MAE, RMSE, MASE and coverage are means over windows; WQL is the ratio of
+ * total weighted quantile loss to total |y| (i.e. an `absTargetSum`-weighted
+ * average of window WQL), which reproduces the GluonTS
+ * `MeanWeightedSumQuantileLoss` statistic used by the GIFT-Eval leaderboard.
  */
 export function summarizeGiftEval(scores: readonly GiftEvalWindowScores[]): GiftEvalSummary {
   if (!Array.isArray(scores)) {
     throw new ConfigValidationError('scores must be an array of window score objects.');
   }
   const contributing = scores.filter((s) => s.evaluated > 0);
+  let wqlNumerator = 0;
+  let wqlDenominator = 0;
+  for (const score of scores) {
+    if (
+      Number.isFinite(score.wql) &&
+      Number.isFinite(score.absTargetSum) &&
+      score.absTargetSum > 0
+    ) {
+      wqlNumerator += score.wql * score.absTargetSum;
+      wqlDenominator += score.absTargetSum;
+    }
+  }
   return {
     windows: contributing.length,
     mae: safeMean(scores.map((s) => s.mae)),
     rmse: safeMean(scores.map((s) => s.rmse)),
     mase: safeMean(scores.map((s) => s.mase)),
-    wql: safeMean(scores.map((s) => s.wql)),
+    wql: wqlDenominator > 0 ? wqlNumerator / wqlDenominator : Number.NaN,
     coverage80: safeMean(scores.map((s) => s.coverage80)),
+  };
+}
+
+/**
+ * Macro-average per-configuration summaries with equal weight per
+ * configuration, matching the GIFT-Eval leaderboard aggregation across
+ * dataset configurations (windows are summed for reporting only).
+ */
+export function averageGiftEvalSummaries(summaries: readonly GiftEvalSummary[]): GiftEvalSummary {
+  if (!Array.isArray(summaries)) {
+    throw new ConfigValidationError('summaries must be an array of summary objects.');
+  }
+  let windows = 0;
+  for (const summary of summaries) {
+    if (Number.isFinite(summary.windows)) windows += summary.windows;
+  }
+  return {
+    windows,
+    mae: safeMean(summaries.map((s) => s.mae)),
+    rmse: safeMean(summaries.map((s) => s.rmse)),
+    mase: safeMean(summaries.map((s) => s.mase)),
+    wql: safeMean(summaries.map((s) => s.wql)),
+    coverage80: safeMean(summaries.map((s) => s.coverage80)),
   };
 }
 
@@ -383,6 +430,11 @@ export function truncateGiftEvalContext(
   if (!Array.isArray(history) || history.length === 0) return new Float32Array(0);
   const start = Math.max(0, history.length - maxContext);
   const out = new Float32Array(history.length - start);
-  for (let i = start; i < history.length; i++) out[i - start] = history[i]!;
+  for (let i = start; i < history.length; i++) {
+    // JSON rows use null for missing observations; keep them missing (NaN),
+    // never zero, so the model sees the same gaps as GIFT-Eval.
+    const value = history[i];
+    out[i - start] = typeof value === 'number' ? value : Number.NaN;
+  }
   return out;
 }

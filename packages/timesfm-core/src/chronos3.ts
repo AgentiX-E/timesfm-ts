@@ -3,16 +3,28 @@
  *
  * Model contract (local fp32 ONNX export of `amazon/chronos-3-*`,
  * Apache-2.0 weights, produced by `scripts/export-chronos3-onnx.py`):
- *   inputs:  context [1, T] float32 (T a multiple of the input patch size,
- *            NaN where missing), future_covariates [1, H] float32
- *            (H a multiple of the output patch size, NaN = unknown)
- *   output:  quantile_preds [1, 103, H] float32
+ *   inputs:  context [B, T] float32 (T a multiple of the input patch size,
+ *            NaN where missing), future_covariates [B, H] float32
+ *            (H a multiple of the output patch size, NaN = unknown),
+ *            group_ids [B] int64 (rows with the same id attend across the
+ *            batch in the group-attention layers; distinct ids reproduce
+ *            independent per-row forecasts)
+ *   output:  quantile_preds [B, 103, H] float32
+ *
+ * Legacy two-input exports without `group_ids` remain supported for batch 1
+ * with cross-learning disabled (`Chronos3Forecaster.supportsCrossLearning`
+ * reports whether the loaded graph accepts `group_ids`).
  *
  * The exported graph carries the encoder and the monotone quantile head. The
  * inference-time enhancements of the official pipeline are applied here on top
  * of the graph and can be toggled through {@link Chronos3Options}:
  * negation-symmetric averaging, trend differencing, context upsampling,
  * non-negativity clipping, integer snapping and the all-NaN fallback.
+ * Cross-learning group forecasts (`forecast({ crossLearning: true })`) follow
+ * the official `cross_learning=True` pipeline: rows are left NaN-padded to a
+ * common length, the batch is split into `batchSize` chunks, upsampling is
+ * decided per group, and trend differencing runs only on the trending subset
+ * as an independent group.
  */
 
 import { ConfigValidationError, HorizonExceededError, InferenceError } from './errors.js';
@@ -119,6 +131,20 @@ export interface Chronos3ForecastParams {
    * when a single forecaster serves series of mixed frequencies.
    */
   trendDifferencing?: boolean;
+  /**
+   * Forecast all targets jointly with cross-learning group attention: rows
+   * with the same group id attend to each other's series in every encoder
+   * block (the official GIFT-Eval protocol). Requires a model exported with
+   * the `group_ids` input. `false` (default) forecasts each target on its own.
+   * Callers must keep rolling windows of the same series out of one batch;
+   * the GIFT-Eval benchmark groups targets by rolling-window index.
+   */
+  crossLearning?: boolean;
+  /**
+   * Maximum number of targets per cross-learning batch. Default 128, matching
+   * the official GIFT-Eval evaluation batch size.
+   */
+  batchSize?: number;
 }
 
 /** Chronos-3 forecast output, compatible with TimesFM `ForecastOutput`. */
@@ -183,6 +209,32 @@ function hasObservedValues(series: Float32Array): boolean {
     if (Number.isFinite(series[i]!)) return true;
   }
   return false;
+}
+
+/** Steps from the first observed value to the end (0 for all-NaN series). */
+function observedSpan(series: Float32Array): number {
+  for (let i = 0; i < series.length; i++) {
+    if (Number.isFinite(series[i]!)) return series.length - i;
+  }
+  return 0;
+}
+
+/** Left-pad every row with NaN to a common length, right-aligned. */
+function leftPadRows(rows: readonly Float32Array[], length: number): Float32Array {
+  const out = new Float32Array(rows.length * length);
+  out.fill(Number.NaN);
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r]!;
+    out.set(row, r * length + (length - row.length));
+  }
+  return out;
+}
+
+/** Negate a series, preserving NaN. */
+function negateSeries(series: Float32Array): Float32Array {
+  const out = new Float32Array(series.length);
+  for (let i = 0; i < series.length; i++) out[i] = -series[i]!;
+  return out;
 }
 
 function allObservedNonNegative(series: Float32Array): boolean {
@@ -340,6 +392,7 @@ export class Chronos3Forecaster {
   private readonly clipNonnegative: boolean;
   private readonly snapIntegers: boolean;
   private readonly nativeLevels: number[];
+  private readonly supportsGroups: boolean;
   private disposed = false;
 
   constructor(session: OnnxSessionLike, options: Chronos3Options = {}) {
@@ -382,7 +435,13 @@ export class Chronos3Forecaster {
     this.clipNonnegative = options.clipNonnegative ?? true;
     this.snapIntegers = options.snapIntegers ?? true;
     this.nativeLevels = [...CHRONOS3_NATIVE_QUANTILE_LEVELS];
+    this.supportsGroups = session.inputNames.includes('group_ids');
     this.session = session;
+  }
+
+  /** Whether the loaded ONNX graph accepts `group_ids` and supports cross-learning. */
+  get supportsCrossLearning(): boolean {
+    return this.supportsGroups;
   }
 
   /** Forecast each target series independently. */
@@ -410,11 +469,22 @@ export class Chronos3Forecaster {
       }
     }
     const trendDifferencing = params.trendDifferencing ?? this.trendDifferencing;
+    const crossLearning = params.crossLearning ?? false;
+    const batchSize = params.batchSize ?? 128;
+    if (crossLearning) {
+      if (!this.supportsGroups) {
+        throw new ConfigValidationError(
+          'crossLearning requires a Chronos-3 ONNX model exported with the "group_ids" input.',
+        );
+      }
+      if (!Number.isInteger(batchSize) || batchSize < 1) {
+        throw new ConfigValidationError(`batchSize must be a positive integer, got ${batchSize}.`);
+      }
+    }
     const nativeQuantiles: Float32Array[][] = [];
     const pointForecast: Float32Array[] = [];
     const quantileForecast: Float32Array[][] = [];
-    for (const target of params.targets) {
-      const native = await this.forecastTarget(target, horizon, trendDifferencing);
+    const record = (native: Float32Array[]): void => {
       // Exact monotonicity across native levels (the graph already builds
       // non-crossing quantiles; this removes float rounding crossings).
       for (let q = 1; q < native.length; q++) {
@@ -443,6 +513,18 @@ export class Chronos3Forecaster {
         mean[h] = integral / totalWidth;
       }
       quantileForecast.push([mean, ...standard]);
+    };
+    if (crossLearning) {
+      for (let start = 0; start < params.targets.length; start += batchSize) {
+        const chunk = params.targets.slice(start, start + batchSize);
+        const batch = await this.forecastGroup(chunk, horizon, trendDifferencing);
+        for (const native of batch) record(native);
+      }
+    } else {
+      for (const target of params.targets) {
+        const native = await this.forecastTarget(target, horizon, trendDifferencing);
+        record(native);
+      }
     }
     return {
       pointForecast,
@@ -498,6 +580,158 @@ export class Chronos3Forecaster {
       }
     }
     return prediction;
+  }
+
+  /** Cross-learning forecast of a batch: all rows form one group. */
+  private async forecastGroup(
+    rawTargets: readonly Float32Array[],
+    horizon: number,
+    trendDifferencing: boolean,
+  ): Promise<Float32Array[][]> {
+    const histories = rawTargets.map((raw) => {
+      const keep = Math.min(raw.length, this.maxContext);
+      return raw.subarray(raw.length - keep);
+    });
+    const hasObserved = histories.map(hasObservedValues);
+    if (!hasObserved.some(Boolean)) {
+      return histories.map(() => this.zeroQuantiles(horizon));
+    }
+    const plan = this.groupUpsamplingPlan(histories, horizon);
+    const prediction = await this.predictGroupCore(histories, horizon, plan);
+    if (trendDifferencing) {
+      const trendingIndices: number[] = [];
+      for (let r = 0; r < histories.length; r++) {
+        const history = histories[r]!;
+        const last = history[history.length - 1]!;
+        if (Number.isFinite(last) && this.isTrending(history)) trendingIndices.push(r);
+      }
+      if (trendingIndices.length > 0) {
+        // The official pipeline runs the differenced pass on the trending rows
+        // only, as their own cross-learning group, with the upsampling flags
+        // decided on the original batch.
+        const differenced = trendingIndices.map((r) => difference(histories[r]!));
+        const differencedPrediction = await this.predictGroupCore(differenced, horizon, plan);
+        for (let j = 0; j < trendingIndices.length; j++) {
+          const r = trendingIndices[j]!;
+          const history = histories[r]!;
+          const start = history[history.length - 1]!;
+          const cumulated = cumulate(differencedPrediction[j]!, start, horizon);
+          const base = prediction[r]!;
+          for (let q = 0; q < base.length; q++) {
+            for (let h = 0; h < horizon; h++) {
+              base[q]![h] = (base[q]![h]! + cumulated[q]![h]!) / 2;
+            }
+          }
+        }
+      }
+    }
+    for (let r = 0; r < histories.length; r++) {
+      if (!hasObserved[r]) {
+        prediction[r] = this.zeroQuantiles(horizon);
+        continue;
+      }
+      const history = histories[r]!;
+      if (this.clipNonnegative && allObservedNonNegative(history)) {
+        for (const row of prediction[r]!) {
+          for (let h = 0; h < horizon; h++) {
+            if (row[h]! < 0) row[h] = 0;
+          }
+        }
+      }
+      if (this.snapIntegers && allObservedIntegers(history)) {
+        for (const row of prediction[r]!) {
+          for (let h = 0; h < horizon; h++) {
+            row[h] = roundHalfToEven(row[h]!);
+          }
+        }
+      }
+    }
+    return prediction;
+  }
+
+  /**
+   * Upsampling plan of a cross-learning group: the official pipeline decides
+   * upsampling per group from the longest observed history in the group.
+   */
+  private groupUpsamplingPlan(
+    histories: readonly Float32Array[],
+    horizon: number,
+  ): { factor: number; keep: number } {
+    const factor = this.upsamplingFactor;
+    const maxHorizonDirect =
+      Math.min(this.maxOutputPatches, CHRONOS3_DEFAULT_MAX_OUTPUT_PATCHES) * this.outputPatchSize;
+    let maxSpan = 0;
+    for (const history of histories) maxSpan = Math.max(maxSpan, observedSpan(history));
+    const keep = Math.min(
+      this.upsamplingMaxHistory,
+      Math.floor(CHRONOS3_MODEL_CONTEXT_LENGTH / factor),
+    );
+    const eligible =
+      this.contextUpsampling && factor * horizon <= maxHorizonDirect && maxSpan <= keep;
+    return eligible ? { factor, keep } : { factor: 1, keep: 0 };
+  }
+
+  /** One cross-learning pass with negation-symmetric averaging. */
+  private async predictGroupCore(
+    histories: readonly Float32Array[],
+    horizon: number,
+    plan: { factor: number; keep: number },
+  ): Promise<Float32Array[][]> {
+    const base = await this.runGroupPass(histories, horizon, plan);
+    const floored = histories.map(flooredAtZero);
+    if (!this.symmetricAveraging || floored.every(Boolean)) return base;
+    const negated = histories.map(negateSeries);
+    const mirrored = await this.runGroupPass(negated, horizon, plan);
+    const count = base[0]!.length;
+    for (let r = 0; r < base.length; r++) {
+      if (floored[r]) continue;
+      const current = base[r]!;
+      const mirror = mirrored[r]!;
+      for (let q = 0; q < count; q++) {
+        const flipped = mirror[count - 1 - q]!;
+        for (let h = 0; h < horizon; h++) {
+          current[q]![h] = (current[q]![h]! - flipped[h]!) / 2;
+        }
+      }
+    }
+    return base;
+  }
+
+  /** Run the graph on the group, upsampling the whole group when eligible. */
+  private async runGroupPass(
+    histories: readonly Float32Array[],
+    horizon: number,
+    plan: { factor: number; keep: number },
+  ): Promise<Float32Array[][]> {
+    const factor = plan.factor;
+    let prepared: Float32Array[];
+    let batchHorizon = horizon;
+    if (factor > 1) {
+      prepared = histories.map((history) => {
+        const slice =
+          history.length > plan.keep ? history.subarray(history.length - plan.keep) : history;
+        return repeatInterleave(slice, factor);
+      });
+      batchHorizon = horizon * factor;
+    } else {
+      prepared = histories.map((history) => history);
+    }
+    const groupIds = new BigInt64Array(histories.length);
+    const predictions = await this.predictBatchPadded(prepared, batchHorizon, groupIds);
+    if (factor === 1) return predictions;
+    return predictions.map((rows) => {
+      const averaged: Float32Array[] = [];
+      for (const row of rows) {
+        const out = new Float32Array(horizon);
+        for (let h = 0; h < horizon; h++) {
+          let sum = 0;
+          for (let r = 0; r < factor; r++) sum += row[h * factor + r]!;
+          out[h] = sum / factor;
+        }
+        averaged.push(out);
+      }
+      return averaged;
+    });
   }
 
   private zeroQuantiles(horizon: number): Float32Array[] {
@@ -576,26 +810,68 @@ export class Chronos3Forecaster {
     const future = new Float32Array(paddedHorizon);
     future.fill(Number.NaN);
     const feeds: Record<string, OnnxTensorLike> = {
+      context: { type: 'float32', data: paddedContext, dims: [1, paddedContext.length] },
+      future_covariates: { type: 'float32', data: future, dims: [1, paddedHorizon] },
+    };
+    if (this.supportsGroups) {
+      feeds['group_ids'] = { type: 'int64', data: new BigInt64Array(1), dims: [1] };
+    }
+    const rows = await this.parseQuantileOutput(await this.runSession(feeds), 1, horizon);
+    return rows[0]!;
+  }
+
+  /**
+   * One batched graph call: rows are left-padded with NaN to the longest
+   * history and share the horizon; `groupIds` selects cross-learning groups.
+   */
+  private async predictBatchPadded(
+    histories: readonly Float32Array[],
+    horizon: number,
+    groupIds: BigInt64Array,
+  ): Promise<Float32Array[][]> {
+    const patch = this.outputPatchSize;
+    let maxLength = 0;
+    for (const history of histories) maxLength = Math.max(maxLength, history.length);
+    const paddedLength = Math.ceil(maxLength / patch) * patch;
+    const paddedHorizon = Math.ceil(horizon / patch) * patch;
+    const contextData = leftPadRows(histories, paddedLength);
+    const futureData = new Float32Array(histories.length * paddedHorizon);
+    futureData.fill(Number.NaN);
+    const feeds: Record<string, OnnxTensorLike> = {
       context: {
         type: 'float32',
-        data: paddedContext,
-        dims: [1, paddedContext.length],
+        data: contextData,
+        dims: [histories.length, paddedLength],
       },
       future_covariates: {
         type: 'float32',
-        data: future,
-        dims: [1, paddedHorizon],
+        data: futureData,
+        dims: [histories.length, paddedHorizon],
       },
+      group_ids: { type: 'int64', data: groupIds, dims: [histories.length] },
     };
-    let outputs: Record<string, OnnxTensorLike>;
+    return this.parseQuantileOutput(await this.runSession(feeds), histories.length, horizon);
+  }
+
+  private async runSession(
+    feeds: Record<string, OnnxTensorLike>,
+  ): Promise<Record<string, OnnxTensorLike>> {
     try {
-      outputs = await this.session.run(feeds);
+      return await this.session.run(feeds);
     } catch (error) {
       if (error instanceof Error) {
         throw new InferenceError(`Chronos-3 inference failed: ${error.message}`, error);
       }
       throw new InferenceError(`Chronos-3 inference failed: ${String(error)}`);
     }
+  }
+
+  /** Decode `[batch, 103, >= horizon]` predictions into per-row native quantiles. */
+  private parseQuantileOutput(
+    outputs: Record<string, OnnxTensorLike>,
+    batchSize: number,
+    horizon: number,
+  ): Float32Array[][] {
     const outputKey = this.session.outputNames.includes('quantile_preds')
       ? 'quantile_preds'
       : this.session.outputNames[0]!;
@@ -608,26 +884,36 @@ export class Chronos3Forecaster {
     }
     const nativeCount = this.nativeLevels.length;
     const dims = output.dims;
-    if (dims.length !== 3 || dims[0] !== 1 || dims[1] !== nativeCount || dims[2]! < horizon) {
+    if (
+      dims.length !== 3 ||
+      dims[0] !== batchSize ||
+      dims[1] !== nativeCount ||
+      dims[2]! < horizon
+    ) {
       throw new InferenceError(
-        `Chronos-3 output shape [${dims.join(', ')}] does not match expected [1, ${nativeCount}, >= ${horizon}].`,
+        `Chronos-3 output shape [${dims.join(', ')}] does not match expected [${batchSize}, ${nativeCount}, >= ${horizon}].`,
       );
     }
     const data = output.data;
-    const results: Float32Array[] = [];
-    for (let q = 0; q < nativeCount; q++) {
-      const row = new Float32Array(horizon);
-      const base = q * dims[2]!;
-      for (let h = 0; h < horizon; h++) {
-        const value = data[base + h]!;
-        if (!Number.isFinite(value)) {
-          throw new InferenceError(
-            `Chronos-3 produced a non-finite quantile at level ${this.nativeLevels[q]}, step ${h}.`,
-          );
+    const stepsPerRow = dims[1]! * dims[2]!;
+    const results: Float32Array[][] = [];
+    for (let r = 0; r < batchSize; r++) {
+      const rowResults: Float32Array[] = [];
+      for (let q = 0; q < nativeCount; q++) {
+        const row = new Float32Array(horizon);
+        const base = r * stepsPerRow + q * dims[2]!;
+        for (let h = 0; h < horizon; h++) {
+          const value = data[base + h]!;
+          if (!Number.isFinite(value)) {
+            throw new InferenceError(
+              `Chronos-3 produced a non-finite quantile at level ${this.nativeLevels[q]}, step ${h}.`,
+            );
+          }
+          row[h] = value;
         }
-        row[h] = value;
+        rowResults.push(row);
       }
-      results.push(row);
+      results.push(rowResults);
     }
     return results;
   }

@@ -34,7 +34,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Covariate support** — dynamic/static numerical & categorical exogenous variables (XReg, Ridge + OneHot)
 - **Hierarchical reconciliation** — bottom-up, OLS, WLS and MinT coherent forecasts
 - **Joint multivariate forecasting** — residual copula/VAR dependence layer over TimesFM marginals (deterministic joint samples, aggregate quantiles, event probabilities) and a native Chronos-2 ONNX backend with joint attention and known-future covariates (with a verified model downloader and CI cache)
-- **Forecast ensembling** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization) and `AdaptiveEnsemble` (online Hedge weights with optional floor) for blending probabilistic backends; equal-weight TimesFM 2.5 + Chronos-2 blending improves GIFT-Eval subset WQL 0.3251 → **0.3219** and normalized MASE 0.6631 → **0.6587**
+- **Forecast ensembling** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization) and `AdaptiveEnsemble` (online Hedge weights with optional floor) for blending probabilistic backends; equal-weight TimesFM 2.5 + Chronos-2 blending reaches GIFT-Eval subset WQL **0.1822** (vs 0.1913 TimesFM / 0.1799 Chronos-2) and improves normalized MASE 0.6765 → **0.6580**, while Chronos-2 + Chronos-3 Tiny (cross-learning) reaches normMASE **0.6484**; Chronos-3 Small with cross-learning is the strongest CPU checkpoint (normMASE **0.6153**, WQL **0.1725**)
 - **Benchmark protocol adapters** — fev-bench, GIFT-Eval and ProbTS loaders, metrics, joint scoring rules and bootstrap suite evaluation
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
@@ -218,7 +218,7 @@ await forecaster.dispose();
 ```
 
 Chronos-3 (`amazon/chronos-3-tiny`, 25M, Apache-2.0) is exported locally to a
-fp32 dynamic ONNX graph (univariate path) with:
+fp32 dynamic ONNX graph (univariate path, dynamic batch) with:
 
 ```bash
 pnpm export:chronos3
@@ -227,15 +227,20 @@ pnpm export:chronos3
 
 The exporter requires `pip install "chronos-forecasting==3.0.0" torch numpy`
 and patches only export-hostile constructs (nanmean/arcsinh/unfold/boolean
-where/decoding cummax). `Chronos3Forecaster` applies the official pipeline's
-inference-time enhancements on top of the graph: negation-symmetric averaging,
-4× context upsampling for histories ≤1024 steps, optional trend differencing
-(auto-enabled for daily or coarser data in the benchmark, matching official
-`predict_df`), non-negativity clipping and integer snapping; each can be
-disabled via `Chronos3Options`. Text steering,
-cross-series groups, aggregation heads and future covariates are outside the
-exported graph's contract. The graph is not bundled with npm packages; the
-same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes.
+where/decoding cummax). The graph takes `context [B,T]`, `future_covariates
+[B,H]` and `group_ids [B]` and returns `quantile_preds [B,103,H]`: distinct
+group ids reproduce independent forecasts, identical ids enable cross-learning
+group attention across series. `Chronos3Forecaster` applies the official
+pipeline's inference-time enhancements on top of the graph: negation-symmetric
+averaging, 4× context upsampling for histories ≤1024 steps, optional trend
+differencing (auto-enabled for daily or coarser data in the benchmark, matching
+official `predict_df`), non-negativity clipping and integer snapping; each can
+be disabled via `Chronos3Options`. Pass `crossLearning: true` with
+`targets` grouped by rolling-window index (batch size 128) to reproduce the
+official GIFT-Eval protocol. Text steering, aggregation heads and future
+covariates are outside the exported graph's contract. The graph is not bundled
+with npm packages; the same exporter accepts other Apache-2.0 Chronos-3
+checkpoint sizes.
 
 The same forecasters run in the browser through `@agentix-e/timesfm-web`,
 which wires the engine-agnostic core implementations to `onnxruntime-web`:
@@ -258,10 +263,15 @@ const chronos2 = await createChronos2Forecaster(
 ```
 
 On the
-940-window GIFT-Eval subset with the official `predict_df` pipeline, Mini (46M)
-reaches WQL 0.2815 / normMASE 0.6451 / MAE 155.06 and Small (156M) reaches
-WQL **0.2732** / MASE **3.064** / normMASE **0.6423** (Tiny: 0.2819 / 0.6605 /
-156.07); see [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
+940-window GIFT-Eval subset with the official `predict_df` pipeline,
+cross-learning group attention and official config-level WQL /
+macro-over-config aggregation, Tiny (25M, cross-learning) reaches WQL
+**0.1798** / normMASE **0.6520** / MAE 146.70; independent scaling gives Mini
+(46M) WQL 0.1775 / normMASE 0.6451 / MAE 149.60 and Small (156M) WQL 0.1747 /
+MASE 3.051 / normMASE 0.6422; Small with cross-learning reaches WQL
+**0.1725** / MASE **2.933** / normMASE **0.6153** / MAE 142.70 (native-context
+Small independent: normMASE 0.6407 / MAE 149.38); see
+[`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
 
 ## Additional Capabilities (in `@agentix-e/timesfm-core`)
 
@@ -364,36 +374,41 @@ Episodes count the evaluated windows for the `--max-series 10` default (10 serie
 `pnpm benchmark:gift-eval` runs all three shipped ONNX backends on identical
 real `Salesforce/GiftEvalParquet` windows (21 short-term configs across all
 seven GIFT-Eval domains, 940 windows) with the leaderboard metric definitions
-(GluonTS seasonality, MASE, |y|-normalized WQL, 80% coverage) and paired
-comparisons. Full methodology and tables:
+(GluonTS seasonality, MASE, per-config GluonTS `MeanWeightedSumQuantileLoss`
+WQL macro-averaged over configs, 80% coverage) and paired comparisons. Full methodology and tables:
 [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md) and
 [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md).
 
 | Model                       | Windows |  MASE |    WQL | 80% coverage | normMASE (geo) |
 | --------------------------- | ------: | ----: | -----: | -----------: | -------------: |
-| TimesFM 2.5                 |     940 | 3.364 | 0.3296 |        0.802 |         0.6766 |
-| Chronos-2                   |     940 | 3.268 | 0.3251 |        0.769 |         0.6631 |
-| Chronos-3 Tiny              |     940 | 3.145 | 0.2819 |        0.854 |         0.6605 |
-| Ensemble equal (TF + Ch2)   |     940 | 3.260 | 0.3219 |        0.787 |         0.6587 |
-| Ensemble equal (TF + Ch3)   |     940 | 3.226 | 0.3017 |        0.832 |         0.6590 |
-| Ensemble equal (Ch2 + Ch3)  |     940 | 3.160 | 0.3007 |        0.814 |         0.6530 |
-| Ensemble equal (TF+Ch2+Ch3) |     940 | 3.199 | 0.3063 |        0.809 |         0.6535 |
-| Seasonal naive              |     940 | 4.402 | 0.5018 |        0.129 |          1.000 |
+| TimesFM 2.5                 |     940 | 3.355 | 0.1913 |        0.803 |         0.6765 |
+| Chronos-2                   |     940 | 3.260 | 0.1799 |        0.770 |         0.6621 |
+| Chronos-3 Tiny (cross)      |     940 | 3.135 | 0.1798 |        0.834 |         0.6520 |
+| Ensemble equal (TF + Ch2)   |     940 | 3.252 | 0.1822 |        0.791 |         0.6580 |
+| Ensemble equal (TF + Ch3)   |     940 | 3.224 | 0.1835 |        0.820 |         0.6540 |
+| Ensemble equal (Ch2 + Ch3)  |     940 | 3.151 | 0.1776 |        0.801 |         0.6484 |
+| Ensemble equal (TF+Ch2+Ch3) |     940 | 3.196 | 0.1802 |        0.802 |         0.6498 |
+| Seasonal naive              |     940 | 4.428 | 0.3344 |        0.116 |          1.000 |
 
-Paired head-to-head: Chronos-3 Tiny beats TimesFM 2.5 on WQL (geometric-mean
-ratio 0.9531, 502 wins / 407 losses) and MAE (0.9413), and beats Chronos-2 on
-MAE (0.9434) with a near-unity paired WQL ratio (0.9825) while lowering pooled
-WQL from 0.3251 to **0.2819** (largest gains on Energy and Nature configs).
-Equal-weight Vincentized ensembles are label-free: Ch2+Ch3 gives the best
-config-averaged normMASE (**0.6530**), TF+Ch3 the best pooled MAE (153.83), but
-no ensemble beats Chronos-3 Tiny's pooled WQL. On the public 97-config
-leaderboard no shipped weight set is SOTA; the report lists the leaders,
-roadmap, and notes that TimesFM-3 is intentionally unsupported for license
-reasons. Chronos-3 official trend differencing (auto for daily or coarser
-frequencies) plus size scaling shows Mini reach WQL 0.2815 / normMASE 0.6451 /
-MAE 155.06 and Small WQL **0.2732** / MASE **3.064** / normMASE **0.6423**;
-Chronos-2 + Small gives the best ensemble normMASE **0.6443** and TimesFM 2.5 +
-Mini the best pooled MAE **152.68**.
+Paired head-to-head: Chronos-3 Tiny with cross-learning beats TimesFM 2.5 on
+WQL (geometric-mean ratio 0.9206, 544 wins / 365 losses) and MAE (0.9217), and
+beats Chronos-2 on WQL (0.9478, 507W/402L) and MAE (0.9219). Equal-weight
+Vincentized ensembles are label-free: with cross-learning Tiny, Ch2+Ch3 gives
+the best config-averaged normMASE (**0.6484**) and macro WQL (**0.1776**),
+TF+Ch3 the best MAE (147.90). Chronos-3 cross-learning group attention
+(dynamic-batch `group_ids`, verified against the official PyTorch pipeline)
+improves independent Tiny from normMASE 0.6603 / WQL 0.1825 / MAE 151.26 to
+**0.6520** / **0.1798** / **146.70**, and independent Small from 0.6422 /
+0.1747 / 151.51 to **0.6153** / **0.1725** / **142.70**. On the public
+97-config leaderboard no shipped weight set is SOTA; the report lists the
+leaders, roadmap, and notes that TimesFM-3 is intentionally unsupported for
+license reasons. Trend differencing plus size scaling shows Mini reaching WQL
+0.1775 / normMASE 0.6451 / MAE 149.60 and Small (independent) WQL 0.1747 /
+MASE 3.051 / normMASE 0.6422; Small cross-learning is the best CPU result
+(normMASE 0.6153, WQL 0.1725), and native-context Small independent reaches
+normMASE 0.6407 / MAE 149.38. Small + Mini gives the best independent
+ensemble normMASE 0.6413 and TimesFM 2.5 + Mini the best independent macro MAE
+147.42.
 
 ## ForecastConfig Reference
 
@@ -653,7 +668,7 @@ pnpm run check:latest
 
 - **Joint multivariate forecasting is a layer/backend, not part of TimesFM 2.5**: the base model forecasts each series independently. Use `forecastJoint` / `calibrateDependence` from `@agentix-e/timesfm-core` (also re-exported by `timesfm-node` and `timesfm-web`) for a residual dependence layer (no extra model download; couples marginals via copula/VAR) or supply an external Chronos-2 ONNX graph to `Chronos2Forecaster` in `@agentix-e/timesfm-node` for native cross-series attention and known-future covariates.
 - **Chronos-2 model weights are not bundled**: `downloadChronos2Model` / `timesfm chronos2 setup` / `pnpm download:chronos2-model` fetch the external graph from the verified GitHub Release asset (`chronos2-latest/chronos-2-onnx.zip`) or the upstream Hugging Face export (`source: 'huggingface'`) with shared streaming SHA-256 + byte verification and sidecar-backed cache reuse.
-- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exporter also supports `-mini` (46M) and `-small` (156M) on CPU, while `-base`/`-large` require a GPU. The exported graph covers the univariate path only (no text steering, cross-series groups, aggregation heads or future covariates).
+- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exporter also supports `-mini` (46M), `-small` (156M) and `-base` (383M, via a low-memory dynamo + external-data path) on CPU, while `-large` is impractical on 8 GB CPU. The exported graph covers the univariate path with optional cross-learning groups (`group_ids`), but not text steering, aggregation heads or future covariates.
 - **TimesFM-3 is intentionally unsupported**: its license restricts redistribution and use in this project; no TimesFM-3 export/loader path or weights are shipped.
 - **Model version**: Currently supports TimesFM 2.5 200M. Support for TimesFM 1.0 / 2.0 and other checkpoint variants is not yet available.
 - **No fine-tuning API**: The model runs in zero-shot mode. On-device fine-tuning or adapter-based adaptation is planned but not yet implemented.

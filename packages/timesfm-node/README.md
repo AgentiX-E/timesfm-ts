@@ -152,10 +152,12 @@ pnpm export:chronos3
 ```
 
 The exporter derives `num_output_patches` from the future-covariate length, so
-one dynamic graph serves every horizon up to 64 patches (1024 steps). It patches
-only export-hostile constructs (nanmean, arcsinh, unfold, boolean `where`, final
-decoding `cummax`); text steering, cross-series groups, aggregation heads and
-future covariates are not exported.
+one dynamic graph serves every horizon up to 64 patches (1024 steps) and any
+batch size (`context [B,T]`, `future_covariates [B,H]`, `group_ids [B]` →
+`quantile_preds [B,103,H]`). It patches only export-hostile constructs
+(nanmean, arcsinh, unfold, boolean `where`, final decoding `cummax`); text
+steering, aggregation heads and future covariates are not exported, while the
+`group_ids` input enables the official cross-learning group attention.
 
 ```typescript
 import { createChronos3Forecaster } from '@agentix-e/timesfm-node';
@@ -171,16 +173,25 @@ const forecaster = await createChronos3Forecaster('./models/chronos-3-tiny.onnx'
 const result = await forecaster.forecast({ targets: [salesDE], horizon: 24 });
 // result.pointForecast[0], result.quantileForecast[0] (mean + q10..q90),
 // result.nativeQuantiles[0] (103 levels), result.horizon
+// Cross-learning over series in the same rolling-window group (official protocol):
+// await forecaster.forecast({ targets: groupOfSeries, horizon: 24, crossLearning: true });
 await forecaster.dispose();
 ```
 
 The graph is not bundled with the npm package; export it from the public
-Apache-2.0 weights (`amazon/chronos-3-tiny`, `-mini`, `-small`, ...). On the
-940-window GIFT-Eval subset (official `predict_df` pipeline with trend
-differencing for daily or coarser data) Chronos-3 Tiny reaches WQL **0.2819**
-(vs 0.3251 Chronos-2, 0.3296 TimesFM 2.5) and MASE **3.145** (vs 3.268 / 3.364);
-Mini reaches 0.2815 / 3.102 / normMASE 0.6451 and Small **0.2732** / **3.064** /
-normMASE **0.6423** (see the size-scaling table in
+Apache-2.0 weights (`amazon/chronos-3-tiny`, `-mini`, `-small`, ...). The
+benchmark enables cross-learning automatically when the graph exposes
+`group_ids`. On the 940-window GIFT-Eval subset (official `predict_df` pipeline
+with trend differencing for daily or coarser data, cross-learning group
+attention, official per-config WQL and macro-over-config aggregation)
+Chronos-3 Tiny (cross-learning) reaches MAE **146.70**, WQL **0.1798** (vs
+0.1799 Chronos-2, 0.1913 TimesFM 2.5), MASE **3.135** (vs 3.260 / 3.355) and
+normMASE **0.6520**; independent Tiny is 151.26 / 0.1825 / 3.143 / 0.6603.
+Mini reaches WQL 0.1775 / MASE 3.100 / normMASE 0.6451 / MAE 149.60, Small
+(independent) **0.1747** / **3.051** / **0.6422** / 151.51, and Small with
+cross-learning **0.1725** / **2.933** / **0.6153** / 142.70; native-context
+Small independent is normMASE **0.6407** / MAE 149.38 (see the size-scaling
+and native-context tables in
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md)). TimesFM-3 is
 intentionally not supported because its license restricts redistribution.
 
