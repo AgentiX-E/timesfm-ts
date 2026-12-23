@@ -8,6 +8,12 @@ describe('@agentix-e/timesfm-web exports', () => {
     expect(typeof root.TimesFMWebInferenceEngine).toBe('function');
     expect(typeof root.loadModelFromUrl).toBe('function');
     expect(typeof root.checkModelAvailability).toBe('function');
+    expect(typeof root.createChronos2Forecaster).toBe('function');
+    expect(typeof root.createChronos3Forecaster).toBe('function');
+    expect(typeof root.loadWebOnnxSession).toBe('function');
+    expect(typeof root.configureOrtWebWasm).toBe('function');
+    expect(typeof root.Chronos2Forecaster).toBe('function');
+    expect(typeof root.Chronos3Forecaster).toBe('function');
     expect(typeof root.forecastWithCovariates).toBe('function');
     expect(typeof root.reconcileForecast).toBe('function');
     expect(typeof root.forecastJoint).toBe('function');

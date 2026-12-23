@@ -13,7 +13,12 @@ import {
   createForecastConfig,
   isTimesFMError,
 } from '@agentix-e/timesfm-core/browser';
-import { TimesFMWebInferenceEngine, loadModelFromUrl } from '@agentix-e/timesfm-web';
+import {
+  TimesFMWebInferenceEngine,
+  loadModelFromUrl,
+  createChronos2Forecaster,
+  createChronos3Forecaster,
+} from '@agentix-e/timesfm-web';
 
 function makeLogger(sink) {
   return {
@@ -97,6 +102,79 @@ async function run(options) {
 }
 
 /**
+ * Run a Chronos-3 forecast inside the browser through onnxruntime-web WASM.
+ *
+ * @param {object} options
+ * @param {string} options.modelUrl
+ * @param {string} [options.wasmPath]
+ * @param {number[]} options.input
+ * @param {number} [options.horizon]
+ * @param {boolean} [options.trendDifferencing]
+ */
+async function runChronos3(options) {
+  const {
+    modelUrl,
+    wasmPath,
+    input,
+    horizon = 8,
+    trendDifferencing = false,
+    symmetricAveraging = true,
+    contextUpsampling = true,
+    clipNonnegative = true,
+    snapIntegers = false,
+  } = options;
+  const forecaster = await createChronos3Forecaster(
+    modelUrl,
+    {
+      trendDifferencing,
+      symmetricAveraging,
+      contextUpsampling,
+      clipNonnegative,
+      snapIntegers,
+    },
+    { wasmPath, executionProviders: ['wasm'] },
+  );
+  const startedAt = performance.now();
+  const result = await forecaster.forecast({
+    targets: [Float32Array.from(input)],
+    horizon,
+  });
+  const forecastMs = performance.now() - startedAt;
+  const point = Array.from(result.pointForecast[0]);
+  const quantiles = result.quantileForecast[0].map((path) => Array.from(path));
+  const nativeMedian = Array.from(result.nativeQuantiles[0][51]);
+  await forecaster.dispose();
+  return {
+    point,
+    quantiles,
+    nativeMedian,
+    forecastMs,
+    nativeLevels: result.nativeQuantileLevels.length,
+  };
+}
+
+/**
+ * Run a Chronos-2 forecast inside the browser through onnxruntime-web WASM.
+ */
+async function runChronos2(options) {
+  const { modelUrl, wasmPath, input, horizon = 4 } = options;
+  const forecaster = await createChronos2Forecaster(
+    modelUrl,
+    { maxHorizon: 64 },
+    { wasmPath, executionProviders: ['wasm'] },
+  );
+  const result = await forecaster.forecast({
+    targets: [Float32Array.from(input)],
+    horizon,
+  });
+  const point = Array.from(result.pointForecast[0]);
+  const quantiles = result.quantileForecast[0].map((path) => Array.from(path));
+  const nativeMedian = Array.from(result.nativeQuantiles[0][10]);
+  await forecaster.dispose();
+  return { point, quantiles, nativeMedian, nativeLevels: result.nativeQuantileLevels.length };
+}
+
+/**
  * Attempt to load invalid model bytes and report the structured error.
  */
 async function loadInvalidModel(options = {}) {
@@ -128,6 +206,8 @@ async function inspectExports() {
   return {
     hasModel: typeof TimesFMModel === 'function',
     hasForecaster: typeof createForecastConfig === 'function',
+    hasChronos2: typeof createChronos2Forecaster === 'function',
+    hasChronos3: typeof createChronos3Forecaster === 'function',
     isTimesFMError: typeof isTimesFMError === 'function',
     webgpuAvailable: typeof navigator.gpu !== 'undefined',
     sharedMemory: typeof SharedArrayBuffer !== 'undefined',
@@ -135,5 +215,5 @@ async function inspectExports() {
   };
 }
 
-window.__timesfmE2E = { run, loadInvalidModel, inspectExports };
+window.__timesfmE2E = { run, runChronos2, runChronos3, loadInvalidModel, inspectExports };
 window.__e2eReady = true;

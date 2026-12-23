@@ -14,7 +14,7 @@
 
 **timesfm-ts** brings Google's TimesFM 2.5 (200M parameters, decoder-only transformer) to the Node.js ecosystem. It provides zero-shot time series forecasting — feed it any univariate time series and get point forecasts with calibrated prediction intervals, no training required.
 
-The monorepo ships **four packages**. `@agentix-e/timesfm-core` contains the model plus every runtime-agnostic capability: exogenous covariates (XReg), hierarchical reconciliation, a joint multivariate residual dependence layer, and benchmark protocol adapters for fev-bench, GIFT-Eval and ProbTS. `@agentix-e/timesfm-node` and `@agentix-e/timesfm-web` re-export the complete core API and add their respective inference backends — Node.js also bundles the native Chronos-2 ONNX backend and its verified model downloader. `@agentix-e/timesfm-cli` exposes the command-line tool.
+The monorepo ships **four packages**. `@agentix-e/timesfm-core` contains the model plus every runtime-agnostic capability: exogenous covariates (XReg), hierarchical reconciliation, a joint multivariate residual dependence layer, and benchmark protocol adapters for fev-bench, GIFT-Eval and ProbTS. `@agentix-e/timesfm-node` and `@agentix-e/timesfm-web` re-export the complete core API and add their respective inference backends — Node.js bundles the native Chronos-2/Chronos-3 ONNX loaders and the verified Chronos-2 model downloader, while the web package runs the same Chronos forecasters over `onnxruntime-web`. `@agentix-e/timesfm-cli` exposes the command-line tool.
 
 ### Architecture
 
@@ -40,7 +40,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
 - **Host integration** — lazy optional runtime loading, explicit forecast validation, ordered batch API, lifecycle-managed forecaster and stable error codes
 - **Verified accuracy** — rolling-origin evaluation (GIFT-Eval metrics: MASE, weighted quantile loss, 80% coverage) against naive, seasonal-naive and mean baselines, gated in CI, plus a same-protocol GIFT-Eval head-to-head on real parquet windows vs the Chronos-2 backend; see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/) and [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md)
-- **Browser-ready** — browser-safe `@agentix-e/timesfm-core/browser` entry (no Node built-ins), serialized `onnxruntime-web` WASM sessions, and a Playwright/Chromium E2E suite (`pnpm test:e2e`) verifying real WASM inference end to end
+- **Browser-ready** — browser-safe `@agentix-e/timesfm-core/browser` entry (no Node built-ins), serialized `onnxruntime-web` WASM sessions, Chronos-2/Chronos-3 inference in the browser, and a Playwright/Chromium E2E suite (`pnpm test:e2e`) verifying real WASM inference end to end
 
 ## Packages
 
@@ -48,7 +48,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@agentix-e/timesfm-core` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-core) | Pure TypeScript core: model, `IInferenceEngine` abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark adapters & protocols |
 | `@agentix-e/timesfm-node` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-node?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-node) | **Node.js** ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader; re-exports the full core API                                                                    |
-| `@agentix-e/timesfm-web`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web) | **Browser** engine (`onnxruntime-web`: WASM / WebGPU / WebGL); re-exports the full core API                                                                                                                |
+| `@agentix-e/timesfm-web`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web) | **Browser** engine (`onnxruntime-web`: WASM / WebGPU / WebGL) + Chronos-2/Chronos-3 browser forecasters; re-exports the full core API                                                                      |
 | `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `forecast` / `info`, CSV I/O)                                                                                                                                                  |
 
 Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/browser` (browser-safe entry without Node built-ins), `/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
@@ -235,7 +235,29 @@ inference-time enhancements on top of the graph: negation-symmetric averaging,
 disabled via `Chronos3Options`. Text steering,
 cross-series groups, aggregation heads and future covariates are outside the
 exported graph's contract. The graph is not bundled with npm packages; the
-same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes. On the
+same exporter accepts other Apache-2.0 Chronos-3 checkpoint sizes.
+
+The same forecasters run in the browser through `@agentix-e/timesfm-web`,
+which wires the engine-agnostic core implementations to `onnxruntime-web`:
+
+```typescript
+import { createChronos2Forecaster, createChronos3Forecaster } from '@agentix-e/timesfm-web';
+
+const forecaster = await createChronos3Forecaster(
+  '/models/chronos-3-tiny.onnx',
+  { trendDifferencing: true },
+  { wasmPath: '/vendor/ort/', executionProviders: ['wasm'] },
+);
+const result = await forecaster.forecast({ targets: [history], horizon: 24 });
+
+const chronos2 = await createChronos2Forecaster(
+  '/models/chronos-2.onnx',
+  {},
+  { wasmPath: '/vendor/ort/' },
+);
+```
+
+On the
 940-window GIFT-Eval subset with the official `predict_df` pipeline, Mini (46M)
 reaches WQL 0.2815 / normMASE 0.6451 / MAE 155.06 and Small (156M) reaches
 WQL **0.2732** / MASE **3.064** / normMASE **0.6423** (Tiny: 0.2819 / 0.6605 /
@@ -539,6 +561,9 @@ timesfm-ts/
 │   │   │   ├── deterministic.ts    # Rounding, canonical JSON, fingerprints
 │   │   │   ├── forecaster.ts       # Lifecycle-managed deterministic forecaster
 │   │   │   ├── errors.ts           # Typed error hierarchy + stable codes
+│   │   │   ├── onnx-session.ts     # Engine-agnostic ONNX session abstraction
+│   │   │   ├── chronos2.ts         # Engine-agnostic Chronos-2 forecaster
+│   │   │   ├── chronos3.ts         # Engine-agnostic Chronos-3 forecaster
 │   │   │   ├── preprocessor.ts     # Data preprocessing
 │   │   │   ├── postprocessor.ts    # Output postprocessing
 │   │   │   ├── downloader.ts       # Shared download engine (proxy, retries, hashing, zip)
@@ -554,8 +579,8 @@ timesfm-ts/
 │   │   ├── src/
 │   │   │   ├── index.ts            # Re-exports core + node engine + Chronos-2/Chronos-3
 │   │   │   ├── node-engine.ts      # TimesFMNodeEngine (onnxruntime-node)
-│   │   │   ├── chronos2.ts         # Chronos-2 ONNX forecaster
-│   │   │   ├── chronos3.ts         # Chronos-3 ONNX forecaster (pipeline augmentations)
+│   │   │   ├── chronos2.ts         # Chronos-2 Node loader + re-exports
+│   │   │   ├── chronos3.ts         # Chronos-3 Node loader + re-exports
 │   │   │   ├── chronos2-downloader.ts # Verified downloader + cache helpers
 │   │   │   └── benchmarks.ts       # ./benchmarks subpath re-export
 │   │   └── test/
@@ -563,6 +588,8 @@ timesfm-ts/
 │   │   ├── src/
 │   │   │   ├── index.ts            # Re-exports core + web engine
 │   │   │   ├── web-engine.ts       # onnxruntime-web engine (WASM/WebGPU/WebGL)
+│   │   │   ├── web-onnx.ts         # Shared onnxruntime-web session loader
+│   │   │   ├── chronos.ts          # Browser Chronos-2/Chronos-3 entry points
 │   │   │   ├── model-loader.ts     # fetch() model loader
 │   │   │   └── benchmarks.ts       # ./benchmarks subpath re-export
 │   │   ├── test/

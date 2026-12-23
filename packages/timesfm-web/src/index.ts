@@ -39,6 +39,10 @@
 
 export * from '@agentix-e/timesfm-core/browser';
 export { TimesFMWebInferenceEngine } from './web-engine.js';
-export type { WebEngineLogger } from './web-engine.js';
+export { configureOrtWebWasm } from './web-engine.js';
+export type { WebEngineLogger, WebOrtSettings } from './web-engine.js';
 export { loadModelFromUrl, checkModelAvailability } from './model-loader.js';
 export type { ModelLoaderOptions, ModelLoadResult } from './model-loader.js';
+export { loadWebOnnxSession } from './web-onnx.js';
+export type { WebOnnxSessionOptions } from './web-onnx.js';
+export { createChronos2Forecaster, createChronos3Forecaster } from './chronos.js';

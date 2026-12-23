@@ -31,7 +31,7 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 ## Package Layout (4 packages)
 - `@agentix-e/timesfm-core` — pure TypeScript core: model, IInferenceEngine abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark protocol adapters. Subpaths: `./browser` (browser-safe entry without Node built-ins), `./xreg`, `./hierarchical`, `./multivariate`, `./benchmarks`; all also re-exported from the root entry.
 - `@agentix-e/timesfm-node` — Node.js ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader (`downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_GITHUB_RELEASE_URL`/`CHRONOS2_HUGGINGFACE_URL`, source selection); re-exports all core APIs; `./benchmarks` subpath.
-- `@agentix-e/timesfm-web` — Browser engine (`onnxruntime-web`: WASM/WebGPU/WebGL), re-exporting the browser-safe core entry; serializes `session.run()` for Web WASM; `./benchmarks` subpath; Playwright/Chromium E2E suite (`pnpm test:e2e`).
+- `@agentix-e/timesfm-web` — Browser engine (`onnxruntime-web`: WASM/WebGPU/WebGL), re-exporting the browser-safe core entry; serializes `session.run()` for Web WASM; Chronos-2/Chronos-3 browser forecasters (`createChronos2Forecaster`, `createChronos3Forecaster`, `loadWebOnnxSession`, `configureOrtWebWasm`); `./benchmarks` subpath; Playwright/Chromium E2E suite (`pnpm test:e2e`).
 - `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`chronos2 setup`/`forecast`/`info`, CSV I/O).
 
 ## Key Features
@@ -51,7 +51,7 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Host integration contracts — lazy optional runtime loading (`RuntimeUnavailableError` / `ERR_RUNTIME_UNAVAILABLE`), forecast validation (`assertForecastable`, `minContextLength`, `minContextPerHorizon`), ordered batch API (`model.forecastBatch`, `forecaster.forecastBatch`), lifecycle-managed `createTimesfmForecaster({ model, seed })` and stable error codes (`ERROR_CODES`)
 - Unified download engine (`@agentix-e/timesfm-core`) — TimesFM and Chronos-2 downloaders share proxy cascade, streaming, retries, progress, SHA-256 + byte verification, release-zip extraction and integrity sidecar cache; select sources via `source` option, `--source` CLI flag or `TIMESFM_DOWNLOAD_SOURCE` / `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`. Chronos-2 defaults to `auto`: GitHub Release zip (`chronos2-latest/chronos-2-onnx.zip`) with Hugging Face fallback; `github`, `huggingface` and `custom` (URL) also supported. TimesFM supports `github` (default) and `custom` (URL).
 - Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
-- Browser inference — WASM, WebGPU, WebGL backends; browser-safe `@agentix-e/timesfm-core/browser` entry; real Chromium E2E via `pnpm test:e2e`
+- Browser inference — WASM, WebGPU, WebGL backends; browser-safe `@agentix-e/timesfm-core/browser` entry; Chronos-2/Chronos-3 forecasters in the browser with serialized onnxruntime-web sessions; real Chromium E2E via `pnpm test:e2e`
 - Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY with NO_PROXY) shared by both model downloaders, with password file
 - CLI tool — timesfm setup/chronos2 setup/forecast/info with CSV I/O
 - OIDC npm provenance — verifiable build attestations

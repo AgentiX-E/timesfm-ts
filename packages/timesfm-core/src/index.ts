@@ -282,3 +282,52 @@ export type {
 } from './ensemble.js';
 
 export * from './benchmarks/index.js';
+
+// ---- Engine-agnostic ONNX session abstraction ----
+export { wrapOrtSession } from './onnx-session.js';
+export type {
+  OnnxModelSource,
+  OnnxSessionLike,
+  OnnxTensorData,
+  OnnxTensorLike,
+  OrtRuntimeLike,
+  OrtSessionLike,
+  OrtTensorRuntimeLike,
+} from './onnx-session.js';
+
+// ---- Chronos-2 native forecasting (engine-agnostic) ----
+export {
+  CHRONOS2_DEFAULT_MAX_CONTEXT,
+  CHRONOS2_DEFAULT_MAX_HORIZON,
+  CHRONOS2_NATIVE_QUANTILE_LEVELS,
+  CHRONOS2_OUTPUT_PATCH_SIZE,
+  CHRONOS2_STANDARD_QUANTILE_LEVELS,
+  Chronos2Forecaster,
+} from './chronos2.js';
+export type {
+  Chronos2Covariate,
+  Chronos2ForecastOutput,
+  Chronos2ForecastParams,
+  Chronos2Options,
+} from './chronos2.js';
+
+// ---- Chronos-3 native forecasting (engine-agnostic) ----
+export {
+  CHRONOS3_DEFAULT_MAX_CONTEXT,
+  CHRONOS3_DEFAULT_MAX_HORIZON,
+  CHRONOS3_DEFAULT_MAX_OUTPUT_PATCHES,
+  CHRONOS3_MODEL_CONTEXT_LENGTH,
+  CHRONOS3_NATIVE_QUANTILE_LEVELS,
+  CHRONOS3_OUTPUT_PATCH_SIZE,
+  CHRONOS3_STANDARD_QUANTILE_LEVELS,
+  CHRONOS3_TREND_MIN_OBSERVATIONS,
+  CHRONOS3_TREND_MIN_R2,
+  CHRONOS3_UPSAMPLING_FACTOR,
+  CHRONOS3_UPSAMPLING_MAX_HISTORY,
+  Chronos3Forecaster,
+} from './chronos3.js';
+export type {
+  Chronos3ForecastOutput,
+  Chronos3ForecastParams,
+  Chronos3Options,
+} from './chronos3.js';

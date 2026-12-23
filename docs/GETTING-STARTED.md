@@ -256,10 +256,28 @@ const result = await model.forecast(24, [history]);
 - onnxruntime-web forbids concurrent `session.run()` calls on one session, so
   the engine serializes forward/warm-up calls; this is transparent to callers
   but explains the sequential execution of the flip-invariance pass.
+- Chronos-2 and Chronos-3 run in the browser too: `createChronos2Forecaster`
+  and `createChronos3Forecaster` from `@agentix-e/timesfm-web` accept the same
+  options as their Node.js counterparts plus session options (`wasmPath`,
+  `executionProviders`); the loaders reuse the engine's provider fallback and
+  serialize `session.run()` calls:
+
+```typescript
+import { createChronos3Forecaster } from '@agentix-e/timesfm-web';
+
+const forecaster = await createChronos3Forecaster(
+  '/models/chronos-3-tiny.onnx',
+  { trendDifferencing: true },
+  { wasmPath: '/vendor/ort/', executionProviders: ['wasm'] },
+);
+const result = await forecaster.forecast({ targets: [history], horizon: 24 });
+```
+
 - `pnpm test:e2e` builds the packages, bundles them for the browser with
-  esbuild and runs Playwright/Chromium against a deterministic ONNX fixture
-  (exact numeric assertions, autoregressive decoding, determinism, buffer
-  loading, provider fallback, invalid-model error mapping). Set
+  esbuild and runs Playwright/Chromium against deterministic ONNX fixtures
+  (TimesFM exact numeric assertions, autoregressive decoding, determinism,
+  buffer loading, provider fallback, invalid-model error mapping; Chronos-3
+  enhancements and trend differencing; Chronos-2 joint inference). Set
   `TIMESFM_WEB_E2E_MODEL` to include the full 885 MB model test.
 
 #### `compile(config)`

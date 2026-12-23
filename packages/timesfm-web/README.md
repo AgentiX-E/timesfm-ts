@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-web
 
-> Browser inference engine for TimesFM — zero-shot forecasting via WebAssembly, WebGPU, or WebGL, with the complete backend-agnostic API surface.
+> Browser inference engine for TimesFM, Chronos-2 and Chronos-3 — forecasting via WebAssembly, WebGPU, or WebGL, with the complete backend-agnostic API surface.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-web.html)
@@ -9,7 +9,7 @@
 
 ## Overview
 
-`@agentix-e/timesfm-web` enables TimesFM inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB ONNX model via `fetch()` with streaming. The package re-exports the browser-safe `@agentix-e/timesfm-core/browser` entry (model, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters) with **no Node-only imports**, so bundlers such as esbuild, Vite and webpack never pull in `fs`, `os`, `path` or the downloader's HTTP stack. The `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
+`@agentix-e/timesfm-web` enables TimesFM, Chronos-2 and Chronos-3 inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB TimesFM ONNX model via `fetch()` with streaming. The package re-exports the browser-safe `@agentix-e/timesfm-core/browser` entry (model, Chronos-2/Chronos-3 forecasters, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters) with **no Node-only imports**, so bundlers such as esbuild, Vite and webpack never pull in `fs`, `os`, `path` or the downloader's HTTP stack. The `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
 
 ### Backend Support
 
@@ -80,6 +80,42 @@ await model.dispose();
 > entry `@agentix-e/timesfm-core` re-exports downloaders that depend on `node:fs`,
 > `node:os` and the proxy-aware HTTP client.
 
+## Chronos-2 and Chronos-3 in the Browser
+
+The engine-agnostic `Chronos2Forecaster` and `Chronos3Forecaster` live in
+`@agentix-e/timesfm-core/browser`. This package adds onnxruntime-web loaders
+(`createChronos2Forecaster`, `createChronos3Forecaster`) that configure the
+WASM backend, fall back across execution providers (`webgpu → wasm`) and
+serialize `session.run()` calls exactly like `TimesFMWebInferenceEngine`.
+
+```typescript
+import { createChronos3Forecaster } from '@agentix-e/timesfm-web';
+
+const forecaster = await createChronos3Forecaster(
+  '/models/chronos-3-tiny.onnx', // URL, ArrayBuffer or Uint8Array
+  { trendDifferencing: true }, // all Chronos3Options are supported
+  { wasmPath: '/vendor/ort/', executionProviders: ['wasm'] },
+);
+const result = await forecaster.forecast({ targets: [history], horizon: 24 });
+// result.pointForecast, result.quantileForecast, result.nativeQuantiles (103 levels)
+
+const chronos2 = await createChronos2Forecaster(
+  '/models/chronos-2.onnx',
+  { maxHorizon: 128 },
+  { wasmPath: '/vendor/ort/' },
+);
+const joint = await chronos2.forecast({
+  targets: [salesDE, salesFR],
+  horizon: 24,
+  covariates: [{ name: 'price', history: priceHistory, future: knownFuturePrice }],
+});
+```
+
+`loadWebOnnxSession(source, options)` exposes the same loader for custom
+graphs; `configureOrtWebWasm(ort, config)` is the shared WASM path helper.
+Both forecasters use the same options and pipeline enhancements as their
+Node.js counterparts (`@agentix-e/timesfm-node`).
+
 ## Browser Integration Notes
 
 - **onnxruntime-web assets**: Serve `ort.min.mjs` plus the matching
@@ -119,6 +155,8 @@ to also load and forecast with the full 885 MB model inside Chromium.
 Key exports:
 
 - `TimesFMWebInferenceEngine` — Browser inference engine implementing `IInferenceEngine` (WebGPU / WASM / WebGL)
+- `createChronos2Forecaster` / `createChronos3Forecaster` — Browser Chronos-2 and Chronos-3 ONNX forecasters
+- `loadWebOnnxSession` / `configureOrtWebWasm` — Shared onnxruntime-web session loader and WASM configuration
 - `loadModelFromUrl` — Fetch-based model loader with streaming progress callback
 - `checkModelAvailability` — HEAD request check for model availability
 - `WebEngineLogger` — Custom logger interface for browser engine diagnostics

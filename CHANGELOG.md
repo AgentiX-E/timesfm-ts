@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Chronos-2 and Chronos-3 in the browser** (`@agentix-e/timesfm-web`,
+  `@agentix-e/timesfm-core/browser`): the Chronos forecasters and their ONNX
+  session abstraction now live in `@agentix-e/timesfm-core` (`onnx-session.ts`,
+  `chronos2.ts`, `chronos3.ts`), so identical logic runs on
+  `onnxruntime-node` (Node wrappers keep `loadChronos2Session` /
+  `loadChronos3Session` and re-export the same symbols) and on
+  `onnxruntime-web`. `createChronos2Forecaster`, `createChronos3Forecaster`,
+  `loadWebOnnxSession` and `configureOrtWebWasm` add provider fallback
+  (`webgpu → wasm`), shared WASM path resolution and serialized `session.run()`
+  for Web WASM; the Chromium E2E suite now also verifies Chronos-3 (symmetric
+  averaging, upsampling, quantile spread, trend differencing) and Chronos-2
+  joint inference against deterministic ONNX fixtures.
+
 - **Chronos-3 trend differencing** (`@agentix-e/timesfm-node`): mirrored the
   official `chronos.chronos3.trend` pipeline (linear-R² ≥ 0.7 or monotone
   running-total detection, first-difference re-forecast, cumulative-spread

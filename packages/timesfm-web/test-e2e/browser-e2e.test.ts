@@ -29,6 +29,8 @@ const ROOT = path.resolve(HERE, '../../..');
 const WEB_DIST = path.join(ROOT, 'packages/timesfm-web/dist');
 const CORE_DIST = path.join(ROOT, 'packages/timesfm-core/dist');
 const FIXTURE_MODEL = path.join(ROOT, 'packages/timesfm-web/test/fixtures/tiny-timesfm.onnx');
+const CHRONOS3_FIXTURE = path.join(ROOT, 'packages/timesfm-web/test/fixtures/tiny-chronos3.onnx');
+const CHRONOS2_FIXTURE = path.join(ROOT, 'packages/timesfm-web/test/fixtures/tiny-chronos2.onnx');
 const FULL_MODEL = process.env.TIMESFM_WEB_E2E_MODEL ?? '';
 
 const requireFromWeb = createRequire(path.join(ROOT, 'packages/timesfm-web/package.json'));
@@ -141,6 +143,14 @@ function startServer(bundlePath: string): Promise<{ server: http.Server; url: st
       sendFile(FIXTURE_MODEL);
       return;
     }
+    if (url.pathname === '/models/tiny-chronos3.onnx') {
+      sendFile(CHRONOS3_FIXTURE);
+      return;
+    }
+    if (url.pathname === '/models/tiny-chronos2.onnx') {
+      sendFile(CHRONOS2_FIXTURE);
+      return;
+    }
     if (url.pathname === '/models/full-timesfm.onnx' && FULL_MODEL) {
       sendFile(FULL_MODEL);
       return;
@@ -247,6 +257,8 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
             inspectExports(): Promise<{
               hasModel: boolean;
               hasForecaster: boolean;
+              hasChronos2: boolean;
+              hasChronos3: boolean;
               isTimesFMError: boolean;
               webgpuAvailable: boolean;
               sharedMemory: boolean;
@@ -258,6 +270,8 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
     );
     expect(info.hasModel).toBe(true);
     expect(info.hasForecaster).toBe(true);
+    expect(info.hasChronos2).toBe(true);
+    expect(info.hasChronos3).toBe(true);
     expect(info.isTimesFMError).toBe(true);
     expect(info.crossOriginIsolated).toBe(true);
   });
@@ -408,6 +422,96 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
     expect(result.code).toBe('ERR_INFERENCE_FAILED');
     expect(result.message).toContain('All execution providers failed');
     expect(result.logs.some((line) => line.startsWith('warn:'))).toBe(true);
+  });
+
+  it('runs Chronos-3 inference with the full enhancement pipeline in Chromium', async () => {
+    const input = [5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5];
+    const result = await e2e.page.evaluate(
+      (options) =>
+        (
+          window as unknown as {
+            __timesfmE2E: {
+              runChronos3(options: Record<string, unknown>): Promise<{
+                point: number[];
+                quantiles: number[][];
+                nativeMedian: number[];
+                nativeLevels: number;
+              }>;
+            };
+          }
+        ).__timesfmE2E.runChronos3(options),
+      { modelUrl: '/models/tiny-chronos3.onnx', wasmPath: '/vendor/ort/', input, horizon: 8 },
+    );
+    expect(result.nativeLevels).toBe(103);
+    expect(result.point).toHaveLength(8);
+    expect(result.quantiles).toHaveLength(10);
+    for (const value of result.point) expect(value).toBeCloseTo(5.5, 4);
+    for (const value of result.nativeMedian) expect(value).toBeCloseTo(5.5, 4);
+    // Median native level has zero offset; quantile spread is preserved by
+    // symmetric averaging and reduced to the standard grid.
+    const q10 = result.quantiles[1]!;
+    const q90 = result.quantiles[9]!;
+    for (let h = 0; h < 8; h++) {
+      expect(q90[h]!).toBeGreaterThan(q10[h]!);
+    }
+  });
+
+  it('applies Chronos-3 trend differencing in Chromium', async () => {
+    const input = Array.from({ length: 12 }, (_, i) => 10 + i);
+    const run = (trendDifferencing: boolean) =>
+      e2e.page.evaluate(
+        (options) =>
+          (
+            window as unknown as {
+              __timesfmE2E: {
+                runChronos3(options: Record<string, unknown>): Promise<{ nativeMedian: number[] }>;
+              };
+            }
+          ).__timesfmE2E.runChronos3(options),
+        {
+          modelUrl: '/models/tiny-chronos3.onnx',
+          wasmPath: '/vendor/ort/',
+          input,
+          horizon: 4,
+          trendDifferencing,
+        },
+      );
+    const off = await run(false);
+    const on = await run(true);
+    expect(off.nativeMedian).toEqual([21, 21, 21, 21]);
+    // Differencing forecast cumulates unit steps and averages with the level forecast.
+    expect(on.nativeMedian[0]!).toBeCloseTo(21.5, 4);
+    expect(on.nativeMedian[1]!).toBeCloseTo(22, 4);
+    expect(on.nativeMedian[2]!).toBeCloseTo(22.5, 4);
+    expect(on.nativeMedian[3]!).toBeCloseTo(23, 4);
+  });
+
+  it('runs Chronos-2 joint inference in Chromium', async () => {
+    const input = Array.from({ length: 16 }, (_, i) => i + 1);
+    const result = await e2e.page.evaluate(
+      (options) =>
+        (
+          window as unknown as {
+            __timesfmE2E: {
+              runChronos2(options: Record<string, unknown>): Promise<{
+                point: number[];
+                quantiles: number[][];
+                nativeMedian: number[];
+                nativeLevels: number;
+              }>;
+            };
+          }
+        ).__timesfmE2E.runChronos2(options),
+      { modelUrl: '/models/tiny-chronos2.onnx', wasmPath: '/vendor/ort/', input, horizon: 4 },
+    );
+    expect(result.nativeLevels).toBe(21);
+    expect(result.point).toHaveLength(4);
+    expect(result.quantiles).toHaveLength(10);
+    for (const value of result.point) expect(value).toBeCloseTo(8.5, 4);
+    for (const value of result.nativeMedian) expect(value).toBeCloseTo(8.5, 4);
+    for (let h = 0; h < 4; h++) {
+      expect(result.quantiles[9]![h]!).toBeGreaterThan(result.quantiles[1]![h]!);
+    }
   });
 
   it.skipIf(!FULL_MODEL || !fs.existsSync(FULL_MODEL))(

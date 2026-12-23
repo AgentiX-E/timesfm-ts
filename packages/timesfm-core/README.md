@@ -70,6 +70,7 @@ Key exports:
 - `roundForecastOutput`, `serializeForecast`, `canonicalizeValue`, `forecastFingerprint` — Deterministic rounding, canonical JSON (wall-clock fields excluded) and FNV-1a fingerprints
 - `TimesFMError` hierarchy + `ERROR_CODES`, `isTimesFMError` — Stable machine-readable error codes for host integrations
 - `IInferenceEngine`, `RawModelOutput` — Engine abstraction (implementations: `@agentix-e/timesfm-node`, `@agentix-e/timesfm-web`)
+- Chronos native backends (engine-agnostic, shared by Node.js and browser): `Chronos2Forecaster` (joint attention, covariates), `Chronos3Forecaster` (official pipeline enhancements) and the `OnnxSessionLike` / `wrapOrtSession` abstraction; runtime loaders live in `timesfm-node` (`onnxruntime-node`) and `timesfm-web` (`onnxruntime-web`)
 - `downloadModel` / `defaultModelPath` / `isModelCached` — Model download & cache management
 - `createForecastConfig` / `validateAndNormalizeConfig` — Configuration builder
 - `preprocess` / `postProcess` — Preprocessing & postprocessing pipelines

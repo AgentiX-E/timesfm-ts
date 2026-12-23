@@ -14,6 +14,9 @@ describe('@agentix-e/timesfm-node exports', () => {
     expect(typeof root.calibrateDependence).toBe('function');
     expect(typeof root.fitDependenceModel).toBe('function');
     expect(typeof root.Chronos2Forecaster).toBe('function');
+    expect(typeof root.Chronos3Forecaster).toBe('function');
+    expect(typeof root.createChronos3Forecaster).toBe('function');
+    expect(typeof root.loadChronos3Session).toBe('function');
     expect(typeof root.downloadChronos2Model).toBe('function');
     expect(typeof root.defaultChronos2ModelPath).toBe('function');
     expect(root.CHRONOS2_GITHUB_RELEASE_URL).toContain('chronos2-latest');

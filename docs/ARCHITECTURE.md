@@ -181,7 +181,7 @@ Exogenous covariate support with Ridge regression:
 
 ### 8. Web Inference Engine
 
-**Files**: `packages/timesfm-web/src/web-engine.ts`, `packages/timesfm-core/src/browser.ts`
+**Files**: `packages/timesfm-web/src/{web-engine.ts,web-onnx.ts,chronos.ts}`, `packages/timesfm-core/src/{browser.ts,onnx-session.ts,chronos2.ts,chronos3.ts}`
 
 Browser-compatible inference via onnxruntime-web:
 
@@ -192,7 +192,8 @@ Browser-compatible inference via onnxruntime-web:
 - **Implements `IInferenceEngine`**: Can be injected into `TimesFMModel.fromPretrained()` for browser use
 - **Serialized session runs**: `forward()` and warm-up calls are chained through a per-engine promise queue because onnxruntime-web's WASM backend rejects concurrent `session.run()` calls on one session; this matters when `forceFlipInvariance` runs the main and mirrored decodes together.
 - **CDN WASM**: Falls back to jsdelivr CDN using the runtime's own `ort.env.version` (overridable via the constructor's `cdnVersion`) so JS and WASM artifacts stay version-matched
-- **Real-browser E2E**: `packages/timesfm-web/test-e2e/browser-e2e.test.ts` (config `vitest.e2e.config.ts`, `pnpm test:e2e`) bundles the built packages with esbuild for `platform: browser`, serves them with COOP/COEP headers, and drives headless Chromium. A deterministic tiny ONNX fixture verifies the full preprocessing → tokenization → ONNX → postprocessing pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, provider fallback and structured `InferenceError`s; `TIMESFM_WEB_E2E_MODEL` enables the full 885 MB model test.
+- **Chronos-2/Chronos-3 in the browser**: the forecasters are engine-agnostic and live in `@agentix-e/timesfm-core/browser`; `web-onnx.ts` loads graphs with onnxruntime-web (same provider fallback and WASM configuration as the TimesFM engine, serialized `session.run()`), and `createChronos2Forecaster` / `createChronos3Forecaster` in `chronos.ts` return the same forecaster classes used by Node.js.
+- **Real-browser E2E**: `packages/timesfm-web/test-e2e/browser-e2e.test.ts` (config `vitest.e2e.config.ts`, `pnpm test:e2e`) bundles the built packages with esbuild for `platform: browser`, serves them with COOP/COEP headers, and drives headless Chromium. A deterministic tiny ONNX fixture verifies the full preprocessing → tokenization → ONNX → postprocessing pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, provider fallback and structured `InferenceError`s; deterministic Chronos-2/Chronos-3 fixtures verify browser joint inference, the Chronos-3 enhancement pipeline (symmetric averaging, upsampling, quantile spread) and trend differencing; `TIMESFM_WEB_E2E_MODEL` enables the full 885 MB model test.
 
 ### 9. Hierarchical Reconciliation Engine
 
@@ -258,7 +259,7 @@ confidence intervals per metric.
 
 ### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
-**Files**: `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `scripts/export-chronos3-onnx.py`
+**Files**: `packages/timesfm-core/src/{onnx-session.ts,chronos2.ts,chronos3.ts}`, `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `packages/timesfm-web/src/{web-onnx.ts,chronos.ts}`, `scripts/export-chronos3-onnx.py`
 
 An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
@@ -301,7 +302,10 @@ detection and cumulative-spread reconstruction, 4× context upsampling for
 histories ≤1024 averaged back to the original horizon, non-negativity clipping,
 half-to-even integer snapping, all-NaN zero fallback), enforces monotone native quantiles, maps the
 standard q10..q90 levels and integrates the mean across all 103 native levels.
-Each enhancement is independently configurable via `Chronos3Options`.
+Each enhancement is independently configurable via `Chronos3Options`. The
+forecasters are engine-agnostic: `packages/timesfm-node/src/chronos*.ts` add
+`onnxruntime-node` loaders while `packages/timesfm-web/src/chronos.ts` adds
+`onnxruntime-web` equivalents for browser execution.
 The exporter and loader are size-agnostic; Tiny (25M), Mini (46M) and Small
 (156M) all export and run on CPU with the same code path (Base/Large require a
 GPU), and `docs/benchmark/GIFT-EVAL.md` tabulates the measured size scaling.

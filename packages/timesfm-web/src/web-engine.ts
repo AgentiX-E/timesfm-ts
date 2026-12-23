@@ -117,6 +117,55 @@ function resolveOrtVersion(ort: unknown): string | null {
   return typeof env?.version === 'string' && env.version.length > 0 ? env.version : null;
 }
 
+/**
+ * Settings that {@link configureOrtWebWasm} touches on an ONNX Runtime module.
+ *
+ * Structural so it accepts both `onnxruntime-web` and test doubles without
+ * importing the runtime statically.
+ */
+export interface WebOrtSettings {
+  env: {
+    version?: unknown;
+    wasm: {
+      wasmPaths?: unknown;
+      numThreads?: number;
+      simd?: boolean | string;
+    };
+  };
+}
+
+/**
+ * Configure the onnxruntime-web WASM backend for browser or Node.js execution.
+ *
+ * WASM path priority:
+ *   1. explicit `wasmPath` (for example a self-hosted `/vendor/ort/` directory)
+ *   2. an already configured `env.wasm.wasmPaths` value
+ *   3. auto-detected `onnxruntime-web` dist directory (Node.js tests)
+ *   4. jsdelivr CDN pinned to the runtime version (browser default)
+ *
+ * Multi-threading is disabled because SharedArrayBuffer is not available in
+ * all browser contexts; SIMD stays enabled.
+ */
+export async function configureOrtWebWasm(
+  ort: WebOrtSettings,
+  config: { wasmPath?: string | null; cdnVersion?: string | null } = {},
+  detect: () => Promise<string | null> = detectNodeWasmPath,
+): Promise<void> {
+  if (config.wasmPath) {
+    // onnxruntime-web concatenates file names directly, so keep a trailing slash.
+    ort.env.wasm.wasmPaths = config.wasmPath.endsWith('/')
+      ? config.wasmPath
+      : config.wasmPath + '/';
+  } else if (!ort.env.wasm.wasmPaths) {
+    const detected = await detect();
+    const cdnVersion = config.cdnVersion ?? resolveOrtVersion(ort) ?? '1.27.0';
+    ort.env.wasm.wasmPaths =
+      detected ?? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${cdnVersion}/dist/`;
+  }
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.simd = true;
+}
+
 async function defaultOrtEntryResolver(): Promise<string> {
   const moduleName = 'node:module';
   const { createRequire } = (await import(/* @vite-ignore */ moduleName)) as {
@@ -222,25 +271,10 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
     const ort = await import('onnxruntime-web');
     this._ortModule = ort;
 
-    // Configure WASM path — onnxruntime-web needs to locate the WASM binary.
-    // Priority: 1) custom path set via setWasmPath()
-    //           2) auto-detect from onnxruntime-web package (Node.js)
-    //           3) jsdelivr CDN (browser default)
-    if (this._wasmPath) {
-      // Ensure trailing slash — onnxruntime-web concatenates filenames directly
-      ort.env.wasm.wasmPaths = this._wasmPath.endsWith('/') ? this._wasmPath : this._wasmPath + '/';
-    } else if (!ort.env.wasm.wasmPaths) {
-      // Try Node.js detection: resolve onnxruntime-web from node_modules.
-      // Browser fallback: jsdelivr CDN with the configured version.
-      const detected = await detectNodeWasmPath();
-      const cdnVersion = this._cdnVersion ?? resolveOrtVersion(ort) ?? '1.27.0';
-      ort.env.wasm.wasmPaths =
-        detected ?? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${cdnVersion}/dist/`;
-    }
-
-    // Disable multi-threading in browser (not supported in all contexts)
-    ort.env.wasm.numThreads = 1;
-    ort.env.wasm.simd = true;
+    await configureOrtWebWasm(ort, {
+      wasmPath: this._wasmPath,
+      cdnVersion: this._cdnVersion,
+    });
 
     // Try each provider in order until one succeeds
     let lastError: Error | null = null;
