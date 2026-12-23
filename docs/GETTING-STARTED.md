@@ -217,6 +217,51 @@ try {
 
 **`forecastBatch(requests, sharedOptions?)`**: forecasts an ordered list of independent `{ horizon, inputs, options? }` requests. Every request is validated before any inference runs; results are index-aligned with `requests`; an empty list returns `[]`.
 
+#### Browser runtime (`@agentix-e/timesfm-web`)
+
+Browsers should import the core API from `@agentix-e/timesfm-core/browser`
+(also re-exported by `@agentix-e/timesfm-web`). This entry excludes Node-only
+modules (`node:fs`, `node:os`, `node:path`, downloaders), so bundlers targeting
+`platform: browser` do not fail on Node built-ins. Supply a
+`TimesFMWebInferenceEngine` directly to skip the dynamic Node runtime import:
+
+```typescript
+import {
+  TimesFMModel,
+  TIMESFM_25_CONFIG,
+  createForecastConfig,
+} from '@agentix-e/timesfm-core/browser';
+import { TimesFMWebInferenceEngine, loadModelFromUrl } from '@agentix-e/timesfm-web';
+
+const engine = new TimesFMWebInferenceEngine(TIMESFM_25_CONFIG, ['webgpu', 'wasm']);
+const { buffer } = await loadModelFromUrl('/models/timesfm-2.5.onnx', {
+  onProgress: (received, total) => console.log(`${received}/${total}`),
+});
+await engine.load(buffer);
+const model = await TimesFMModel.fromPretrained({
+  modelPath: '/models/timesfm-2.5.onnx',
+  engine,
+});
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 128 }, model.modelConfig));
+const result = await model.forecast(24, [history]);
+```
+
+- Serve `onnxruntime-web`'s `ort.min.mjs` and matching `ort-wasm-simd-threaded.*`
+  files from your origin (import map or bundler). Without an explicit
+  `wasmPaths`, the engine builds the jsdelivr URL from the runtime's own
+  `ort.env.version`.
+- Threaded WASM requires cross-origin isolation (`COOP: same-origin`,
+  `COEP: require-corp`); the fit is typically WASM single-threaded for the
+  885 MB model.
+- onnxruntime-web forbids concurrent `session.run()` calls on one session, so
+  the engine serializes forward/warm-up calls; this is transparent to callers
+  but explains the sequential execution of the flip-invariance pass.
+- `pnpm test:e2e` builds the packages, bundles them for the browser with
+  esbuild and runs Playwright/Chromium against a deterministic ONNX fixture
+  (exact numeric assertions, autoregressive decoding, determinism, buffer
+  loading, provider fallback, invalid-model error mapping). Set
+  `TIMESFM_WEB_E2E_MODEL` to include the full 885 MB model test.
+
 #### `compile(config)`
 
 Compile forecast configuration. Must be called before `forecast()`.
@@ -658,6 +703,50 @@ console.log(summary.methods.model.coverage80); // empirical 80% interval coverag
 - Baselines: `naive` (last value), `seasonal-naive` (last season's value) and `mean` (in-sample mean). Quantile paths for baselines are the baseline point plus empirical quantiles of one-step in-sample residuals, so MASE/WQL/coverage are evaluated without future leakage.
 - `scoreAccuracyForecast()` returns `mae`, `rmse`, `mase`, `wql` and `coverage80` for one episode; `evaluateAccuracySuite()` aggregates means per method and computes model/baseline ratios.
 - CLI benchmark: `pnpm benchmark:accuracy` (or `tsx scripts/accuracy-benchmark.mts --json accuracy-report.json --md accuracy-report.md --check`) evaluates bundled monthly/daily/hourly datasets and deterministic fixtures. The `--check` gate requires `mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1` and 80% coverage within `0.70..0.95` for every suite.
+
+### 3.11 GIFT-Eval Head-to-Head Benchmark
+
+`packages/timesfm-core/src/benchmarks/gift-eval.ts` implements the GIFT-Eval /
+fev metric surface on raw parquet windows so TimesFM 2.5 and the Chronos-2
+backend can be compared under one protocol:
+
+```typescript
+import {
+  scoreGiftEvalWindow,
+  summarizeGiftEval,
+  compareGiftEvalScores,
+  giftEvalBaselineForecast,
+  seasonalityFromFreq,
+  truncateGiftEvalContext,
+} from '@agentix-e/timesfm-core/benchmarks';
+
+const window = {
+  config: 'ett1_H_short',
+  frequency: 'H',
+  history,
+  future,
+};
+const context = truncateGiftEvalContext(window.history, 2048);
+const modelForecast = await runModel(context, window.future.length); // { point, quantiles: [q10..q90] }
+const modelScores = scoreGiftEvalWindow(window, modelForecast);
+const baselineScores = scoreGiftEvalWindow(
+  window,
+  giftEvalBaselineForecast(window, 'seasonal-naive'),
+);
+const summary = summarizeGiftEval([modelScores]);
+const comparison = compareGiftEvalScores([modelScores], [baselineScores]);
+console.log(summary.wql, comparison.wqlRatio, seasonalityFromFreq(window.frequency));
+```
+
+- **Metric definitions**: MASE uses GluonTS seasonality derived from the raw
+  frequency when `window.seasonality` is omitted (`15T → 96`, `10T → 144`,
+  `H → 24`, `D → 1`, `W → 1`, `M → 12`, `Q → 4`, `A → 1`, `B → 5`, with
+  multipliers required to divide the base period); WQL averages pinball loss
+  (×2) over q10..q90 normalized by `mean|y|`; NaN future values are masked and
+  forecasts must be finite.
+- **Paired comparison**: `compareGiftEvalScores` pairs windows by position and
+  reports geometric-mean ratios plus win/tie/loss counts for WQL and MAE.
+- **Benchmark CLI**: `pnpm benchmark:gift-eval -- --data <subset.jsonl> --timesfm-model <onnx> --chronos-model <onnx>` runs the deterministic subset created by `python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>` (21 short-term configs, 940 windows) and writes `docs/benchmark/gift-eval-head-to-head.{json,md}`. See `docs/benchmark/GIFT-EVAL.md` for the protocol, measured results and the gap to the public leaderboard.
 
 ---
 

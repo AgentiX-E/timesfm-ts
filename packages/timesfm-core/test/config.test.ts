@@ -2,7 +2,7 @@
  * Tests for the configuration module.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   createForecastConfig,
   validateAndNormalizeConfig,
@@ -177,6 +177,45 @@ describe('suggestBatchSize', () => {
     const bs = suggestBatchSize();
     expect(bs).toBeGreaterThanOrEqual(1);
     expect(bs).toBeLessThanOrEqual(16);
+  });
+
+  describe('browser/unknown-host memory detection', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('uses navigator.deviceMemory when Node os is unavailable', () => {
+      vi.spyOn(process, 'getBuiltinModule').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      vi.stubGlobal('navigator', { deviceMemory: 8 });
+      // 8 GB * 0.5 - 1.5 GB overhead = 2.5 GB → floor(2.5 / 0.2) = 12
+      expect(suggestBatchSize()).toBe(12);
+      // Explicit free memory still bypasses detection.
+      expect(suggestBatchSize(8, 1)).toBe(16);
+    });
+
+    it('falls back to batch size 1 when neither API is usable', () => {
+      vi.spyOn(process, 'getBuiltinModule').mockReturnValue({});
+      vi.stubGlobal('navigator', undefined);
+      expect(suggestBatchSize()).toBe(1);
+    });
+
+    it('ignores non-positive or non-finite freemem results', () => {
+      vi.spyOn(process, 'getBuiltinModule').mockReturnValue({
+        freemem: () => 0,
+      });
+      vi.stubGlobal('navigator', { deviceMemory: 4 });
+      // 4 GB * 0.5 - 1.5 GB = 0.5 GB → floor(0.5 / 0.2) = 2
+      expect(suggestBatchSize()).toBe(2);
+    });
+
+    it('ignores invalid deviceMemory values', () => {
+      vi.spyOn(process, 'getBuiltinModule').mockReturnValue(undefined);
+      vi.stubGlobal('navigator', { deviceMemory: 0 });
+      expect(suggestBatchSize()).toBe(1);
+    });
   });
 });
 

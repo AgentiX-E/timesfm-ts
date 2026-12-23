@@ -70,3 +70,19 @@ export type {
   SuiteMetricSummary,
   WindowConfig,
 } from './types.js';
+export {
+  compareGiftEvalScores,
+  geometricMean,
+  giftEvalBaselineForecast,
+  scoreGiftEvalWindow,
+  summarizeGiftEval,
+  truncateGiftEvalContext,
+} from './gift-eval.js';
+export type {
+  GiftEvalBaselineMethod,
+  GiftEvalComparison,
+  GiftEvalForecast,
+  GiftEvalSummary,
+  GiftEvalWindow,
+  GiftEvalWindowScores,
+} from './gift-eval.js';

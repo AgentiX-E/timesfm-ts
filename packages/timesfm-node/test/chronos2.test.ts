@@ -324,18 +324,45 @@ describe('Chronos2Forecaster tensor construction', () => {
       covariates: [{ history: series([9, 8]) }],
     });
     const feeds = session.calls[0]!;
-    expect(feeds['context']!.dims).toEqual([2, 4]);
-    // Target keeps its last 4 entries: [NaN, 4, 5, 6].
+    // Context width is rounded up to a multiple of the 16-step output patch size.
+    expect(feeds['context']!.dims).toEqual([2, 16]);
+    // Target truncates to maxContext (4) and keeps its right-most window [NaN, 4, 5, 6].
     const context = feeds['context']!.data as Float32Array;
-    expect(context.slice(0, 4)).toEqual(Float32Array.from([NaN, 4, 5, 6]));
-    // Covariate is left-padded with NaN to width 4.
-    expect(Number.isNaN(context[4]!)).toBe(true);
-    expect(Number.isNaN(context[5]!)).toBe(true);
-    expect(context[6]).toBe(9);
-    expect(context[7]).toBe(8);
+    expect(context.slice(0, 12).every((v) => Number.isNaN(v))).toBe(true);
+    expect(context.slice(12, 16)).toEqual(Float32Array.from([NaN, 4, 5, 6]));
+    // Covariate is right-aligned and left-padded with NaN to width 16.
+    expect(context.slice(16, 30).every((v) => Number.isNaN(v))).toBe(true);
+    expect(context[30]).toBe(9);
+    expect(context[31]).toBe(8);
     const mask = feeds['attention_mask']!.data as Float32Array;
-    expect(Array.from(mask)).toEqual([0, 1, 1, 1, 0, 0, 1, 1]);
-    expect(feeds['attention_mask']!.dims).toEqual([2, 4]);
+    expect(Array.from(mask.slice(0, 12))).toEqual(new Array(12).fill(0));
+    expect(Array.from(mask.slice(12, 16))).toEqual([0, 1, 1, 1]);
+    expect(Array.from(mask.slice(16, 30))).toEqual(new Array(14).fill(0));
+    expect(Array.from(mask.slice(30, 32))).toEqual([1, 1]);
+    expect(feeds['attention_mask']!.dims).toEqual([2, 16]);
+  });
+
+  it('aligns context length up to the output patch size for every series length', async () => {
+    const session = createMockSession();
+    const forecaster = new Chronos2Forecaster(session, { outputPatchSize: 8, maxContext: 40 });
+    await forecaster.forecast({
+      targets: [series(new Array(9).fill(1))],
+      horizon: 8,
+    });
+    expect(session.calls[0]!['context']!.dims).toEqual([1, 16]);
+    // A series whose length is already a patch multiple is not padded further.
+    await forecaster.forecast({
+      targets: [series(new Array(40).fill(1))],
+      horizon: 8,
+    });
+    expect(session.calls[1]!['context']!.dims).toEqual([1, 40]);
+    // A series longer than maxContext is truncated to maxContext first.
+    await forecaster.forecast({
+      targets: [series(new Array(64).fill(2))],
+      horizon: 8,
+    });
+    expect(session.calls[2]!['context']!.dims).toEqual([1, 40]);
+    expect((session.calls[2]!['context']!.data as Float32Array).slice(-1)[0]).toBe(2);
   });
 
   it('marks interior NaNs as missing without shifting values', async () => {
@@ -347,11 +374,14 @@ describe('Chronos2Forecaster tensor construction', () => {
     });
     const feeds = session.calls[0]!;
     const context = feeds['context']!.data as Float32Array;
-    expect(context[0]).toBe(1);
-    expect(Number.isNaN(context[1]!)).toBe(true);
-    expect(context[2]).toBe(3);
-    expect(Array.from(feeds['attention_mask']!.data as Float32Array)).toEqual([1, 0, 1]);
-    expect(feeds['context']!.dims).toEqual([1, 3]);
+    expect(context.slice(0, 13).every((v) => Number.isNaN(v))).toBe(true);
+    expect(context[13]).toBe(1);
+    expect(Number.isNaN(context[14]!)).toBe(true);
+    expect(context[15]).toBe(3);
+    const mask = feeds['attention_mask']!.data as Float32Array;
+    expect(Array.from(mask.slice(0, 13))).toEqual(new Array(13).fill(0));
+    expect(Array.from(mask.slice(13, 16))).toEqual([1, 0, 1]);
+    expect(feeds['context']!.dims).toEqual([1, 16]);
   });
 
   it('populates future covariates with masks and NaN padding', async () => {

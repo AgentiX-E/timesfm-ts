@@ -10,7 +10,6 @@
  * @module model-descriptor
  */
 
-import * as path from 'node:path';
 import { TIMESFM_25_CONFIG, type ModelConfig } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -234,7 +233,7 @@ export async function resolveModelConfig(
   modelPath: string,
   fallback: ModelConfig = TIMESFM_25_CONFIG,
 ): Promise<{ config: ModelConfig; descriptor: ModelDescriptor | null }> {
-  const dir = path.dirname(modelPath);
+  const dir = dirnameOf(modelPath);
   const descriptor = await loadModelDescriptor(dir);
 
   if (descriptor) {
@@ -250,10 +249,42 @@ export async function resolveModelConfig(
 // ---------------------------------------------------------------------------
 
 /**
- * Platform-agnostic file read. In Node.js, uses fs/promises.
+ * Directory component of a POSIX or Windows path / URL, without relying on
+ * `node:path` so the module also loads in browsers.
+ */
+function dirnameOf(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const index = normalized.lastIndexOf('/');
+  if (index < 0) return '.';
+  if (index === 0) return '/';
+  return normalized.slice(0, index);
+}
+
+/**
+ * Platform-agnostic file read. In Node.js, resolves `node:fs/promises` at
+ * call time through a variable specifier so bundlers targeting browsers do
+ * not try to bundle the Node built-in. In browsers the import fails and a
+ * synthetic `ENOENT` error is thrown, which callers treat as "no descriptor
+ * on disk" and fall back to the injected/config default.
  */
 async function readJsonFile(filePath: string): Promise<string> {
-  // Dynamic import to avoid bundling issues
-  const { readFile } = await import('node:fs/promises');
-  return readFile(filePath, 'utf-8');
+  const moduleName = 'node:fs/promises';
+  let fs: { readFile?: (path: string, encoding: string) => Promise<string> } | null = null;
+  try {
+    fs = (await import(/* @vite-ignore */ moduleName)) as {
+      readFile?: (path: string, encoding: string) => Promise<string>;
+    };
+  } catch {
+    fs = null;
+  }
+  if (typeof fs?.readFile !== 'function') {
+    const error = new Error(
+      `Descriptor file is not readable in this runtime: ${filePath}`,
+    ) as Error & {
+      code?: string;
+    };
+    error.code = 'ENOENT';
+    throw error;
+  }
+  return fs.readFile(filePath, 'utf-8');
 }

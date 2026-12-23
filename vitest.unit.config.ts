@@ -26,6 +26,7 @@ export default defineConfig({
         __dirname,
         'packages/timesfm-core/src/benchmarks/index.ts',
       ),
+      '@agentix-e/timesfm-core/browser': resolve(__dirname, 'packages/timesfm-core/src/browser.ts'),
       '@agentix-e/timesfm-core/xreg': resolve(__dirname, 'packages/timesfm-core/src/xreg/index.ts'),
       '@agentix-e/timesfm-core/hierarchical': resolve(
         __dirname,
@@ -80,6 +81,7 @@ export default defineConfig({
       ],
       exclude: [
         'packages/*/src/index.ts', // barrel re-exports — no runtime logic
+        'packages/timesfm-core/src/browser.ts', // browser-safe barrel re-exports only
         'packages/timesfm-cli/src/cli.ts', // Commander entry point (IO-only)
         'packages/timesfm-core/src/model.ts', // requires real ONNX model (integration tier)
         'packages/timesfm-node/src/node-engine.ts', // requires real ONNX model (integration tier)

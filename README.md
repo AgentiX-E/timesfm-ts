@@ -38,7 +38,8 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
 - **Host integration** — lazy optional runtime loading, explicit forecast validation, ordered batch API, lifecycle-managed forecaster and stable error codes
-- **Verified accuracy** — rolling-origin evaluation (GIFT-Eval metrics: MASE, weighted quantile loss, 80% coverage) against naive, seasonal-naive and mean baselines, gated in CI; see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/)
+- **Verified accuracy** — rolling-origin evaluation (GIFT-Eval metrics: MASE, weighted quantile loss, 80% coverage) against naive, seasonal-naive and mean baselines, gated in CI, plus a same-protocol GIFT-Eval head-to-head on real parquet windows vs the Chronos-2 backend; see [latest benchmark](https://agentix-e.github.io/timesfm-ts/benchmark/) and [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md)
+- **Browser-ready** — browser-safe `@agentix-e/timesfm-core/browser` entry (no Node built-ins), serialized `onnxruntime-web` WASM sessions, and a Playwright/Chromium E2E suite (`pnpm test:e2e`) verifying real WASM inference end to end
 
 ## Packages
 
@@ -49,7 +50,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 | `@agentix-e/timesfm-web`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web) | **Browser** engine (`onnxruntime-web`: WASM / WebGPU / WebGL); re-exports the full core API                                                                                                                |
 | `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `forecast` / `info`, CSV I/O)                                                                                                                                                  |
 
-Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
+Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/browser` (browser-safe entry without Node built-ins), `/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
 
 > **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback) and downloaded on demand through one shared download engine.
 
@@ -299,6 +300,26 @@ Episodes count the evaluated windows for the `--max-series 10` default (10 serie
 
 `pnpm benchmark:accuracy` runs the bundled monthly/daily/hourly suites and deterministic fixtures and fails (`--check`) when a suite has `mae_vs_naive >= 1`, `wql_vs_naive >= 1`, `mase >= 1`, or 80% coverage outside `0.70..0.95`.
 
+#### GIFT-Eval head-to-head (TimesFM 2.5 vs Chronos-2)
+
+`pnpm benchmark:gift-eval` runs both shipped ONNX backends on identical real
+`Salesforce/GiftEvalParquet` windows (21 short-term configs across all seven
+GIFT-Eval domains, 940 windows) with the leaderboard metric definitions
+(GluonTS seasonality, MASE, |y|-normalized WQL, 80% coverage) and paired
+comparisons. Full methodology and tables: [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md)
+and [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md).
+
+| Model          | Windows |  MASE |    WQL | 80% coverage | normMASE (geo) |
+| -------------- | ------: | ----: | -----: | -----------: | -------------: |
+| TimesFM 2.5    |     940 | 3.364 | 0.3296 |        0.802 |         0.6766 |
+| Chronos-2      |     940 | 3.268 | 0.3251 |        0.769 |         0.6631 |
+| Seasonal naive |     940 | 4.402 | 0.5018 |        0.129 |          1.000 |
+
+Paired head-to-head: Chronos-2 has lower WQL (ratio TF/Ch = 1.0305, wins 488 of
+940 windows) while TimesFM 2.5 has slightly lower MAE (ratio 0.9841, wins 485 of
+940). On the public 97-config leaderboard neither shipped weight set is SOTA;
+the report lists the current leaders and the roadmap to close the gap.
+
 ## ForecastConfig Reference
 
 | Parameter                   | Type    | Default | Description                                                                  |
@@ -449,6 +470,7 @@ timesfm-ts/
 │   ├── timesfm-core/               # Core engine + all runtime-agnostic capabilities
 │   │   ├── src/
 │   │   │   ├── index.ts            # Public API (re-exports every capability)
+│   │   │   ├── browser.ts          # Browser-safe entry (subpath ./browser)
 │   │   │   ├── model.ts            # TimesFMModel class
 │   │   │   ├── config.ts           # Configuration management
 │   │   │   ├── validation.ts       # Request validation (context/horizon gates)
@@ -480,12 +502,13 @@ timesfm-ts/
 │   │   │   ├── web-engine.ts       # onnxruntime-web engine (WASM/WebGPU/WebGL)
 │   │   │   ├── model-loader.ts     # fetch() model loader
 │   │   │   └── benchmarks.ts       # ./benchmarks subpath re-export
-│   │   └── test/
+│   │   ├── test/
+│   │   └── test-e2e/               # Playwright/Chromium browser E2E suite
 │   └── timesfm-cli/                # CLI tool
 │       ├── src/{cli.ts,csv-forecast.ts}
 │       └── test/
 ├── benchmarks/multivariate/        # Evaluation protocols (fev-bench, GIFT-Eval, ProbTS)
-├── docs/                           # Guides, architecture, ADRs
+├── docs/                           # Guides, architecture, ADRs, benchmark reports
 ├── scripts/                        # Pipeline, export, benchmark, download scripts
 ├── .github/workflows/              # CI/CD automation
 └── models/                         # Model descriptors + local ONNX models (onnx gitignored)
@@ -508,6 +531,10 @@ pnpm run test:watch
 pnpm run lint
 pnpm run benchmark
 pnpm run benchmark:multivariate
+pnpm run benchmark:gift-eval
+
+# Real-browser E2E (Playwright/Chromium + onnxruntime-web WASM)
+pnpm run test:e2e
 
 # Download & verify the optional Chronos-2 ONNX graph
 # (source selector: auto | github | huggingface | custom)

@@ -9,7 +9,7 @@
 
 ## Overview
 
-`@agentix-e/timesfm-web` enables TimesFM inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB ONNX model via `fetch()` with streaming. The root entry re-exports the full `@agentix-e/timesfm-core` API (model, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters), and the `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
+`@agentix-e/timesfm-web` enables TimesFM inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB ONNX model via `fetch()` with streaming. The package re-exports the browser-safe `@agentix-e/timesfm-core/browser` entry (model, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters) with **no Node-only imports**, so bundlers such as esbuild, Vite and webpack never pull in `fs`, `os`, `path` or the downloader's HTTP stack. The `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
 
 ### Backend Support
 
@@ -20,6 +20,13 @@
 | WebGL   | Fallback               | ⚠️ Slow     |
 
 > **Memory note**: The 885 MB model must fit in browser WASM memory (~4 GB limit).
+
+WASM inference uses the single-threaded provider by default; threaded WASM
+(`ort-wasm-simd-threaded`) requires cross-origin isolation (`Cross-Origin-Opener-Policy:
+same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). The engine serializes
+`session.run()` calls because onnxruntime-web's WASM backend rejects concurrent runs
+on the same session (the model runs a mirrored flip-invariance pass alongside the
+main decode when `forceFlipInvariance` is enabled).
 
 ## Installation
 
@@ -32,7 +39,11 @@ npm install @agentix-e/timesfm-web onnxruntime-web
 ## Quick Start
 
 ```typescript
-import { TimesFMModel, createForecastConfig, TIMESFM_25_CONFIG } from '@agentix-e/timesfm-core';
+import {
+  TimesFMModel,
+  createForecastConfig,
+  TIMESFM_25_CONFIG,
+} from '@agentix-e/timesfm-core/browser';
 import { TimesFMWebInferenceEngine, loadModelFromUrl } from '@agentix-e/timesfm-web';
 
 // 1. Download the model via fetch() with progress tracking
@@ -51,7 +62,7 @@ const model = await TimesFMModel.fromPretrained({
 });
 
 // 4. Compile and forecast
-model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }));
+model.compile(createForecastConfig({ maxContext: 512, maxHorizon: 256 }, model.modelConfig));
 const result = await model.forecast(24, [
   new Float32Array([
     /* historical values */
@@ -63,6 +74,43 @@ console.log(result.quantileForecast); // Shape: [1, 10, 24] -> [series][quantile
 
 await model.dispose();
 ```
+
+> Always import core symbols from `@agentix-e/timesfm-core/browser` (or from
+> `@agentix-e/timesfm-web`, which re-exports it) in browser bundles. The Node root
+> entry `@agentix-e/timesfm-core` re-exports downloaders that depend on `node:fs`,
+> `node:os` and the proxy-aware HTTP client.
+
+## Browser Integration Notes
+
+- **onnxruntime-web assets**: Serve `ort.min.mjs` plus the matching
+  `ort-wasm-simd-threaded.*` files from your origin and map `onnxruntime-web` to
+  `ort.min.mjs` (for example with an import map or your bundler). When
+  `wasmPaths` is not configured, the engine derives the jsdelivr CDN path from
+  the runtime's own `ort.env.version`, so JS and WASM stay version-matched.
+- **Provider fallback**: Construction accepts an ordered `providers` list (default
+  `webgpu → wasm → webgl`); a failed provider logs through the injected logger and
+  the next provider is attempted.
+- **Model loading**: Pass a URL string, a pre-fetched `ArrayBuffer`, or use
+  `loadModelFromUrl()` for streaming progress events; `load()` reports load/forecast
+  timing and supports `engine.isLoaded()`.
+- **Errors**: Invalid model bytes and runtime failures surface as `InferenceError`
+  (`code: 'ERR_INFERENCE_FAILED'`, `isTimesFMError(error) === true`).
+
+## Testing
+
+```bash
+pnpm build
+pnpm test:e2e
+```
+
+The E2E suite (`vitest.e2e.config.ts`) bundles this package with esbuild for
+`platform: browser`, serves it with COOP/COEP headers, and drives headless
+Chromium through Playwright. It verifies the complete pipeline against a tiny
+deterministic ONNX fixture (exact numeric equality with the fixture's known
+output, cross-patch autoregressive decoding, determinism across runs, context
+dependence, buffer preloading with progress events, `webgpu → wasm` fallback and
+malformed-model errors). Set `TIMESFM_WEB_E2E_MODEL=/path/to/timesfm-2.5.onnx`
+to also load and forecast with the full 885 MB model inside Chromium.
 
 ## API Documentation
 

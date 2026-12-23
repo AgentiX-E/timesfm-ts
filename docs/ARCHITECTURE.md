@@ -180,15 +180,18 @@ Exogenous covariate support with Ridge regression:
 
 ### 8. Web Inference Engine
 
-**File**: `packages/timesfm-web/src/web-engine.ts`
+**Files**: `packages/timesfm-web/src/web-engine.ts`, `packages/timesfm-core/src/browser.ts`
 
 Browser-compatible inference via onnxruntime-web:
 
+- **Browser-safe core entry**: `@agentix-e/timesfm-core/browser` re-exports the full core API without Node-only modules (`node:fs`, `node:os`, `node:path`, downloaders) so `platform: browser` bundles never pull in Node built-ins. `@agentix-e/timesfm-web` re-exports this entry; descriptor/config helpers fall back gracefully (free memory via `navigator.deviceMemory` or `undefined`; descriptor reads throw an `ENOENT`-compatible error when no filesystem exists).
 - **Pluggable backends**: WebGPU (fastest), WASM (universal), WebGL (legacy)
 - **Automatic fallback**: Tries providers in order until one succeeds
 - **Model loading**: Accepts URL strings (fetched) or pre-loaded ArrayBuffers
 - **Implements `IInferenceEngine`**: Can be injected into `TimesFMModel.fromPretrained()` for browser use
-- **CDN WASM**: Falls back to jsdelivr CDN when onnxruntime-web WASM binary is not locally resolvable
+- **Serialized session runs**: `forward()` and warm-up calls are chained through a per-engine promise queue because onnxruntime-web's WASM backend rejects concurrent `session.run()` calls on one session; this matters when `forceFlipInvariance` runs the main and mirrored decodes together.
+- **CDN WASM**: Falls back to jsdelivr CDN using the runtime's own `ort.env.version` (overridable via the constructor's `cdnVersion`) so JS and WASM artifacts stay version-matched
+- **Real-browser E2E**: `packages/timesfm-web/test-e2e/browser-e2e.test.ts` (config `vitest.e2e.config.ts`, `pnpm test:e2e`) bundles the built packages with esbuild for `platform: browser`, serves them with COOP/COEP headers, and drives headless Chromium. A deterministic tiny ONNX fixture verifies the full preprocessing → tokenization → ONNX → postprocessing pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, provider fallback and structured `InferenceError`s; `TIMESFM_WEB_E2E_MODEL` enables the full 885 MB model test.
 
 ### 9. Hierarchical Reconciliation Engine
 
@@ -231,13 +234,14 @@ forecaster and models the dependence of its residuals:
 
 **Files**: `packages/timesfm-core/src/benchmarks/*` (`@agentix-e/timesfm-core/benchmarks`)
 
-| File          | Responsibility                                                                                                                                                         |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `types.ts`    | `CanonicalEpisode`, task/window configs, protocol metric result types                                                                                                  |
-| `loaders.ts`  | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `parseExportRecords`, `resolveCutoffs`, `validateEpisode`                                             |
-| `metrics.ts`  | `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, GIFT CSV formatting                                                                           |
-| `runner.ts`   | `evaluateEpisode`, `evaluateSuite`, `SUMMARY_EXTRACTORS`                                                                                                               |
-| `accuracy.ts` | `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `evaluateAccuracySuite` — rolling-origin accuracy suite with naive/seasonal-naive/mean baselines |
+| File           | Responsibility                                                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `types.ts`     | `CanonicalEpisode`, task/window configs, protocol metric result types                                                                                                                                          |
+| `loaders.ts`   | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `parseExportRecords`, `resolveCutoffs`, `validateEpisode`                                                                                     |
+| `metrics.ts`   | `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, GIFT CSV formatting                                                                                                                   |
+| `runner.ts`    | `evaluateEpisode`, `evaluateSuite`, `SUMMARY_EXTRACTORS`                                                                                                                                                       |
+| `accuracy.ts`  | `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `evaluateAccuracySuite` — rolling-origin accuracy suite with naive/seasonal-naive/mean baselines                                         |
+| `gift-eval.ts` | `scoreGiftEvalWindow`, `summarizeGiftEval`, `compareGiftEvalScores`, `geometricMean`, `giftEvalBaselineForecast`, `truncateGiftEvalContext` — GIFT-Eval/fev metric definitions and paired head-to-head helpers |
 
 Episode windows are strictly causal: `history` precedes each cutoff and
 `future` holds held-out observations. The runner calibrates the dependence
@@ -249,6 +253,8 @@ confidence intervals per metric.
 
 `accuracy.ts` adds a univariate rolling-origin suite for accuracy regression gating. It builds episodes from raw series with the same cutoff rules (`resolveCutoffs`), scores the model and classical baselines (`naive`, `seasonal-naive`, `mean`) with `giftEvalMetrics` on identical windows, and reports per-method means plus model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …) and empirical 80% interval coverage. Baseline quantile paths are the baseline point forecast plus empirical quantiles of its in-sample one-step residuals; no future values are used. `scripts/accuracy-benchmark.mts` runs the bundled monthly/daily/hourly suites and deterministic fixtures in CI with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, coverage `0.70..0.95`).
 
+`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5 and Chronos-2 on identical windows with per-window error isolation and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
+
 ### 12. Chronos-2 Backend and Model Downloader
 
 **Files**: `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts}`
@@ -257,7 +263,10 @@ An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
 batch; rows with equal `group_ids` share group attention. Missing context and
 unknown future values are encoded as `NaN` with mask `0`. Horizons are padded
-to the 16-step output patch size. The forecaster validates the graph contract,
+to the 16-step output patch size, and the context window is rounded up to a
+multiple of the patch size with NaN left-padding (mask `0`) so the graph's
+reshape nodes receive a valid patch-aligned tensor while the latest
+observation stays right-aligned. The forecaster validates the graph contract,
 interpolates standard q10..q90 from the 21 native quantiles, integrates the
 mean, enforces monotone quantiles and wraps session errors in `InferenceError`.
 

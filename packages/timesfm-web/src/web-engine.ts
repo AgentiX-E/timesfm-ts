@@ -25,7 +25,7 @@
  * ## Usage
  *
  * ```typescript
- * import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core';
+ * import { TimesFMModel, createForecastConfig } from '@agentix-e/timesfm-core/browser';
  * import { TimesFMWebInferenceEngine } from '@agentix-e/timesfm-web';
  *
  * const engine = new TimesFMWebInferenceEngine(config);
@@ -47,7 +47,7 @@ import {
   type ModelConfig,
   type IInferenceEngine,
   type RawModelOutput,
-} from '@agentix-e/timesfm-core';
+} from '@agentix-e/timesfm-core/browser';
 
 // ---------------------------------------------------------------------------
 // Logger interface
@@ -96,7 +96,10 @@ export async function detectNodeWasmPath(
 ): Promise<string | null> {
   try {
     const pkgDir = await resolveEntry();
-    const { dirname } = await import('node:path');
+    const pathModule = 'node:path';
+    const { dirname } = (await import(/* @vite-ignore */ pathModule)) as {
+      dirname: (input: string) => string;
+    };
     let distDir = dirname(pkgDir);
     if (!distDir.endsWith('/')) distDir += '/';
     return distDir;
@@ -105,8 +108,20 @@ export async function detectNodeWasmPath(
   }
 }
 
+/**
+ * Version of the loaded onnxruntime-web runtime (`ort.env.version`), used to
+ * pin the jsdelivr CDN fallback to a matching WASM binary.
+ */
+function resolveOrtVersion(ort: unknown): string | null {
+  const env = (ort as { env?: { version?: unknown } } | null)?.env;
+  return typeof env?.version === 'string' && env.version.length > 0 ? env.version : null;
+}
+
 async function defaultOrtEntryResolver(): Promise<string> {
-  const { createRequire } = await import('node:module');
+  const moduleName = 'node:module';
+  const { createRequire } = (await import(/* @vite-ignore */ moduleName)) as {
+    createRequire: (url: string) => { resolve: (id: string) => string };
+  };
   const req = createRequire(import.meta.url);
   return req.resolve('onnxruntime-web');
 }
@@ -135,18 +150,29 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
   /** Custom WASM path for onnxruntime-web (used in Node.js testing). */
   private _wasmPath: string | null = null;
 
-  /** Custom CDN version for the browser WASM fallback. */
-  private _cdnVersion: string;
+  /** Custom CDN version for the browser WASM fallback (null = match runtime). */
+  private _cdnVersion: string | null;
 
   /** Optional structured logger for diagnostics. When omitted, falls back to `console`. */
   private _logger: WebEngineLogger;
+
+  /**
+   * Serialises `session.run()` calls. onnxruntime-web's WASM backend allows
+   * only one in-flight run per session and throws `Session already started`
+   * when `TimesFMModel` issues the main and flip-invariance decodes via
+   * `Promise.all` (a pattern that is safe with onnxruntime-node but not with
+   * ort-web WASM).
+   */
+  private _runChain: Promise<unknown> = Promise.resolve();
 
   /**
    * @param config          Model architecture configuration.
    * @param executionProviders  Execution providers to try, in order.
    *                            Default: `['webgpu', 'wasm']`
    * @param cdnVersion      onnxruntime-web CDN version for browser WASM fallback.
-   *                        Default: matches the package's peerDependency version.
+   *                        Default: the version reported by the loaded
+   *                        `onnxruntime-web` runtime (`env.version`), so the
+   *                        fetched WASM binary always matches the JS API.
    * @param logger          Optional structured logger for diagnostics.
    *                        When omitted, provider selection messages are silenced
    *                        (only the final loaded provider is logged).
@@ -154,12 +180,12 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
   constructor(
     config: ModelConfig,
     executionProviders: Array<'webgpu' | 'wasm' | 'webgl'> = ['webgpu', 'wasm'],
-    cdnVersion: string = '1.22.0',
+    cdnVersion?: string,
     logger?: WebEngineLogger,
   ) {
     this._config = config;
     this._providers = executionProviders;
-    this._cdnVersion = cdnVersion;
+    this._cdnVersion = cdnVersion ?? null;
     this._logger = logger ?? defaultLogger;
   }
 
@@ -207,8 +233,9 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
       // Try Node.js detection: resolve onnxruntime-web from node_modules.
       // Browser fallback: jsdelivr CDN with the configured version.
       const detected = await detectNodeWasmPath();
+      const cdnVersion = this._cdnVersion ?? resolveOrtVersion(ort) ?? '1.27.0';
       ort.env.wasm.wasmPaths =
-        detected ?? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${this._cdnVersion}/dist/`;
+        detected ?? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${cdnVersion}/dist/`;
     }
 
     // Disable multi-threading in browser (not supported in all contexts)
@@ -263,6 +290,16 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
       lastError: lastError?.message,
     });
     throw new InferenceError(errorMsg);
+  }
+
+  /** Queue a session run behind any in-flight run and return its result. */
+  private _serializeRun<T>(task: () => Promise<T>): Promise<T> {
+    const next = this._runChain.then(task, task);
+    this._runChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   // -----------------------------------------------------------------------
@@ -358,7 +395,7 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
         [inputName]: new ort.Tensor('float32', flatInputs, [1, runtimePatches, tokenizerLen]),
       };
 
-      const results = await session.run(feeds);
+      const results = await this._serializeRun(() => session.run(feeds));
 
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports
       const extract = (t: import('onnxruntime-web').Tensor | undefined): Float32Array => {
@@ -424,7 +461,8 @@ export class TimesFMWebInferenceEngine implements IInferenceEngine {
     const feeds: Record<string, import('onnxruntime-web').Tensor> = {};
     feeds[inputName] = inputTensor;
 
-    await this._session.run(feeds);
+    const session = this._session;
+    await this._serializeRun(() => session.run(feeds));
   }
 
   async dispose(): Promise<void> {

@@ -37,7 +37,7 @@
  * @module timesfm-web
  */
 
-export * from '@agentix-e/timesfm-core';
+export * from '@agentix-e/timesfm-core/browser';
 export { TimesFMWebInferenceEngine } from './web-engine.js';
 export type { WebEngineLogger } from './web-engine.js';
 export { loadModelFromUrl, checkModelAvailability } from './model-loader.js';

@@ -59,6 +59,7 @@ The project follows a strict layered architecture with dependency injection:
 - Multivariate dependence layer (subpath `./multivariate`): `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `energyScore`, `variogramScore`, `serializeDependenceModel`/`deserializeDependenceModel`
 - Benchmark protocol adapters (subpath `./benchmarks`): `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 - Rolling-origin accuracy suite (subpath `./benchmarks`): `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `evaluateAccuracySuite`, `ACCURACY_BASELINES` — strictly causal windows, naive/seasonal-naive/mean baselines with empirical residual quantile bands, GIFT-Eval metrics (MAE/RMSE/MASE/WQL), empirical 80% coverage, and `ratios` (`mae_vs_naive`, `wql_vs_naive`, …) for CI accuracy gates (`pnpm benchmark:accuracy`, `scripts/accuracy-benchmark.mts --check`)
+- GIFT-Eval head-to-head (subpath `./benchmarks`, `scripts/gift-eval-benchmark.mts`, `pnpm benchmark:gift-eval`): `scoreGiftEvalWindow` (MASE with GluonTS seasonality from frequency, |y|-normalized WQL q10..q90, MAE/RMSE/coverage80, NaN labels masked, finite forecasts required), `summarizeGiftEval`, `compareGiftEvalScores` (paired geometric-mean ratios + win/tie/loss), `giftEvalBaselineForecast`, `truncateGiftEvalContext`; deterministic subset built by `scripts/prepare-gift-eval-subset.py`; report `docs/benchmark/gift-eval-head-to-head.{json,md}` (21 configs / 940 windows: TimesFM 2.5 normMASE 0.6766, Chronos-2 0.6631, WQL ratio 1.0305, MAE ratio 0.9841; protocol in `docs/benchmark/GIFT-EVAL.md`)
 
 ### Layer 2: Inference Engines
 
@@ -73,7 +74,9 @@ The project follows a strict layered architecture with dependency injection:
 - Supports WebGPU (Chrome 113+, Edge 113+), WASM (all modern browsers), WebGL (fallback)
 - Automatic provider fallback: tries webgpu → wasm → webgl
 - Accepts model as URL string or pre-loaded ArrayBuffer
-- WASM binary path auto-detection (Node.js require.resolve → jsdelivr CDN fallback)
+- WASM binary path auto-detection (Node require.resolve → jsdelivr CDN fallback using runtime `ort.env.version`)
+- Serializes `session.run()` per session (WASM backend rejects concurrent runs; needed for flip-invariance decodes)
+- Browser-safe core entry `@agentix-e/timesfm-core/browser` (no Node built-ins); core helpers resolve `node:os`/`node:fs` dynamically with browser fallbacks
 - 885 MB model must fit in WASM ~4GB memory limit
 
 ### Layer 3: Node.js Backend and Chronos-2 (timesfm-node)
@@ -81,13 +84,13 @@ The project follows a strict layered architecture with dependency injection:
 `@agentix-e/timesfm-node` re-exports the complete `@agentix-e/timesfm-core` API and adds:
 
 - **TimesFMNodeEngine** (`onnxruntime-node`): CPU/CUDA/DirectML, concurrent batch inference, dynamic/fixed-shape handling, warmup and `skipWarmup`
-- **Chronos-2 backend** (subpath root exports): `Chronos2Forecaster`, `createChronos2Forecaster`, `loadChronos2Session`, `wrapOrtSession` — dynamic ONNX graph `context/group_ids/attention_mask/future_covariates/future_covariates_mask → quantile_preds [B,21,H]`; joint group attention when rows share `group_ids`; known-future covariates via `Chronos2Covariate`; horizon padded to 16-step output patches; native quantiles 0.01..0.99 mapped to standard q10..q90; external Apache-2.0 weights not bundled
+- **Chronos-2 backend** (subpath root exports): `Chronos2Forecaster`, `createChronos2Forecaster`, `loadChronos2Session`, `wrapOrtSession` — dynamic ONNX graph `context/group_ids/attention_mask/future_covariates/future_covariates_mask → quantile_preds [B,21,H]`; joint group attention when rows share `group_ids`; known-future covariates via `Chronos2Covariate`; horizon padded to 16-step output patches and context rounded up to a patch multiple with NaN left-padding (mask 0); native quantiles 0.01..0.99 mapped to standard q10..q90; external Apache-2.0 weights not bundled
 - **Verified Chronos-2 downloader**: `downloadChronos2Model`, `defaultChronos2ModelPath` (`~/.cache/timesfm-ts/chronos-2.onnx`), `CHRONOS2_DEFAULT_MODEL_URL` (GitHub Release zip), `CHRONOS2_GITHUB_RELEASE_URL`, `CHRONOS2_HUGGINGFACE_URL`, `CHRONOS2_DEFAULT_MODEL_SHA256/BYTES`, `CHRONOS2_RELEASE_TAG/ASSET`, `CHRONOS2_DESCRIPTOR_FILENAME`; built on the shared engine in `@agentix-e/timesfm-core` (`downloadFile`, `extractZip`, `resolveProxyConfig`, `replaceFile`, `verifyFileIntegrity`), supports `auto` (GitHub Release → pinned Hugging Face revision fallback), `github`, `huggingface`, `custom` (URL) via option/CLI/env; streams to a unique `.partial`, extracts release zips (`chronos-2.onnx` + `chronos-2-descriptor.json`) in a private staging directory, verifies descriptor + pinned SHA-256 + byte count, `replaceFile` atomic replacement (Windows-safe), sidecar-backed cache reuse/corruption repair, retries only transient network/5xx/408/429 errors while 4xx and integrity mismatches fail fast; CLI `pnpm download:chronos2-model` and `timesfm chronos2 setup`; CI caches the verified file
 - **Benchmarks subpath** `@agentix-e/timesfm-node/benchmarks`
 
 ### Layer 3b: Browser Engine (timesfm-web)
 
-`@agentix-e/timesfm-web` supports WebGPU (Chrome 113+, Edge 113+), WASM (all modern browsers) and WebGL (fallback) with automatic provider fallback. Accepts a model as URL string or pre-loaded ArrayBuffer, auto-detects the WASM binary path (Node require.resolve → jsdelivr CDN fallback), re-exports the complete core API and exposes `@agentix-e/timesfm-web/benchmarks`. The 885 MB model must fit in WASM ~4GB memory.
+`@agentix-e/timesfm-web` supports WebGPU (Chrome 113+, Edge 113+), WASM (all modern browsers) and WebGL (fallback) with automatic provider fallback. Accepts a model as URL string or pre-loaded ArrayBuffer, auto-detects the WASM binary path (Node require.resolve → jsdelivr CDN fallback derived from `ort.env.version`), serializes `session.run()` calls, re-exports the browser-safe core entry (`@agentix-e/timesfm-core/browser`, no Node built-ins) and exposes `@agentix-e/timesfm-web/benchmarks`. The 885 MB model must fit in WASM ~4GB memory. Real-browser E2E tests (`pnpm test:e2e`, `vitest.e2e.config.ts`, Playwright/Chromium + esbuild browser bundle + COOP/COEP headers) verify exact preprocess→ONNX→postprocess numerics against a deterministic tiny ONNX fixture, cross-patch autoregressive decoding, determinism, buffer loading with progress events, provider fallback and error mapping; `TIMESFM_WEB_E2E_MODEL` adds the full 885 MB model test.
 
 ### Layer 4: CLI Tool (timesfm-cli)
 - Commander-based CLI with commands: setup, chronos2 setup, forecast, info
@@ -207,7 +210,8 @@ Implementation uses the bundled `undici` `ProxyAgent` dispatcher for real CONNEC
 - **Coverage**: ≥95% on lines/branches/functions/statements (unit tier currently ~100% lines)
 - **No mock models**: Integration tests use real ONNX models (unit tests for the Chronos-2 adapter use a session abstraction)
 - **Multivariate DGP benchmark**: deterministic synthetic suite (`pnpm benchmark:multivariate`) gating copula/VAR recovery and joint scoring
-- **Benchmark protocol tests**: unit tests for fev-bench/GIFT-Eval/ProbTS loaders, metrics and runner, plus `benchmarks-integration.test.ts` running the full episode/suite/covariate protocol against the real TimesFM ONNX model
+- **Browser E2E tests**: Playwright/Chromium (`pnpm test:e2e`) runs the built web bundle with onnxruntime-web WASM against a deterministic tiny ONNX fixture plus an optional full-model test
+- **Benchmark protocol tests**: unit tests for fev-bench/GIFT-Eval/ProbTS loaders, metrics and runner, plus `benchmarks-integration.test.ts` running the full episode/suite/covariate protocol against the real TimesFM ONNX model; `pnpm benchmark:gift-eval` produces the head-to-head TimesFM 2.5 vs Chronos-2 report
 - **Downloader tests**: real local HTTP server tests covering the shared engine (proxy resolution, retries/backoff, progress throttling, stream errors, integrity sidecar), TimesFM source selection and Chronos-2 sources (GitHub release zip, Hugging Face fallback, custom URLs, descriptor/checksum/size verification, cache repair)
 - **Excluded-from-coverage files**: Documented with per-file rationale, verified by ci-coverage-excluded-check.js
 

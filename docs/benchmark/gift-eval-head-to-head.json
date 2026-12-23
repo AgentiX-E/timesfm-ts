@@ -1,0 +1,2524 @@
+{
+  "schema": 2,
+  "benchmark": "gift-eval-parquet-subset",
+  "generatedAt": "2026-12-23T06:06:01.272Z",
+  "protocol": {
+    "dataSource": "Salesforce/GiftEvalParquet (short-term configs)",
+    "dataPath": "gifteval-subset-50.jsonl",
+    "configs": 21,
+    "windows": 940,
+    "windowsPerConfig": [
+      {
+        "config": "bizitobs_l2c_H_short",
+        "windows": 42,
+        "horizon": 48,
+        "frequency": "H",
+        "seasonality": 24
+      },
+      {
+        "config": "car_parts_M_short",
+        "windows": 50,
+        "horizon": 12,
+        "frequency": "M",
+        "seasonality": 12
+      },
+      {
+        "config": "covid_deaths_D_short",
+        "windows": 50,
+        "horizon": 30,
+        "frequency": "D",
+        "seasonality": 1
+      },
+      {
+        "config": "ett1_15T_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "15T",
+        "seasonality": 96
+      },
+      {
+        "config": "ett1_D_short",
+        "windows": 21,
+        "horizon": 30,
+        "frequency": "D",
+        "seasonality": 1
+      },
+      {
+        "config": "ett1_H_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "H",
+        "seasonality": 24
+      },
+      {
+        "config": "ett2_H_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "H",
+        "seasonality": 24
+      },
+      {
+        "config": "hierarchical_sales_W_short",
+        "windows": 50,
+        "horizon": 8,
+        "frequency": "W-WED",
+        "seasonality": 1
+      },
+      {
+        "config": "hospital_M_short",
+        "windows": 50,
+        "horizon": 12,
+        "frequency": "M",
+        "seasonality": 12
+      },
+      {
+        "config": "jena_weather_10T_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "10T",
+        "seasonality": 144
+      },
+      {
+        "config": "m4_daily_D_short",
+        "windows": 50,
+        "horizon": 14,
+        "frequency": "D",
+        "seasonality": 1
+      },
+      {
+        "config": "m4_hourly_H_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "H",
+        "seasonality": 24
+      },
+      {
+        "config": "m4_monthly_M_short",
+        "windows": 50,
+        "horizon": 18,
+        "frequency": "M",
+        "seasonality": 12
+      },
+      {
+        "config": "m4_quarterly_Q_short",
+        "windows": 50,
+        "horizon": 8,
+        "frequency": "Q-DEC",
+        "seasonality": 4
+      },
+      {
+        "config": "m4_weekly_W_short",
+        "windows": 50,
+        "horizon": 13,
+        "frequency": "W-SUN",
+        "seasonality": 1
+      },
+      {
+        "config": "m4_yearly_A_short",
+        "windows": 50,
+        "horizon": 6,
+        "frequency": "A-DEC",
+        "seasonality": 1
+      },
+      {
+        "config": "saugeen_M_short",
+        "windows": 7,
+        "horizon": 12,
+        "frequency": "M",
+        "seasonality": 12
+      },
+      {
+        "config": "solar_10T_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "10T",
+        "seasonality": 144
+      },
+      {
+        "config": "sz_taxi_H_short",
+        "windows": 50,
+        "horizon": 48,
+        "frequency": "H",
+        "seasonality": 24
+      },
+      {
+        "config": "temperature_rain_D_short",
+        "windows": 50,
+        "horizon": 30,
+        "frequency": "D",
+        "seasonality": 1
+      },
+      {
+        "config": "us_births_D_short",
+        "windows": 20,
+        "horizon": 30,
+        "frequency": "D",
+        "seasonality": 1
+      }
+    ],
+    "contextCap": 2048,
+    "metrics": {
+      "mase": "MAE / mean |y_t - y_{t-m}| over history, m = GluonTS seasonality",
+      "wql": "mean over q10..q90 of mean pinball loss (x2) / mean |y_true|",
+      "masking": "NaN future positions ignored; forecasts must be finite",
+      "aggregation": "equal weight per window; normalized MASE = model MASE / seasonal-naive MASE per config, geometric mean over configs"
+    },
+    "leaderboardReference": {
+      "source": "GIFT-Eval leaderboard (SalesforceAIResearch/gift-eval results/*/all_results.csv, MASE[0.5] divided by Seasonal_Naive per config, geometric mean over 97 configs)",
+      "snapshot": "2026-12-23",
+      "models": [
+        {
+          "name": "Acto-Agent-1",
+          "type": "agentic",
+          "mase": 0.6046,
+          "note": "overall #1"
+        },
+        {
+          "name": "PDM-Nano",
+          "type": "zero-shot",
+          "mase": 0.637,
+          "note": "best zero-shot"
+        },
+        {
+          "name": "Chronos-3 (Large)",
+          "type": "pretrained",
+          "mase": 0.6372,
+          "note": "best pretrained"
+        },
+        {
+          "name": "TimesFM-3",
+          "type": "zero-shot",
+          "mase": 0.6668,
+          "note": "newer TimesFM weights"
+        },
+        {
+          "name": "TiRex-2-Pretrained",
+          "type": "pretrained",
+          "mase": 0.6777,
+          "note": ""
+        },
+        {
+          "name": "Chronos-2",
+          "type": "pretrained",
+          "mase": 0.6978,
+          "note": "reproduced in this repo"
+        },
+        {
+          "name": "TimesFM-2.5",
+          "type": "zero-shot",
+          "mase": 0.705,
+          "note": "reproduced in this repo"
+        }
+      ]
+    }
+  },
+  "overall": {
+    "naive": {
+      "windows": 940,
+      "mae": 309.050320826717,
+      "rmse": 373.2734078550257,
+      "mase": 5.034194970069706,
+      "wql": 0.9876738418116906,
+      "coverage80": 0.11468823877068562
+    },
+    "seasonal-naive": {
+      "windows": 940,
+      "mae": 228.72451703368012,
+      "rmse": 273.6180598741511,
+      "mase": 4.401646141066156,
+      "wql": 0.5018247019477101,
+      "coverage80": 0.12935283687943266
+    },
+    "timesfm-2.5": {
+      "windows": 940,
+      "mae": 160.609834233697,
+      "rmse": 194.92217978506176,
+      "mase": 3.364120438147307,
+      "wql": 0.32964715794639204,
+      "coverage80": 0.8022395143272792
+    },
+    "chronos-2": {
+      "windows": 940,
+      "mae": 168.49212455014168,
+      "rmse": 204.9992713911589,
+      "mase": 3.2683757673415403,
+      "wql": 0.3251092984989959,
+      "coverage80": 0.7693986081885014
+    }
+  },
+  "byDomain": {
+    "Econ/Fin": {
+      "naive": {
+        "windows": 300,
+        "mae": 837.7077714048661,
+        "rmse": 1004.5545487882796,
+        "mase": 3.93525800339301,
+        "wql": 0.15409660211784554,
+        "coverage80": 0.007523148148148149
+      },
+      "seasonal-naive": {
+        "windows": 300,
+        "mae": 586.1508706629448,
+        "rmse": 691.1571198315651,
+        "mase": 2.354349074088494,
+        "wql": 0.12768428955446592,
+        "coverage80": 0.013333333333333332
+      },
+      "timesfm-2.5": {
+        "windows": 300,
+        "mae": 459.28885342969454,
+        "rmse": 550.8235706755238,
+        "mase": 1.9945129089879785,
+        "wql": 0.08395727908116363,
+        "coverage80": 0.780656033781034
+      },
+      "chronos-2": {
+        "windows": 300,
+        "mae": 481.4671800923112,
+        "rmse": 581.1098653180331,
+        "mase": 1.9756126059594634,
+        "wql": 0.07968653073169929,
+        "coverage80": 0.7491989723239729
+      }
+    },
+    "Energy": {
+      "naive": {
+        "windows": 221,
+        "mae": 20.62600257147739,
+        "rmse": 25.451847433227528,
+        "mase": 1.6497890446113381,
+        "wql": 2.1076504273483825,
+        "coverage80": 0.09568250377073909
+      },
+      "seasonal-naive": {
+        "windows": 221,
+        "mae": 18.71181457851863,
+        "rmse": 23.356807699675265,
+        "mase": 1.0701536427150977,
+        "wql": 0.5795011321386772,
+        "coverage80": 0.14394796380090497
+      },
+      "timesfm-2.5": {
+        "windows": 221,
+        "mae": 17.75462844575333,
+        "rmse": 21.88936449312603,
+        "mase": 0.9508834876528952,
+        "wql": 0.5077634112029901,
+        "coverage80": 0.7995852187028657
+      },
+      "chronos-2": {
+        "windows": 221,
+        "mae": 15.748033233073185,
+        "rmse": 19.639612437819125,
+        "mase": 0.8351064651437996,
+        "wql": 0.47427046271875467,
+        "coverage80": 0.7817496229260931
+      }
+    },
+    "Healthcare": {
+      "naive": {
+        "windows": 120,
+        "mae": 269.94888888888886,
+        "rmse": 341.3876785491742,
+        "mase": 25.13999672971403,
+        "wql": 0.17443125774951074,
+        "coverage80": 0.18569444444444433
+      },
+      "seasonal-naive": {
+        "windows": 120,
+        "mae": 270.1454166666666,
+        "rmse": 343.1521269106498,
+        "mase": 25.137244110216383,
+        "wql": 0.17707926271344776,
+        "coverage80": 0.18222222222222217
+      },
+      "timesfm-2.5": {
+        "windows": 120,
+        "mae": 65.49602564270299,
+        "rmse": 92.41951870185828,
+        "mase": 18.873240323201884,
+        "wql": 0.09937190720441562,
+        "coverage80": 0.7991666666666666
+      },
+      "chronos-2": {
+        "windows": 120,
+        "mae": 74.12886250284426,
+        "rmse": 98.38835616729713,
+        "mase": 18.35170642833604,
+        "wql": 0.09825132266727886,
+        "coverage80": 0.7681944444444444
+      }
+    },
+    "Nature": {
+      "naive": {
+        "windows": 107,
+        "mae": 9.416031381920776,
+        "rmse": 12.751617211152965,
+        "mase": 0.8237199950795063,
+        "wql": 1.820390581328539,
+        "coverage80": 0.27468847352024917
+      },
+      "seasonal-naive": {
+        "windows": 107,
+        "mae": 12.36492219143016,
+        "rmse": 17.775016596028756,
+        "mase": 0.9934967226789436,
+        "wql": 0.8808350769500424,
+        "coverage80": 0.2846183800623052
+      },
+      "timesfm-2.5": {
+        "windows": 107,
+        "mae": 6.524573754131234,
+        "rmse": 9.913176896821128,
+        "mase": 0.6062857364379289,
+        "wql": 0.7313865172497376,
+        "coverage80": 0.8380841121495327
+      },
+      "chronos-2": {
+        "windows": 107,
+        "mae": 8.005249876975885,
+        "rmse": 11.454207042417236,
+        "mase": 0.6097384333416787,
+        "wql": 0.7736309430860068,
+        "coverage80": 0.7753504672897192
+      }
+    },
+    "Sales": {
+      "naive": {
+        "windows": 100,
+        "mae": 6.35375,
+        "rmse": 8.308134876201045,
+        "mase": 1.1656392213349926,
+        "wql": 1.5835630834589585,
+        "coverage80": 0.28041666666666665
+      },
+      "seasonal-naive": {
+        "windows": 100,
+        "mae": 6.33875,
+        "rmse": 8.373700468829737,
+        "mase": 1.1033610723548615,
+        "wql": 1.2814046236211332,
+        "coverage80": 0.3079166666666666
+      },
+      "timesfm-2.5": {
+        "windows": 100,
+        "mae": 4.3798526438578,
+        "rmse": 6.451759333349818,
+        "mase": 0.731657640878903,
+        "wql": 0.6745221055574829,
+        "coverage80": 0.83875
+      },
+      "chronos-2": {
+        "windows": 100,
+        "mae": 4.277485901921367,
+        "rmse": 6.338774414868528,
+        "mase": 0.7254074683615651,
+        "wql": 0.6753170849025326,
+        "coverage80": 0.7966666666666665
+      }
+    },
+    "Transport": {
+      "naive": {
+        "windows": 50,
+        "mae": 2.7247663192826432,
+        "rmse": 3.451498151409777,
+        "mase": 0.8095956987203375,
+        "wql": 0.3929036385576938,
+        "coverage80": 0
+      },
+      "seasonal-naive": {
+        "windows": 50,
+        "mae": 2.3954537488895586,
+        "rmse": 3.2139685720277646,
+        "mase": 0.7010407936838107,
+        "wql": 0.4105361636294835,
+        "coverage80": 0
+      },
+      "timesfm-2.5": {
+        "windows": 50,
+        "mae": 1.8150912928459975,
+        "rmse": 2.4373632509133407,
+        "mase": 0.5298913256929013,
+        "wql": 0.2341728086157607,
+        "coverage80": 0.8216666666666668
+      },
+      "chronos-2": {
+        "windows": 50,
+        "mae": 1.808529898437652,
+        "rmse": 2.4313921705133787,
+        "mase": 0.5289896513919674,
+        "wql": 0.23277048491770305,
+        "coverage80": 0.7704166666666667
+      }
+    },
+    "Web/CloudOps": {
+      "naive": {
+        "windows": 42,
+        "mae": 11.03876778241321,
+        "rmse": 13.129704805051588,
+        "mase": 1.0860940104207173,
+        "wql": 0.935900819822348,
+        "coverage80": 0.11160714285714284
+      },
+      "seasonal-naive": {
+        "windows": 42,
+        "mae": 12.531653071328671,
+        "rmse": 14.61274643015977,
+        "mase": 1.2140641351956019,
+        "wql": 1.1712710730648517,
+        "coverage80": 0.06349206349206347
+      },
+      "timesfm-2.5": {
+        "windows": 42,
+        "mae": 4.200546819306467,
+        "rmse": 5.336475577539352,
+        "mase": 0.4168348748925806,
+        "wql": 0.22180721197103137,
+        "coverage80": 0.7777777777777777
+      },
+      "chronos-2": {
+        "windows": 42,
+        "mae": 4.569699586638884,
+        "rmse": 5.675029045110051,
+        "mase": 0.4546162263990406,
+        "wql": 0.22655344793331228,
+        "coverage80": 0.7708333333333334
+      }
+    }
+  },
+  "normalizedMase": {
+    "timesfm-2.5": {
+      "configs": 21,
+      "geometricMean": 0.6765940197565949
+    },
+    "chronos-2": {
+      "configs": 21,
+      "geometricMean": 0.663051650809235
+    }
+  },
+  "headToHead": {
+    "overall": {
+      "windows": 940,
+      "maeRatio": 0.9841432380726981,
+      "maseRatio": 0.9841432380726981,
+      "wqlRatio": 1.0304802805230318,
+      "wqlWinRate": 0.46314631463146316,
+      "maeWinRate": 0.5159574468085106,
+      "wqlWins": 421,
+      "wqlTies": 0,
+      "wqlLosses": 488,
+      "maeWins": 485,
+      "maeTies": 0,
+      "maeLosses": 455
+    },
+    "perConfig": {
+      "bizitobs_l2c_H_short": {
+        "windows": 42,
+        "maeRatio": 0.9660903743547067,
+        "maseRatio": 0.9660903743547067,
+        "wqlRatio": 0.9777869993053055,
+        "wqlWinRate": 0.5714285714285714,
+        "maeWinRate": 0.5476190476190477,
+        "wqlWins": 24,
+        "wqlTies": 0,
+        "wqlLosses": 18,
+        "maeWins": 23,
+        "maeTies": 0,
+        "maeLosses": 19
+      },
+      "car_parts_M_short": {
+        "windows": 50,
+        "maeRatio": 0.9864042389224411,
+        "maseRatio": 0.9864042389224411,
+        "wqlRatio": 0.9763944077742805,
+        "wqlWinRate": 0.6428571428571429,
+        "maeWinRate": 0.56,
+        "wqlWins": 27,
+        "wqlTies": 0,
+        "wqlLosses": 15,
+        "maeWins": 28,
+        "maeTies": 0,
+        "maeLosses": 22
+      },
+      "covid_deaths_D_short": {
+        "windows": 50,
+        "maeRatio": 0.6270754735645954,
+        "maseRatio": 0.6270754735645954,
+        "wqlRatio": 0.8563567124467424,
+        "wqlWinRate": 0.4772727272727273,
+        "maeWinRate": 0.68,
+        "wqlWins": 21,
+        "wqlTies": 0,
+        "wqlLosses": 23,
+        "maeWins": 34,
+        "maeTies": 0,
+        "maeLosses": 16
+      },
+      "ett1_15T_short": {
+        "windows": 50,
+        "maeRatio": 1.0908262891329719,
+        "maseRatio": 1.0908262891329719,
+        "wqlRatio": 1.0742688802094267,
+        "wqlWinRate": 0.38,
+        "maeWinRate": 0.48,
+        "wqlWins": 19,
+        "wqlTies": 0,
+        "wqlLosses": 31,
+        "maeWins": 24,
+        "maeTies": 0,
+        "maeLosses": 26
+      },
+      "ett1_D_short": {
+        "windows": 21,
+        "maeRatio": 1.0228810702436986,
+        "maseRatio": 1.0228810702436986,
+        "wqlRatio": 1.023204714953785,
+        "wqlWinRate": 0.47619047619047616,
+        "maeWinRate": 0.47619047619047616,
+        "wqlWins": 10,
+        "wqlTies": 0,
+        "wqlLosses": 11,
+        "maeWins": 10,
+        "maeTies": 0,
+        "maeLosses": 11
+      },
+      "ett1_H_short": {
+        "windows": 50,
+        "maeRatio": 1.0502167137716885,
+        "maseRatio": 1.0502167137716885,
+        "wqlRatio": 1.0560906713546863,
+        "wqlWinRate": 0.38,
+        "maeWinRate": 0.42,
+        "wqlWins": 19,
+        "wqlTies": 0,
+        "wqlLosses": 31,
+        "maeWins": 21,
+        "maeTies": 0,
+        "maeLosses": 29
+      },
+      "ett2_H_short": {
+        "windows": 50,
+        "maeRatio": 1.011771704854343,
+        "maseRatio": 1.011771704854343,
+        "wqlRatio": 1.0349351829272062,
+        "wqlWinRate": 0.42,
+        "maeWinRate": 0.48,
+        "wqlWins": 21,
+        "wqlTies": 0,
+        "wqlLosses": 29,
+        "maeWins": 24,
+        "maeTies": 0,
+        "maeLosses": 26
+      },
+      "hierarchical_sales_W_short": {
+        "windows": 50,
+        "maeRatio": 1.0337668985911856,
+        "maseRatio": 1.0337668985911856,
+        "wqlRatio": 1.0372049563489605,
+        "wqlWinRate": 0.5,
+        "maeWinRate": 0.58,
+        "wqlWins": 25,
+        "wqlTies": 0,
+        "wqlLosses": 25,
+        "maeWins": 29,
+        "maeTies": 0,
+        "maeLosses": 21
+      },
+      "hospital_M_short": {
+        "windows": 50,
+        "maeRatio": 0.9999995647769793,
+        "maseRatio": 0.9999995647769793,
+        "wqlRatio": 0.9908381489322639,
+        "wqlWinRate": 0.46,
+        "maeWinRate": 0.4,
+        "wqlWins": 23,
+        "wqlTies": 0,
+        "wqlLosses": 27,
+        "maeWins": 20,
+        "maeTies": 0,
+        "maeLosses": 30
+      },
+      "jena_weather_10T_short": {
+        "windows": 50,
+        "maeRatio": 0.9956142490571981,
+        "maseRatio": 0.9956142490571981,
+        "wqlRatio": 1.0392859135447314,
+        "wqlWinRate": 0.45454545454545453,
+        "maeWinRate": 0.6,
+        "wqlWins": 20,
+        "wqlTies": 0,
+        "wqlLosses": 24,
+        "maeWins": 30,
+        "maeTies": 0,
+        "maeLosses": 20
+      },
+      "m4_daily_D_short": {
+        "windows": 50,
+        "maeRatio": 0.9926619732924729,
+        "maseRatio": 0.9926619732924729,
+        "wqlRatio": 0.985980657523366,
+        "wqlWinRate": 0.48,
+        "maeWinRate": 0.52,
+        "wqlWins": 24,
+        "wqlTies": 0,
+        "wqlLosses": 26,
+        "maeWins": 26,
+        "maeTies": 0,
+        "maeLosses": 24
+      },
+      "m4_hourly_H_short": {
+        "windows": 50,
+        "maeRatio": 0.9429775043206703,
+        "maseRatio": 0.9429775043206703,
+        "wqlRatio": 0.9824177326297612,
+        "wqlWinRate": 0.58,
+        "maeWinRate": 0.6,
+        "wqlWins": 29,
+        "wqlTies": 0,
+        "wqlLosses": 21,
+        "maeWins": 30,
+        "maeTies": 0,
+        "maeLosses": 20
+      },
+      "m4_monthly_M_short": {
+        "windows": 50,
+        "maeRatio": 1.045147505825808,
+        "maseRatio": 1.045147505825808,
+        "wqlRatio": 0.9838348731402821,
+        "wqlWinRate": 0.46,
+        "maeWinRate": 0.44,
+        "wqlWins": 23,
+        "wqlTies": 0,
+        "wqlLosses": 27,
+        "maeWins": 22,
+        "maeTies": 0,
+        "maeLosses": 28
+      },
+      "m4_quarterly_Q_short": {
+        "windows": 50,
+        "maeRatio": 0.9110374245440714,
+        "maseRatio": 0.9110374245440714,
+        "wqlRatio": 0.9697343325825954,
+        "wqlWinRate": 0.42,
+        "maeWinRate": 0.56,
+        "wqlWins": 21,
+        "wqlTies": 0,
+        "wqlLosses": 29,
+        "maeWins": 28,
+        "maeTies": 0,
+        "maeLosses": 22
+      },
+      "m4_weekly_W_short": {
+        "windows": 50,
+        "maeRatio": 1.0242608890476532,
+        "maseRatio": 1.0242608890476532,
+        "wqlRatio": 1.0407876616685907,
+        "wqlWinRate": 0.46,
+        "maeWinRate": 0.58,
+        "wqlWins": 23,
+        "wqlTies": 0,
+        "wqlLosses": 27,
+        "maeWins": 29,
+        "maeTies": 0,
+        "maeLosses": 21
+      },
+      "m4_yearly_A_short": {
+        "windows": 50,
+        "maeRatio": 1.0703752560956288,
+        "maseRatio": 1.0703752560956288,
+        "wqlRatio": 1.120481407987631,
+        "wqlWinRate": 0.46,
+        "maeWinRate": 0.5,
+        "wqlWins": 23,
+        "wqlTies": 0,
+        "wqlLosses": 27,
+        "maeWins": 25,
+        "maeTies": 0,
+        "maeLosses": 25
+      },
+      "saugeen_M_short": {
+        "windows": 7,
+        "maeRatio": 0.9923247774394085,
+        "maseRatio": 0.9923247774394085,
+        "wqlRatio": 1.042911178206074,
+        "wqlWinRate": 0.2857142857142857,
+        "maeWinRate": 0.42857142857142855,
+        "wqlWins": 2,
+        "wqlTies": 0,
+        "wqlLosses": 5,
+        "maeWins": 3,
+        "maeTies": 0,
+        "maeLosses": 4
+      },
+      "solar_10T_short": {
+        "windows": 50,
+        "maeRatio": 1.00818367089128,
+        "maseRatio": 1.00818367089128,
+        "wqlRatio": 1.6244655232335745,
+        "wqlWinRate": 0.21951219512195122,
+        "maeWinRate": 0.46,
+        "wqlWins": 9,
+        "wqlTies": 0,
+        "wqlLosses": 32,
+        "maeWins": 23,
+        "maeTies": 0,
+        "maeLosses": 27
+      },
+      "sz_taxi_H_short": {
+        "windows": 50,
+        "maeRatio": 0.9962800152252788,
+        "maseRatio": 0.9962800152252788,
+        "wqlRatio": 1.0017485362532137,
+        "wqlWinRate": 0.52,
+        "maeWinRate": 0.5,
+        "wqlWins": 26,
+        "wqlTies": 0,
+        "wqlLosses": 24,
+        "maeWins": 25,
+        "maeTies": 0,
+        "maeLosses": 25
+      },
+      "temperature_rain_D_short": {
+        "windows": 50,
+        "maeRatio": 0.9847235918770552,
+        "maseRatio": 0.9847235918770552,
+        "wqlRatio": 0.9777274101148183,
+        "wqlWinRate": 0.4583333333333333,
+        "maeWinRate": 0.4,
+        "wqlWins": 22,
+        "wqlTies": 0,
+        "wqlLosses": 26,
+        "maeWins": 20,
+        "maeTies": 0,
+        "maeLosses": 30
+      },
+      "us_births_D_short": {
+        "windows": 20,
+        "maeRatio": 1.0100126390809008,
+        "maseRatio": 1.0100126390809008,
+        "wqlRatio": 1.0809222206854816,
+        "wqlWinRate": 0.5,
+        "maeWinRate": 0.55,
+        "wqlWins": 10,
+        "wqlTies": 0,
+        "wqlLosses": 10,
+        "maeWins": 11,
+        "maeTies": 0,
+        "maeLosses": 9
+      }
+    },
+    "byDomain": {
+      "Econ/Fin": {
+        "timesfmVsChronos2": {
+          "windows": 300,
+          "maeRatio": 0.9961556344389768,
+          "maseRatio": 0.9961556344389768,
+          "wqlRatio": 1.0125529121166947,
+          "wqlWinRate": 0.4766666666666667,
+          "maeWinRate": 0.5333333333333333,
+          "wqlWins": 143,
+          "wqlTies": 0,
+          "wqlLosses": 157,
+          "maeWins": 160,
+          "maeTies": 0,
+          "maeLosses": 140
+        }
+      },
+      "Energy": {
+        "timesfmVsChronos2": {
+          "windows": 221,
+          "maeRatio": 1.038103269378882,
+          "maseRatio": 1.0381032693788819,
+          "wqlRatio": 1.1433589621396982,
+          "wqlWinRate": 0.36792452830188677,
+          "maeWinRate": 0.46153846153846156,
+          "wqlWins": 78,
+          "wqlTies": 0,
+          "wqlLosses": 134,
+          "maeWins": 102,
+          "maeTies": 0,
+          "maeLosses": 119
+        }
+      },
+      "Healthcare": {
+        "timesfmVsChronos2": {
+          "windows": 120,
+          "maeRatio": 0.8366264031794612,
+          "maseRatio": 0.8366264031794612,
+          "wqlRatio": 0.9510048598288477,
+          "wqlWinRate": 0.47368421052631576,
+          "maeWinRate": 0.5416666666666666,
+          "wqlWins": 54,
+          "wqlTies": 0,
+          "wqlLosses": 60,
+          "maeWins": 65,
+          "maeTies": 0,
+          "maeLosses": 55
+        }
+      },
+      "Nature": {
+        "timesfmVsChronos2": {
+          "windows": 107,
+          "maeRatio": 0.9902958189829711,
+          "maseRatio": 0.990295818982971,
+          "wqlRatio": 1.0092183101098768,
+          "wqlWinRate": 0.4444444444444444,
+          "maeWinRate": 0.4953271028037383,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 55,
+          "maeWins": 53,
+          "maeTies": 0,
+          "maeLosses": 54
+        }
+      },
+      "Sales": {
+        "timesfmVsChronos2": {
+          "windows": 100,
+          "maeRatio": 1.0098079276912273,
+          "maseRatio": 1.0098079276912273,
+          "wqlRatio": 1.008987468802656,
+          "wqlWinRate": 0.5652173913043478,
+          "maeWinRate": 0.57,
+          "wqlWins": 52,
+          "wqlTies": 0,
+          "wqlLosses": 40,
+          "maeWins": 57,
+          "maeTies": 0,
+          "maeLosses": 43
+        }
+      },
+      "Transport": {
+        "timesfmVsChronos2": {
+          "windows": 50,
+          "maeRatio": 0.9962800152252788,
+          "maseRatio": 0.9962800152252788,
+          "wqlRatio": 1.0017485362532137,
+          "wqlWinRate": 0.52,
+          "maeWinRate": 0.5,
+          "wqlWins": 26,
+          "wqlTies": 0,
+          "wqlLosses": 24,
+          "maeWins": 25,
+          "maeTies": 0,
+          "maeLosses": 25
+        }
+      },
+      "Web/CloudOps": {
+        "timesfmVsChronos2": {
+          "windows": 42,
+          "maeRatio": 0.9660903743547067,
+          "maseRatio": 0.9660903743547067,
+          "wqlRatio": 0.9777869993053055,
+          "wqlWinRate": 0.5714285714285714,
+          "maeWinRate": 0.5476190476190477,
+          "wqlWins": 24,
+          "wqlTies": 0,
+          "wqlLosses": 18,
+          "maeWins": 23,
+          "maeTies": 0,
+          "maeLosses": 19
+        }
+      }
+    }
+  },
+  "perConfig": [
+    {
+      "config": "bizitobs_l2c_H_short",
+      "domain": "Web/CloudOps",
+      "frequency": "H",
+      "seasonality": 24,
+      "horizon": 48,
+      "windows": 42,
+      "summary": {
+        "naive": {
+          "windows": 42,
+          "mae": 11.03876778241321,
+          "rmse": 13.129704805051588,
+          "mase": 1.0860940104207173,
+          "wql": 0.935900819822348,
+          "coverage80": 0.11160714285714284
+        },
+        "seasonal-naive": {
+          "windows": 42,
+          "mae": 12.531653071328671,
+          "rmse": 14.61274643015977,
+          "mase": 1.2140641351956019,
+          "wql": 1.1712710730648517,
+          "coverage80": 0.06349206349206347
+        },
+        "timesfm-2.5": {
+          "windows": 42,
+          "mae": 4.200546819306467,
+          "rmse": 5.336475577539352,
+          "mase": 0.4168348748925806,
+          "wql": 0.22180721197103137,
+          "coverage80": 0.7777777777777777
+        },
+        "chronos-2": {
+          "windows": 42,
+          "mae": 4.569699586638884,
+          "rmse": 5.675029045110051,
+          "mase": 0.4546162263990406,
+          "wql": 0.22655344793331228,
+          "coverage80": 0.7708333333333334
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.34333843065500236,
+        "chronos-2": 0.3744581634690954
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 42,
+          "maeRatio": 0.2936141999298813,
+          "maseRatio": 0.29361419992988114,
+          "wqlRatio": 0.23074159075314932,
+          "wqlWinRate": 0.9761904761904762,
+          "maeWinRate": 0.9761904761904762,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 41,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "chronos-2": {
+          "windows": 42,
+          "maeRatio": 0.3039200138247923,
+          "maseRatio": 0.3039200138247923,
+          "wqlRatio": 0.23598349222999054,
+          "wqlWinRate": 0.9761904761904762,
+          "maeWinRate": 0.9523809523809523,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 40,
+          "maeTies": 0,
+          "maeLosses": 2
+        }
+      }
+    },
+    {
+      "config": "car_parts_M_short",
+      "domain": "Sales",
+      "frequency": "M",
+      "seasonality": 12,
+      "horizon": 12,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 0.8149999999999997,
+          "rmse": 1.0891119610635165,
+          "mase": 1.18612888215156,
+          "wql": 2.455795843058116,
+          "coverage80": 0.4933333333333333
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 0.785,
+          "rmse": 1.2202431463209011,
+          "mase": 1.0615725841912977,
+          "wql": 1.793924931032406,
+          "coverage80": 0.5483333333333332
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 0.5258646394817091,
+          "rmse": 0.7871489854644856,
+          "mase": 0.7174774193669018,
+          "wql": 0.9897352287296132,
+          "coverage80": 0.9
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 0.51090164375181,
+          "rmse": 0.8147400131841149,
+          "mase": 0.7096963766105633,
+          "wql": 1.0254800649407554,
+          "coverage80": 0.8533333333333333
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.6758628001998315,
+        "chronos-2": 0.6685330679966717
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.49696973223615415,
+          "maseRatio": 0.49696973223615415,
+          "wqlRatio": 0.6037118346885917,
+          "wqlWinRate": 0.9047619047619048,
+          "maeWinRate": 0.74,
+          "wqlWins": 38,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 37,
+          "maeTies": 0,
+          "maeLosses": 13
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.48796585132115905,
+          "maseRatio": 0.487965851321159,
+          "wqlRatio": 0.6183073457628362,
+          "wqlWinRate": 0.8809523809523809,
+          "maeWinRate": 0.76,
+          "wqlWins": 37,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 38,
+          "maeTies": 0,
+          "maeLosses": 12
+        }
+      }
+    },
+    {
+      "config": "covid_deaths_D_short",
+      "domain": "Healthcare",
+      "frequency": "D",
+      "seasonality": 1,
+      "horizon": 30,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 105.64200000000001,
+          "rmse": 119.75957223803776,
+          "mase": 63.1944359583104,
+          "wql": 0.15700945141160225,
+          "coverage80": 0.4006666666666666
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 105.64200000000001,
+          "rmse": 119.75957223803776,
+          "mase": 63.1944359583104,
+          "wql": 0.15700945141160225,
+          "coverage80": 0.4006666666666666
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 29.13165279742083,
+          "rmse": 35.31263686862668,
+          "mase": 47.80419059523645,
+          "wql": 0.08651856671026009,
+          "coverage80": 0.7919999999999999
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 48.071428529432175,
+          "rmse": 55.84097076358501,
+          "mase": 46.456533444058294,
+          "wql": 0.08704913604001133,
+          "coverage80": 0.7526666666666665
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.756462018693751,
+        "chronos-2": 0.7351364521190733
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.43972368937128153,
+          "maseRatio": 0.43972368937128153,
+          "wqlRatio": 0.4088071664326535,
+          "wqlWinRate": 0.7045454545454546,
+          "maeWinRate": 0.58,
+          "wqlWins": 31,
+          "wqlTies": 0,
+          "wqlLosses": 13,
+          "maeWins": 29,
+          "maeTies": 6,
+          "maeLosses": 15
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.5287372783025432,
+          "maseRatio": 0.5287372783025432,
+          "wqlRatio": 0.4562020672205698,
+          "wqlWinRate": 0.5681818181818182,
+          "maeWinRate": 0.48,
+          "wqlWins": 25,
+          "wqlTies": 0,
+          "wqlLosses": 19,
+          "maeWins": 24,
+          "maeTies": 0,
+          "maeLosses": 26
+        }
+      }
+    },
+    {
+      "config": "ett1_15T_short",
+      "domain": "Energy",
+      "frequency": "15T",
+      "seasonality": 96,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 2.424503347817809,
+          "rmse": 2.750797388918118,
+          "mase": 1.9045850667345348,
+          "wql": 0.5068743067959456,
+          "coverage80": 0.010833333333333332
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 1.4250195776422823,
+          "rmse": 1.8174553808529372,
+          "mase": 0.9342965655004037,
+          "wql": 0.28296884333461253,
+          "coverage80": 0.02374999999999999
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 1.0211120562263145,
+          "rmse": 1.3071454448275026,
+          "mase": 0.6788793902053254,
+          "wql": 0.1661779976241307,
+          "coverage80": 0.7795833333333332
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 0.9905463850684465,
+          "rmse": 1.280332553004845,
+          "mase": 0.6453377681073948,
+          "wql": 0.15624316511991532,
+          "coverage80": 0.7566666666666664
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7266208774316981,
+        "chronos-2": 0.6907204756358659
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.7062334566173112,
+          "maseRatio": 0.7062334566173112,
+          "wqlRatio": 0.5572825178960057,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.86,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
+          "maeWins": 43,
+          "maeTies": 0,
+          "maeLosses": 7
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.6474298095424993,
+          "maseRatio": 0.6474298095424993,
+          "wqlRatio": 0.51875515353974,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.86,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
+          "maeWins": 43,
+          "maeTies": 0,
+          "maeLosses": 7
+        }
+      }
+    },
+    {
+      "config": "ett1_D_short",
+      "domain": "Energy",
+      "frequency": "D",
+      "seasonality": 1,
+      "horizon": 30,
+      "windows": 21,
+      "summary": {
+        "naive": {
+          "windows": 21,
+          "mae": 154.97894580662253,
+          "rmse": 191.13808731196735,
+          "mase": 1.7783697978607964,
+          "wql": 0.47882547249303814,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 21,
+          "mae": 154.97894580662253,
+          "rmse": 191.13808731196735,
+          "mase": 1.7783697978607964,
+          "wql": 0.47882547249303814,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 21,
+          "mae": 150.30595201041018,
+          "rmse": 182.6839572701719,
+          "mase": 1.7128243794969513,
+          "wql": 0.3314914221141514,
+          "coverage80": 0.8015873015873015
+        },
+        "chronos-2": {
+          "windows": 21,
+          "mae": 132.2862828121772,
+          "rmse": 162.12823148516622,
+          "mase": 1.6818402772985668,
+          "wql": 0.32108221415415317,
+          "coverage80": 0.8063492063492065
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.9631429759756999,
+        "chronos-2": 0.9457202204635138
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 21,
+          "maeRatio": 1.0086635233498527,
+          "maseRatio": 1.0086635233498527,
+          "wqlRatio": 0.7801507274518463,
+          "wqlWinRate": 0.7619047619047619,
+          "maeWinRate": 0.6190476190476191,
+          "wqlWins": 16,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 13,
+          "maeTies": 0,
+          "maeLosses": 8
+        },
+        "chronos-2": {
+          "windows": 21,
+          "maeRatio": 0.9861004887983128,
+          "maseRatio": 0.9861004887983128,
+          "wqlRatio": 0.7624581044733392,
+          "wqlWinRate": 0.7142857142857143,
+          "maeWinRate": 0.5238095238095238,
+          "wqlWins": 15,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 11,
+          "maeTies": 0,
+          "maeLosses": 10
+        }
+      }
+    },
+    {
+      "config": "ett1_H_short",
+      "domain": "Energy",
+      "frequency": "H",
+      "seasonality": 24,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 10.670695409749944,
+          "rmse": 14.009797727019226,
+          "mase": 1.997690658322664,
+          "wql": 0.48359815337497947,
+          "coverage80": 0.004166666666666667
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 5.5390979195386185,
+          "rmse": 7.84075049536647,
+          "mase": 0.9639484700310953,
+          "wql": 0.24628033806462882,
+          "coverage80": 0.002916666666666667
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 5.3887221261082825,
+          "rmse": 7.4568337265936915,
+          "mase": 0.8689889981183109,
+          "wql": 0.17916731358632837,
+          "coverage80": 0.8187500000000003
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 5.143029221370817,
+          "rmse": 7.405118384382341,
+          "mase": 0.8333720320568248,
+          "wql": 0.1688400175064775,
+          "coverage80": 0.7758333333333334
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.9014890579060505,
+        "chronos-2": 0.8645400225905661
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.8985446448000786,
+          "maseRatio": 0.8985446448000786,
+          "wqlRatio": 0.7127299718881461,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.78,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 39,
+          "maeTies": 0,
+          "maeLosses": 11
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.8555802178895977,
+          "maseRatio": 0.8555802178895977,
+          "wqlRatio": 0.6748757386275379,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.84,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
+          "maeWins": 42,
+          "maeTies": 0,
+          "maeLosses": 8
+        }
+      }
+    },
+    {
+      "config": "ett2_H_short",
+      "domain": "Energy",
+      "frequency": "H",
+      "seasonality": 24,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 9.03803368071715,
+          "rmse": 10.981437346061139,
+          "mase": 1.1106029188820268,
+          "wql": 0.1635181952034818,
+          "coverage80": 0.009166666666666667
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 7.994737363457682,
+          "rmse": 9.868943018123371,
+          "mase": 0.9372076423088375,
+          "wql": 0.13411034525386897,
+          "coverage80": 0.003333333333333333
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 6.281569098432856,
+          "rmse": 8.034732565333478,
+          "mase": 0.7379440169758825,
+          "wql": 0.08495112825619479,
+          "coverage80": 0.8175000000000001
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 6.245446935296061,
+          "rmse": 7.931020155061369,
+          "mase": 0.7268730203301854,
+          "wql": 0.08206315819161338,
+          "coverage80": 0.7812500000000001
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7873858296310268,
+        "chronos-2": 0.7755730827583877
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.7855414427708238,
+          "maseRatio": 0.7855414427708238,
+          "wqlRatio": 0.6350242735304408,
+          "wqlWinRate": 0.96,
+          "maeWinRate": 0.8,
+          "wqlWins": 48,
+          "wqlTies": 0,
+          "wqlLosses": 2,
+          "maeWins": 40,
+          "maeTies": 0,
+          "maeLosses": 10
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.7764018691191924,
+          "maseRatio": 0.7764018691191924,
+          "wqlRatio": 0.6135884488285931,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.86,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 43,
+          "maeTies": 0,
+          "maeLosses": 7
+        }
+      }
+    },
+    {
+      "config": "hierarchical_sales_W_short",
+      "domain": "Sales",
+      "frequency": "W-WED",
+      "seasonality": 1,
+      "horizon": 8,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 11.8925,
+          "rmse": 15.527157791338574,
+          "mase": 1.145149560518425,
+          "wql": 0.8508875653956655,
+          "coverage80": 0.0675
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 11.8925,
+          "rmse": 15.527157791338574,
+          "mase": 1.145149560518425,
+          "wql": 0.8508875653956655,
+          "coverage80": 0.0675
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 8.23384064823389,
+          "rmse": 12.116369681235152,
+          "mase": 0.7458378623909043,
+          "wql": 0.40974308209289406,
+          "coverage80": 0.7775
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 8.044070160090923,
+          "rmse": 11.862808816552942,
+          "mase": 0.7411185601125674,
+          "wql": 0.3811801816704253,
+          "coverage80": 0.74
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.6513017060000907,
+        "chronos-2": 0.6471805829249524
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.8387091082735278,
+          "maseRatio": 0.8387091082735278,
+          "wqlRatio": 0.6833425301206482,
+          "wqlWinRate": 0.9,
+          "maeWinRate": 0.66,
+          "wqlWins": 45,
+          "wqlTies": 0,
+          "wqlLosses": 5,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.8113135653855024,
+          "maseRatio": 0.8113135653855024,
+          "wqlRatio": 0.6588307604372285,
+          "wqlWinRate": 0.94,
+          "maeWinRate": 0.68,
+          "wqlWins": 47,
+          "wqlTies": 0,
+          "wqlLosses": 3,
+          "maeWins": 34,
+          "maeTies": 0,
+          "maeLosses": 16
+        }
+      }
+    },
+    {
+      "config": "hospital_M_short",
+      "domain": "Healthcare",
+      "frequency": "M",
+      "seasonality": 12,
+      "horizon": 12,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 35.48333333333333,
+          "rmse": 42.84372860995325,
+          "mase": 0.9621532239352346,
+          "wql": 0.21204580513790613,
+          "coverage80": 0.045
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 35.955,
+          "rmse": 47.078404677494746,
+          "mase": 0.9558772514806096,
+          "wql": 0.2180832564556826,
+          "coverage80": 0.03666666666666667
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 36.180467599233,
+          "rmse": 42.42698019008598,
+          "mase": 0.828035588782745,
+          "wql": 0.14317961221463604,
+          "coverage80": 0.7933333333333334
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 40.54799935499826,
+          "rmse": 46.84651575154816,
+          "mase": 0.8286920673552786,
+          "wql": 0.14070709169984513,
+          "coverage80": 0.7816666666666666
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.8662572390965013,
+        "chronos-2": 0.8669440203453664
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.8631491067196523,
+          "maseRatio": 0.8631491067196524,
+          "wqlRatio": 0.6752182259968739,
+          "wqlWinRate": 0.92,
+          "maeWinRate": 0.74,
+          "wqlWins": 46,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 37,
+          "maeTies": 0,
+          "maeLosses": 13
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.8631494823821775,
+          "maseRatio": 0.8631494823821775,
+          "wqlRatio": 0.6814616763842765,
+          "wqlWinRate": 0.82,
+          "maeWinRate": 0.7,
+          "wqlWins": 41,
+          "wqlTies": 0,
+          "wqlLosses": 9,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
+        }
+      }
+    },
+    {
+      "config": "jena_weather_10T_short",
+      "domain": "Nature",
+      "frequency": "10T",
+      "seasonality": 144,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 10.808965270709402,
+          "rmse": 13.750126247636697,
+          "mase": 0.3196429375735453,
+          "wql": 2.7555351842618525,
+          "coverage80": 0.16250000000000006
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 17.72745828368158,
+          "rmse": 25.35193745933277,
+          "mase": 0.7185140989382051,
+          "wql": 0.6607987585198936,
+          "coverage80": 0.18375
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 8.367765070814553,
+          "rmse": 11.714236541039575,
+          "mase": 0.27348977101293903,
+          "wql": 0.6530815682182362,
+          "coverage80": 0.8808333333333332
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 11.55438302003216,
+          "rmse": 14.999435266213148,
+          "mase": 0.26845953159020824,
+          "wql": 0.6418677205438871,
+          "coverage80": 0.8595833333333331
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.3806324349335561,
+        "chronos-2": 0.3736315431902148
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.550378858282208,
+          "maseRatio": 0.550378858282208,
+          "wqlRatio": 0.5139086019508743,
+          "wqlWinRate": 0.7954545454545454,
+          "maeWinRate": 0.66,
+          "wqlWins": 35,
+          "wqlTies": 0,
+          "wqlLosses": 9,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.5303962116169607,
+          "maseRatio": 0.5303962116169607,
+          "wqlRatio": 0.49448240878976896,
+          "wqlWinRate": 0.7954545454545454,
+          "maeWinRate": 0.66,
+          "wqlWins": 35,
+          "wqlTies": 0,
+          "wqlLosses": 9,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
+        }
+      }
+    },
+    {
+      "config": "m4_daily_D_short",
+      "domain": "Econ/Fin",
+      "frequency": "D",
+      "seasonality": 1,
+      "horizon": 14,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 213.3341119384766,
+          "rmse": 249.05017084757503,
+          "mase": 3.827034503277619,
+          "wql": 0.061764654541420654,
+          "coverage80": 0.01
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 213.3341119384766,
+          "rmse": 249.05017084757503,
+          "mase": 3.827034503277619,
+          "wql": 0.061764654541420654,
+          "coverage80": 0.01
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 200.9838915143694,
+          "rmse": 234.5547741358878,
+          "mase": 3.6867666190058657,
+          "wql": 0.04745202579364926,
+          "coverage80": 0.7428571428571427
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 199.6765795898438,
+          "rmse": 232.91536982741383,
+          "mase": 3.7984595783198243,
+          "wql": 0.038032194967601164,
+          "coverage80": 0.6942857142857143
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.963348152688035,
+        "chronos-2": 0.9925334028388503
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.9906946680423809,
+          "maseRatio": 0.990694668042381,
+          "wqlRatio": 0.7845449809858301,
+          "wqlWinRate": 0.86,
+          "maeWinRate": 0.58,
+          "wqlWins": 43,
+          "wqlTies": 0,
+          "wqlLosses": 7,
+          "maeWins": 29,
+          "maeTies": 0,
+          "maeLosses": 21
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.9980181518955877,
+          "maseRatio": 0.9980181518955876,
+          "wqlRatio": 0.7957001742371784,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.42,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 21,
+          "maeTies": 0,
+          "maeLosses": 29
+        }
+      }
+    },
+    {
+      "config": "m4_hourly_H_short",
+      "domain": "Econ/Fin",
+      "frequency": "H",
+      "seasonality": 24,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 2071.6666250109665,
+          "rmse": 2511.9756755890457,
+          "mase": 11.086209224048643,
+          "wql": 0.35437311478829286,
+          "coverage80": 0.00958333333333333
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 461.7107083320618,
+          "rmse": 579.844779261253,
+          "mase": 1.2922192345106946,
+          "wql": 0.173334944156945,
+          "coverage80": 0.055
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 181.2344342527787,
+          "rmse": 228.85124878563198,
+          "mase": 0.7800184026985012,
+          "wql": 0.0996400277382857,
+          "coverage80": 0.80875
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 417.33702370405194,
+          "rmse": 507.50586941298104,
+          "mase": 0.8268108610957411,
+          "wql": 0.09697208501466897,
+          "coverage80": 0.7304166666666668
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.6036269867116311,
+        "chronos-2": 0.6398379152813162
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.536248042962425,
+          "maseRatio": 0.536248042962425,
+          "wqlRatio": 0.4402868694733546,
+          "wqlWinRate": 0.92,
+          "maeWinRate": 0.84,
+          "wqlWins": 46,
+          "wqlTies": 0,
+          "wqlLosses": 4,
+          "maeWins": 42,
+          "maeTies": 0,
+          "maeLosses": 8
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.5686753294806784,
+          "maseRatio": 0.5686753294806784,
+          "wqlRatio": 0.4481666554356497,
+          "wqlWinRate": 0.96,
+          "maeWinRate": 0.82,
+          "wqlWins": 48,
+          "wqlTies": 0,
+          "wqlLosses": 2,
+          "maeWins": 41,
+          "maeTies": 0,
+          "maeLosses": 9
+        }
+      }
+    },
+    {
+      "config": "m4_monthly_M_short",
+      "domain": "Econ/Fin",
+      "frequency": "M",
+      "seasonality": 12,
+      "horizon": 18,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 705.0400890435111,
+          "rmse": 842.312867203951,
+          "mase": 1.3366153105425482,
+          "wql": 0.18022924101587845,
+          "coverage80": 0.015555555555555555
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 755.3526338026261,
+          "rmse": 893.8664867819492,
+          "mase": 1.45619518449424,
+          "wql": 0.1894207166726678,
+          "coverage80": 0.009999999999999998
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 613.4963335503475,
+          "rmse": 739.2976873719774,
+          "mase": 1.0549657155699395,
+          "wql": 0.11827365720657941,
+          "coverage80": 0.8344444444444441
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 597.6233672417533,
+          "rmse": 732.4139830414069,
+          "mase": 1.0692680896719358,
+          "wql": 0.11723096638228706,
+          "coverage80": 0.762222222222222
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7244672464264095,
+        "chronos-2": 0.7342889889059135
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.7812471336729168,
+          "maseRatio": 0.7812471336729168,
+          "wqlRatio": 0.6110887478121838,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.66,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.7474994001498627,
+          "maseRatio": 0.7474994001498627,
+          "wqlRatio": 0.6211293830860682,
+          "wqlWinRate": 0.88,
+          "maeWinRate": 0.66,
+          "wqlWins": 44,
+          "wqlTies": 0,
+          "wqlLosses": 6,
+          "maeWins": 33,
+          "maeTies": 0,
+          "maeLosses": 17
+        }
+      }
+    },
+    {
+      "config": "m4_quarterly_Q_short",
+      "domain": "Econ/Fin",
+      "frequency": "Q-DEC",
+      "seasonality": 4,
+      "horizon": 8,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 612.8126449584961,
+          "rmse": 765.3364057869284,
+          "mase": 1.227789667735647,
+          "wql": 0.08546756699490121,
+          "coverage80": 0.01
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 663.1146124267578,
+          "rmse": 765.5291087964335,
+          "mase": 1.4167462074948196,
+          "wql": 0.09884038658918151,
+          "coverage80": 0.005
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 438.5165882873535,
+          "rmse": 548.9316424921678,
+          "mase": 0.8192297799737781,
+          "wql": 0.05503059728081428,
+          "coverage80": 0.8625
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 535.4149409484863,
+          "rmse": 655.1109300440359,
+          "mase": 0.9340759858370075,
+          "wql": 0.06036048538271866,
+          "coverage80": 0.8275
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.5782473781400779,
+        "chronos-2": 0.659310736739998
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.5877870280899732,
+          "maseRatio": 0.5877870280899731,
+          "wqlRatio": 0.5137904301184835,
+          "wqlWinRate": 0.86,
+          "maeWinRate": 0.74,
+          "wqlWins": 43,
+          "wqlTies": 0,
+          "wqlLosses": 7,
+          "maeWins": 37,
+          "maeTies": 0,
+          "maeLosses": 13
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.6451842836029826,
+          "maseRatio": 0.6451842836029826,
+          "wqlRatio": 0.5298259666131004,
+          "wqlWinRate": 0.76,
+          "maeWinRate": 0.68,
+          "wqlWins": 38,
+          "wqlTies": 0,
+          "wqlLosses": 12,
+          "maeWins": 34,
+          "maeTies": 0,
+          "maeLosses": 16
+        }
+      }
+    },
+    {
+      "config": "m4_weekly_W_short",
+      "domain": "Econ/Fin",
+      "frequency": "W-SUN",
+      "seasonality": 1,
+      "horizon": 13,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 399.5814881662222,
+          "rmse": 480.44249011172013,
+          "mase": 2.2128138974369342,
+          "wql": 0.09970035897223277,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 399.5814881662222,
+          "rmse": 480.44249011172013,
+          "mase": 2.2128138974369342,
+          "wql": 0.09970035897223277,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 272.4998409095178,
+          "rmse": 351.89315011685534,
+          "mase": 1.7752728399149231,
+          "wql": 0.05614565514725038,
+          "coverage80": 0.8353846153846151
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 266.6281356224647,
+          "rmse": 338.65914889479353,
+          "mase": 1.7424820827059038,
+          "wql": 0.055786835557189086,
+          "coverage80": 0.7907692307692308
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.8022693828754385,
+        "chronos-2": 0.7874508040301952
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.7497055841623215,
+          "maseRatio": 0.7497055841623215,
+          "wqlRatio": 0.6356314202680439,
+          "wqlWinRate": 0.86,
+          "maeWinRate": 0.7,
+          "wqlWins": 43,
+          "wqlTies": 0,
+          "wqlLosses": 7,
+          "maeWins": 35,
+          "maeTies": 0,
+          "maeLosses": 15
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.7319478779077366,
+          "maseRatio": 0.7319478779077366,
+          "wqlRatio": 0.6107215176330971,
+          "wqlWinRate": 0.84,
+          "maeWinRate": 0.62,
+          "wqlWins": 42,
+          "wqlTies": 0,
+          "wqlLosses": 8,
+          "maeWins": 31,
+          "maeTies": 0,
+          "maeLosses": 19
+        }
+      }
+    },
+    {
+      "config": "m4_yearly_A_short",
+      "domain": "Econ/Fin",
+      "frequency": "A-DEC",
+      "seasonality": 1,
+      "horizon": 6,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 1023.8116693115235,
+          "rmse": 1178.2096831904607,
+          "mase": 3.9210854173166485,
+          "wql": 0.14304467639434834,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 1023.8116693115235,
+          "rmse": 1178.2096831904607,
+          "mase": 3.9210854173166485,
+          "wql": 0.14304467639434834,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 1049.002032063802,
+          "rmse": 1201.4129211506217,
+          "mase": 3.850824096764861,
+          "wql": 0.12720171132040306,
+          "coverage80": 0.6
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 872.1230334472658,
+          "rmse": 1020.0538906875663,
+          "mase": 3.4825790381263766,
+          "wql": 0.10973661708573071,
+          "coverage80": 0.6899999999999998
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.9820811553246218,
+        "chronos-2": 0.8881670934140581
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.9512476229613329,
+          "maseRatio": 0.9512476229613329,
+          "wqlRatio": 0.8054114115462961,
+          "wqlWinRate": 0.68,
+          "maeWinRate": 0.56,
+          "wqlWins": 34,
+          "wqlTies": 0,
+          "wqlLosses": 16,
+          "maeWins": 28,
+          "maeTies": 0,
+          "maeLosses": 22
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.8887047953921938,
+          "maseRatio": 0.8887047953921938,
+          "wqlRatio": 0.7188083673720242,
+          "wqlWinRate": 0.74,
+          "maeWinRate": 0.54,
+          "wqlWins": 37,
+          "wqlTies": 0,
+          "wqlLosses": 13,
+          "maeWins": 27,
+          "maeTies": 0,
+          "maeLosses": 23
+        }
+      }
+    },
+    {
+      "config": "saugeen_M_short",
+      "domain": "Nature",
+      "frequency": "M",
+      "seasonality": 12,
+      "horizon": 12,
+      "windows": 7,
+      "summary": {
+        "naive": {
+          "windows": 7,
+          "mae": 21.004798088754928,
+          "rmse": 31.611891213475243,
+          "mase": 1.2302953692353502,
+          "wql": 0.6325985409007926,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 7,
+          "mae": 16.66289322716849,
+          "rmse": 25.528058870176068,
+          "mase": 0.9763741956506129,
+          "wql": 0.5115139407829404,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 7,
+          "mae": 12.191252101035346,
+          "rmse": 18.88150078297855,
+          "mase": 0.7143580321562143,
+          "wql": 0.29498857885415974,
+          "coverage80": 0.8095238095238094
+        },
+        "chronos-2": {
+          "windows": 7,
+          "mae": 12.34847174939655,
+          "rmse": 18.903374091801766,
+          "mase": 0.7235365334873574,
+          "wql": 0.2846477464691999,
+          "coverage80": 0.7738095238095238
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7316437031400624,
+        "chronos-2": 0.741044301160811
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 7,
+          "maeRatio": 0.7078783546047331,
+          "maseRatio": 0.707878354604733,
+          "wqlRatio": 0.5858773124893193,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.8571428571428571,
+          "wqlWins": 7,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 6,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "chronos-2": {
+          "windows": 7,
+          "maeRatio": 0.7133535014930695,
+          "maseRatio": 0.7133535014930695,
+          "wqlRatio": 0.5617710546521276,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.8571428571428571,
+          "wqlWins": 7,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 6,
+          "maeTies": 0,
+          "maeLosses": 1
+        }
+      }
+    },
+    {
+      "config": "solar_10T_short",
+      "domain": "Energy",
+      "frequency": "10T",
+      "seasonality": 144,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 3.942541688863809,
+          "rmse": 4.477136521840992,
+          "mase": 1.532273618141354,
+          "wql": 9.245537144067876,
+          "coverage80": 0.39875000000000005
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 2.656208337632319,
+          "rmse": 3.431944467195492,
+          "mase": 1.1477111078588589,
+          "wql": 1.9422177745948839,
+          "coverage80": 0.60625
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 2.655554605090037,
+          "rmse": 3.225017269390105,
+          "mase": 1.1977063707375606,
+          "wql": 1.9309683253000987,
+          "coverage80": 0.7816666666666666
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 1.667045567333698,
+          "rmse": 2.0967586589421727,
+          "mase": 0.7792148389757895,
+          "wql": 1.7913486477619143,
+          "coverage80": 0.8029166666666667
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 1.0435608425642684,
+        "chronos-2": 0.6789294219078119
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 1.1884588891329595,
+          "maseRatio": 1.1884588891329595,
+          "wqlRatio": 1.1150733498306413,
+          "wqlWinRate": 0.5365853658536586,
+          "maeWinRate": 0.44,
+          "wqlWins": 22,
+          "wqlTies": 0,
+          "wqlLosses": 19,
+          "maeWins": 22,
+          "maeTies": 0,
+          "maeLosses": 28
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.971901410945583,
+          "maseRatio": 0.971901410945583,
+          "wqlRatio": 0.6864247556396492,
+          "wqlWinRate": 0.7073170731707317,
+          "maeWinRate": 0.46,
+          "wqlWins": 29,
+          "wqlTies": 0,
+          "wqlLosses": 12,
+          "maeWins": 23,
+          "maeTies": 0,
+          "maeLosses": 27
+        }
+      }
+    },
+    {
+      "config": "sz_taxi_H_short",
+      "domain": "Transport",
+      "frequency": "H",
+      "seasonality": 24,
+      "horizon": 48,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 2.7247663192826432,
+          "rmse": 3.451498151409777,
+          "mase": 0.8095956987203375,
+          "wql": 0.3929036385576938,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 2.3954537488895586,
+          "rmse": 3.2139685720277646,
+          "mase": 0.7010407936838107,
+          "wql": 0.4105361636294835,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 1.8150912928459975,
+          "rmse": 2.4373632509133407,
+          "mase": 0.5298913256929013,
+          "wql": 0.2341728086157607,
+          "coverage80": 0.8216666666666668
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 1.808529898437652,
+          "rmse": 2.4313921705133787,
+          "mase": 0.5289896513919674,
+          "wql": 0.23277048491770305,
+          "coverage80": 0.7704166666666667
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7558637535320054,
+        "chronos-2": 0.7545775597626018
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.7408178348699264,
+          "maseRatio": 0.7408178348699264,
+          "wqlRatio": 0.5859876802122033,
+          "wqlWinRate": 0.98,
+          "maeWinRate": 0.98,
+          "wqlWins": 49,
+          "wqlTies": 0,
+          "wqlLosses": 1,
+          "maeWins": 49,
+          "maeTies": 0,
+          "maeLosses": 1
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.7435839558644691,
+          "maseRatio": 0.7435839558644691,
+          "wqlRatio": 0.5849648479686742,
+          "wqlWinRate": 1,
+          "maeWinRate": 0.98,
+          "wqlWins": 50,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 49,
+          "maeTies": 0,
+          "maeLosses": 1
+        }
+      }
+    },
+    {
+      "config": "temperature_rain_D_short",
+      "domain": "Nature",
+      "frequency": "D",
+      "seasonality": 1,
+      "horizon": 30,
+      "windows": 50,
+      "summary": {
+        "naive": {
+          "windows": 50,
+          "mae": 6.400670154175361,
+          "rmse": 9.112669814344118,
+          "mase": 1.2708765002036486,
+          "wql": 1.1363943678687152,
+          "coverage80": 0.42533333333333323
+        },
+        "seasonal-naive": {
+          "windows": 50,
+          "mae": 6.400670154175361,
+          "rmse": 9.112669814344118,
+          "mase": 1.2708765002036486,
+          "wql": 1.1363943678687152,
+          "coverage80": 0.42533333333333323
+        },
+        "timesfm-2.5": {
+          "windows": 50,
+          "mae": 3.888047468881338,
+          "rmse": 6.856551908540642,
+          "mase": 0.9239515804623586,
+          "wql": 0.8668074198779689,
+          "coverage80": 0.7993333333333329
+        },
+        "chronos-2": {
+          "windows": 50,
+          "mae": 3.8480656717807227,
+          "rmse": 6.866095431707488,
+          "mase": 0.935085601072754,
+          "wql": 0.9657239465895673,
+          "coverage80": 0.6913333333333332
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.7270191716616856,
+        "chronos-2": 0.7357800706228445
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 50,
+          "maeRatio": 0.9136413998598749,
+          "maseRatio": 0.9136413998598749,
+          "wqlRatio": 0.8407228640967872,
+          "wqlWinRate": 0.6458333333333334,
+          "maeWinRate": 0.34,
+          "wqlWins": 31,
+          "wqlTies": 0,
+          "wqlLosses": 17,
+          "maeWins": 17,
+          "maeTies": 0,
+          "maeLosses": 33
+        },
+        "chronos-2": {
+          "windows": 50,
+          "maeRatio": 0.9249422749708622,
+          "maseRatio": 0.9249422749708622,
+          "wqlRatio": 0.8598744961011761,
+          "wqlWinRate": 0.6666666666666666,
+          "maeWinRate": 0.36,
+          "wqlWins": 32,
+          "wqlTies": 0,
+          "wqlLosses": 16,
+          "maeWins": 18,
+          "maeTies": 0,
+          "maeLosses": 32
+        }
+      }
+    },
+    {
+      "config": "us_births_D_short",
+      "domain": "Healthcare",
+      "frequency": "D",
+      "seasonality": 1,
+      "horizon": 30,
+      "windows": 20,
+      "summary": {
+        "naive": {
+          "windows": 20,
+          "mae": 1266.8799999999997,
+          "rmse": 1641.8178191750685,
+          "mase": 1.864839191249109,
+          "wql": 0.11872286322192112,
+          "coverage80": 0
+        },
+        "seasonal-naive": {
+          "windows": 20,
+          "mae": 1266.8799999999997,
+          "rmse": 1641.8178191750685,
+          "mase": 1.864839191249109,
+          "wql": 0.11872286322192112,
+          "coverage80": 0
+        },
+        "timesfm-2.5": {
+          "windows": 20,
+          "mae": 229.69585286458332,
+          "rmse": 360.1680695643678,
+          "mase": 0.3381615607736595,
+          "wql": 0.01812999376600648,
+          "coverage80": 0.8316666666666668
+        },
+        "chronos-2": {
+          "windows": 20,
+          "mae": 223.2246053059896,
+          "rmse": 333.61142071594975,
+          "mase": 0.32862289619898877,
+          "wql": 0.016756710665852076,
+          "coverage80": 0.7733333333333334
+        }
+      },
+      "normalizedMase": {
+        "timesfm-2.5": 0.18133550729763015,
+        "chronos-2": 0.176220500803005
+      },
+      "comparisonVsSeasonalNaive": {
+        "timesfm-2.5": {
+          "windows": 20,
+          "maeRatio": 0.17603419897306863,
+          "maseRatio": 0.17603419897306863,
+          "wqlRatio": 0.1494324348296251,
+          "wqlWinRate": 1,
+          "maeWinRate": 1,
+          "wqlWins": 20,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 20,
+          "maeTies": 0,
+          "maeLosses": 0
+        },
+        "chronos-2": {
+          "windows": 20,
+          "maeRatio": 0.17428910506828668,
+          "maseRatio": 0.17428910506828668,
+          "wqlRatio": 0.1382453167951904,
+          "wqlWinRate": 1,
+          "maeWinRate": 1,
+          "wqlWins": 20,
+          "wqlTies": 0,
+          "wqlLosses": 0,
+          "maeWins": 20,
+          "maeTies": 0,
+          "maeLosses": 0
+        }
+      }
+    }
+  ],
+  "errors": []
+}

@@ -13,7 +13,6 @@ import {
   type ModelConfig,
 } from './types.js';
 import { ConfigValidationError } from './errors.js';
-import * as os from 'node:os';
 
 /**
  * Validate and normalise a ForecastConfig against a ModelConfig.
@@ -168,6 +167,36 @@ export interface SuggestBatchSizeOptions {
  *                               Only used when the first argument is a number.
  * @returns Suggested batch size (1–16).
  */
+
+/**
+ * Detect available system memory in gigabytes without statically importing a
+ * Node.js built-in module, so this module stays loadable in browsers.
+ *
+ * Resolution order:
+ *   1. Node.js: `process.getBuiltinModule('os').freemem()` (Node >= 22).
+ *   2. Browser: `navigator.deviceMemory` when exposed (Chromium).
+ *   3. Unknown environment: `undefined` (callers fall back to batch size 1).
+ */
+function detectFreeMemoryGB(): number | undefined {
+  const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+  if (typeof proc?.getBuiltinModule === 'function') {
+    try {
+      const os = proc.getBuiltinModule('os') as { freemem?: () => number } | undefined;
+      if (typeof os?.freemem === 'function') {
+        const bytes = os.freemem();
+        if (Number.isFinite(bytes) && bytes > 0) return bytes / 1024 ** 3;
+      }
+    } catch {
+      // Fall through to browser detection / conservative default.
+    }
+  }
+  const nav = (globalThis as { navigator?: { deviceMemory?: number } }).navigator;
+  if (nav && typeof nav.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)) {
+    if (nav.deviceMemory > 0) return nav.deviceMemory;
+  }
+  return undefined;
+}
+
 export function suggestBatchSize(
   freeMemoryGBOrOptions?: number | SuggestBatchSizeOptions,
   memoryFractionArg: number = 0.5,
@@ -189,7 +218,7 @@ export function suggestBatchSize(
   }
 
   if (freeMemoryGB === undefined) {
-    freeMemoryGB = os.freemem() / 1024 ** 3;
+    freeMemoryGB = detectFreeMemoryGB() ?? 0;
   }
 
   const usableGB = freeMemoryGB * memoryFraction - MODEL_OVERHEAD_GB;

@@ -3,7 +3,7 @@ import * as root from '@agentix-e/timesfm-web';
 import * as benchmarks from '../src/benchmarks';
 
 describe('@agentix-e/timesfm-web exports', () => {
-  it('re-exports core capabilities alongside the web engine', () => {
+  it('re-exports browser-safe core capabilities alongside the web engine', () => {
     expect(typeof root.TimesFMModel).toBe('function');
     expect(typeof root.TimesFMWebInferenceEngine).toBe('function');
     expect(typeof root.loadModelFromUrl).toBe('function');
@@ -13,9 +13,11 @@ describe('@agentix-e/timesfm-web exports', () => {
     expect(typeof root.forecastJoint).toBe('function');
     expect(typeof root.giftEvalMetrics).toBe('function');
     expect(typeof root.evaluateSuite).toBe('function');
-    expect(typeof root.downloadFile).toBe('function');
-    expect(typeof root.resolveProxyConfig).toBe('function');
-    expect(typeof root.replaceFile).toBe('function');
+    expect(typeof root.scoreGiftEvalWindow).toBe('function');
+    // Node-only downloader/proxy APIs must stay out of the browser bundle.
+    expect(root.downloadFile).toBeUndefined();
+    expect(root.resolveProxyConfig).toBeUndefined();
+    expect(root.replaceFile).toBeUndefined();
   });
 
   it('exposes the benchmarks subpath entry', () => {

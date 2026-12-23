@@ -357,7 +357,11 @@ export class Chronos2Forecaster {
     for (const covariate of covariates) {
       maxLength = Math.max(maxLength, covariate.history.length);
     }
-    const contextLength = Math.min(maxLength, this.maxContext);
+    // Chronos-2 patchifies the context into chunks of `outputPatchSize`, so the
+    // graph requires a context length divisible by the patch size. Left-pad the
+    // window with NaN (mask 0) so the most recent observation stays right-aligned.
+    const observedLength = Math.min(maxLength, this.maxContext);
+    const contextLength = Math.ceil(observedLength / this.outputPatchSize) * this.outputPatchSize;
     const nTargets = targets.length;
     const batch = nTargets + covariates.length;
     const contextData = new Float32Array(batch * contextLength);
@@ -365,9 +369,10 @@ export class Chronos2Forecaster {
     const maskData = new Float32Array(batch * contextLength);
     for (let r = 0; r < batch; r++) {
       const source = r < nTargets ? targets[r]! : covariates[r - nTargets]!.history;
-      const offset = contextLength - Math.min(source.length, contextLength);
-      const start = source.length - Math.min(source.length, contextLength);
-      for (let k = 0; k < contextLength - offset; k++) {
+      const keep = Math.min(source.length, this.maxContext);
+      const offset = contextLength - keep;
+      const start = source.length - keep;
+      for (let k = 0; k < keep; k++) {
         const value = source[start + k]!;
         const index = r * contextLength + offset + k;
         if (Number.isFinite(value)) {

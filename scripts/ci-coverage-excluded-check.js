@@ -25,6 +25,7 @@ const VERBOSE = process.argv.includes('--verbose');
 /** Documented allowlist of coverage exclusions (integration tier). */
 const ALLOWED_EXCLUSIONS = {
   'packages/*/src/index.ts': 'Barrel re-exports only — no runtime logic',
+  'packages/timesfm-core/src/browser.ts': 'Browser-safe barrel re-exports only — no runtime logic',
   'packages/timesfm-cli/src/cli.ts': 'Commander/stdio entry point — covered by CLI flows',
   'packages/timesfm-core/src/types/': 'TypeScript .d.ts declarations only',
   'packages/timesfm-core/src/types.ts': 'Type aliases/interfaces only',

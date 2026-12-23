@@ -426,6 +426,21 @@ describe('resolveModelConfig', () => {
       expect(result.descriptor!.schema).toBe(1);
     }),
   );
+
+  it('handles paths without a directory component', async () => {
+    const result = await resolveModelConfig('bare-model.onnx');
+    expect(result.descriptor).toBeNull();
+    expect(result.config).toBe(TIMESFM_25_CONFIG);
+  });
+
+  it('handles root-level and Windows-style paths', async () => {
+    const rootResult = await resolveModelConfig('/nonexistent-model.onnx');
+    expect(rootResult.descriptor).toBeNull();
+    expect(rootResult.config).toBe(TIMESFM_25_CONFIG);
+    const windowsResult = await resolveModelConfig('C:\\nonexistent\\model.onnx');
+    expect(windowsResult.descriptor).toBeNull();
+    expect(windowsResult.config).toBe(TIMESFM_25_CONFIG);
+  });
 });
 
 describe('dynamic sequence descriptor support', () => {

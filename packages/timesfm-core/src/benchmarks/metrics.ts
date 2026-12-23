@@ -51,19 +51,61 @@ export const GIFT_EVAL_RESULT_COLUMNS: readonly string[] = Object.freeze([
   'num_variates',
 ]);
 
-/** Map a frequency alias to a seasonal period (GluonTS-style defaults). */
+/**
+ * Seasonal period used by the GIFT-Eval leaderboard protocol.
+ *
+ * Mirrors `gluonts.time_feature.get_seasonality` (GluonTS 0.15.1), which the
+ * official GIFT-Eval evaluation notebooks call for every dataset frequency:
+ *
+ * | Frequency           | Base period | Example                      |
+ * | ------------------- | ----------- | ---------------------------- |
+ * | `S` (seconds)       | 3600        | `10S` → 360                  |
+ * | `T` / `min`         | 1440        | `15T` → 96, `10T` → 144      |
+ * | `H` / `h` (hours)   | 24          | `H` → 24                     |
+ * | `D` (days)          | 1           | `D` → 1 (leaderboard quirk)  |
+ * | `W` (weeks)         | 1           | `W-WED` → 1                  |
+ * | `M` / `ME` / `MS`   | 12          | `M` → 12                     |
+ * | `Q` / `QE`          | 4           | `Q-DEC` → 4                  |
+ * | `A` / `Y` / `YE`    | 1           | `A-DEC` → 1                  |
+ * | `B` (business days) | 5           | `B` → 5                      |
+ *
+ * A leading multiplier divides the base period when it divides evenly
+ * (e.g. `15T` → 1440 / 15 = 96); otherwise the function falls back to 1,
+ * exactly like GluonTS. Note that the GIFT-Eval protocol uses 1 for daily
+ * frequencies — this intentionally differs from a weekly (7) convention so
+ * that MASE values are comparable with the published leaderboard.
+ */
 export function seasonalityFromFreq(freq: string | undefined): number {
   if (!freq) return 1;
-  const normalized = freq.trim().toUpperCase();
-  if (normalized.endsWith('T') || normalized === 'MIN') return 60;
-  if (normalized === 'S') return 60;
-  if (normalized === 'H') return 24;
-  if (normalized === 'D') return 7;
-  if (normalized === 'W') return 1;
-  if (normalized === 'M' || normalized === 'ME' || normalized === 'MS') return 12;
-  if (normalized === 'Q') return 4;
-  if (normalized === 'Y' || normalized === 'A' || normalized === 'YE') return 1;
-  return 1;
+  // Strip anchors such as "W-WED", "Q-DEC" or "A-DEC"; GluonTS only uses the
+  // leading frequency token.
+  const head = freq.trim().toUpperCase().split('-')[0]!;
+  const match = /^(\d*)\s*([A-Z]+)$/.exec(head);
+  if (!match) return 1;
+  const multiple = match[1] ? Number(match[1]) : 1;
+  const unit = match[2]!;
+  const base: Record<string, number> = {
+    S: 3600,
+    T: 1440,
+    MIN: 1440,
+    H: 24,
+    D: 1,
+    W: 1,
+    M: 12,
+    ME: 12,
+    MS: 12,
+    Q: 4,
+    QE: 4,
+    A: 1,
+    AS: 1,
+    Y: 1,
+    YE: 1,
+    B: 5,
+  };
+  const basePeriod = base[unit] ?? 1;
+  if (!Number.isInteger(multiple) || multiple < 1) return 1;
+  if (basePeriod % multiple !== 0) return 1;
+  return basePeriod / multiple;
 }
 
 /** Mean of finite values, ignoring NaN / Infinity (fev `_safemean`). */

@@ -8,7 +8,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "paths": {
-      "@agentix-e/timesfm-core": ["../timesfm-core/src"]
+      "@agentix-e/timesfm-core": ["../timesfm-core/src"],
+      "@agentix-e/timesfm-core/browser": ["../timesfm-core/src/browser.ts"]
     }
   },
   "include": ["src/**/*.ts"],

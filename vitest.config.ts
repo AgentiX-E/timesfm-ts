@@ -34,6 +34,7 @@ export default defineConfig({
         __dirname,
         'packages/timesfm-core/src/benchmarks/index.ts',
       ),
+      '@agentix-e/timesfm-core/browser': resolve(__dirname, 'packages/timesfm-core/src/browser.ts'),
       '@agentix-e/timesfm-core/xreg': resolve(__dirname, 'packages/timesfm-core/src/xreg/index.ts'),
       '@agentix-e/timesfm-core/hierarchical': resolve(
         __dirname,
@@ -89,6 +90,7 @@ export default defineConfig({
       ],
       exclude: [
         'packages/*/src/index.ts', // barrel re-exports only — no runtime logic
+        'packages/timesfm-core/src/browser.ts', // browser-safe barrel re-exports only
         'packages/timesfm-cli/src/cli.ts', // Commander/stdio entry point
         'packages/timesfm-core/src/types/', // .d.ts type declarations only
         'packages/timesfm-core/src/types.ts', // type aliases/interfaces only

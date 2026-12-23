@@ -61,22 +61,32 @@ function makeSamples(): Float32Array[][] {
 }
 
 describe('benchmark metric primitives', () => {
-  it('maps frequency aliases to seasonal periods', () => {
+  it('maps frequency aliases to GluonTS/GIFT-Eval seasonal periods', () => {
     expect(seasonalityFromFreq(undefined)).toBe(1);
-    expect(seasonalityFromFreq('15T')).toBe(60);
-    expect(seasonalityFromFreq('min')).toBe(60);
-    expect(seasonalityFromFreq('S')).toBe(60);
+    expect(seasonalityFromFreq('')).toBe(1);
+    expect(seasonalityFromFreq('15T')).toBe(96);
+    expect(seasonalityFromFreq('10T')).toBe(144);
+    expect(seasonalityFromFreq('5T')).toBe(288);
+    expect(seasonalityFromFreq('min')).toBe(1440);
+    expect(seasonalityFromFreq('S')).toBe(3600);
+    expect(seasonalityFromFreq('10S')).toBe(360);
     expect(seasonalityFromFreq('h')).toBe(24);
-    expect(seasonalityFromFreq('D')).toBe(7);
-    expect(seasonalityFromFreq('W')).toBe(1);
+    expect(seasonalityFromFreq('2H')).toBe(12);
+    expect(seasonalityFromFreq('D')).toBe(1);
+    expect(seasonalityFromFreq('W-WED')).toBe(1);
     expect(seasonalityFromFreq('M')).toBe(12);
     expect(seasonalityFromFreq('ME')).toBe(12);
     expect(seasonalityFromFreq('MS')).toBe(12);
-    expect(seasonalityFromFreq('Q')).toBe(4);
+    expect(seasonalityFromFreq('Q-DEC')).toBe(4);
     expect(seasonalityFromFreq('Y')).toBe(1);
-    expect(seasonalityFromFreq('A')).toBe(1);
+    expect(seasonalityFromFreq('A-DEC')).toBe(1);
     expect(seasonalityFromFreq('YE')).toBe(1);
+    expect(seasonalityFromFreq('B')).toBe(5);
     expect(seasonalityFromFreq('unknown')).toBe(1);
+    // Non-divisible multipliers and malformed tokens fall back to 1.
+    expect(seasonalityFromFreq('7T')).toBe(1);
+    expect(seasonalityFromFreq('0T')).toBe(1);
+    expect(seasonalityFromFreq('!')).toBe(1);
   });
 
   it('computes safe means ignoring non-finite values', () => {

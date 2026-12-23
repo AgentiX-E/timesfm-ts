@@ -126,7 +126,7 @@ describe('loadFevEpisodes', () => {
     expect(first.id).toBe('A@4');
     expect(first.benchmark).toBe('fev-bench');
     expect(first.frequency).toBe('D');
-    expect(first.seasonality).toBe(7);
+    expect(first.seasonality).toBe(1);
     expect(first.variates).toEqual(['A']);
     expect(first.history).toEqual([[2, 3, 4]]);
     expect(first.future).toEqual([[5, 6]]);
@@ -482,7 +482,7 @@ describe('loadProbtsEpisodes', () => {
     expect(episodes[0]!.id).toBe('series_0');
     expect(episodes[0]!.horizon).toBe(2);
     expect(episodes[0]!.frequency).toBe('D');
-    expect(episodes[0]!.seasonality).toBe(7);
+    expect(episodes[0]!.seasonality).toBe(1);
     expect(episodes[0]!.variates).toEqual(['variate_0']);
     expect(episodes[0]!.metadata).toEqual({ context_length: 4, source: 'probts' });
     expect(episodes[1]!.id).toBe('p2');
