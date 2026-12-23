@@ -187,11 +187,13 @@ attention, official per-config WQL and macro-over-config aggregation)
 Chronos-3 Tiny (cross-learning) reaches MAE **146.70**, WQL **0.1798** (vs
 0.1799 Chronos-2, 0.1913 TimesFM 2.5), MASE **3.135** (vs 3.260 / 3.355) and
 normMASE **0.6520**; independent Tiny is 151.26 / 0.1825 / 3.143 / 0.6603.
-Mini reaches WQL 0.1775 / MASE 3.100 / normMASE 0.6451 / MAE 149.60, Small
-(independent) **0.1747** / **3.051** / **0.6422** / 151.51, and Small with
-cross-learning **0.1725** / **2.933** / **0.6153** / 142.70; native-context
-Small independent is normMASE **0.6407** / MAE 149.38 (see the size-scaling
-and native-context tables in
+Mini reaches independent WQL 0.1774 / MASE 3.100 / normMASE 0.6448 / MAE
+149.59 (cross-learning 0.1756 / 3.048 / 0.6398 / 145.13), Small (independent)
+**0.1747** / **3.051** / **0.6422** / 151.51 and with cross-learning
+**0.1725** / **2.933** / **0.6153** / 142.70, and Base cross-learning 0.1756 /
+3.411 / 0.6492 / 164.80 (batch 16); native-context Small is normMASE
+**0.6407** / MAE 149.38 independent and 0.6164 / 142.07 with cross-learning
+(see the size-scaling and native-context tables in
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md)). TimesFM-3 is
 intentionally not supported because its license restricts redistribution.
 

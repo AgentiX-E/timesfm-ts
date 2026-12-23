@@ -266,11 +266,13 @@ On the
 940-window GIFT-Eval subset with the official `predict_df` pipeline,
 cross-learning group attention and official config-level WQL /
 macro-over-config aggregation, Tiny (25M, cross-learning) reaches WQL
-**0.1798** / normMASE **0.6520** / MAE 146.70; independent scaling gives Mini
-(46M) WQL 0.1775 / normMASE 0.6451 / MAE 149.60 and Small (156M) WQL 0.1747 /
-MASE 3.051 / normMASE 0.6422; Small with cross-learning reaches WQL
-**0.1725** / MASE **2.933** / normMASE **0.6153** / MAE 142.70 (native-context
-Small independent: normMASE 0.6407 / MAE 149.38); see
+**0.1798** / normMASE **0.6520** / MAE 146.70; scaling gives Mini (46M)
+independent WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (cross-learning 0.1756 /
+0.6398 / 145.13), Small (156M) independent WQL 0.1747 / MASE 3.051 / normMASE
+0.6422 and cross-learning **0.1725** / **2.933** / **0.6153** / 142.70, and
+Base (383M) cross-learning WQL 0.1756 / normMASE 0.6492; Small at native
+context is 0.6407 independent and 0.6164 with cross-learning (cross-learning
+at 2048 remains best); see
 [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
 
 ## Additional Capabilities (in `@agentix-e/timesfm-core`)
@@ -402,13 +404,14 @@ improves independent Tiny from normMASE 0.6603 / WQL 0.1825 / MAE 151.26 to
 0.1747 / 151.51 to **0.6153** / **0.1725** / **142.70**. On the public
 97-config leaderboard no shipped weight set is SOTA; the report lists the
 leaders, roadmap, and notes that TimesFM-3 is intentionally unsupported for
-license reasons. Trend differencing plus size scaling shows Mini reaching WQL
-0.1775 / normMASE 0.6451 / MAE 149.60 and Small (independent) WQL 0.1747 /
-MASE 3.051 / normMASE 0.6422; Small cross-learning is the best CPU result
-(normMASE 0.6153, WQL 0.1725), and native-context Small independent reaches
-normMASE 0.6407 / MAE 149.38. Small + Mini gives the best independent
-ensemble normMASE 0.6413 and TimesFM 2.5 + Mini the best independent macro MAE
-147.42.
+license reasons. Trend differencing plus size scaling shows Mini independent
+at WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (cross-learning 0.6398) and
+Small (independent) WQL 0.1747 / MASE 3.051 / normMASE 0.6422; Small
+cross-learning is the best CPU result (normMASE 0.6153, WQL 0.1725), and
+native-context Small independent reaches normMASE 0.6407 / MAE 149.38
+(cross-learning at 32768: 0.6164). Base cross-learning reaches 0.6492. Small +
+Mini gives the best independent ensemble normMASE 0.6413 and TimesFM 2.5 +
+Mini the best independent macro MAE 147.42.
 
 ## ForecastConfig Reference
 

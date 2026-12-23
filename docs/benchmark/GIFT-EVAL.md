@@ -5,7 +5,8 @@ This document defines how `timesfm-ts` reproduces the public
 `Salesforce/GiftEvalParquet` windows and compares the three shipped ONNX
 backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3, with Tiny 25M using
 cross-learning group attention as the canonical checkpoint and Mini 46M /
-Small 156M size scaling measured below)
+Small 156M / Base 383M size scaling and cross-learning ablations measured
+below)
 under identical conditions. The latest results are in
 [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md) and the
 machine-readable JSON report is in
@@ -27,18 +28,18 @@ GIFT-Eval leaderboard. This benchmark closes that gap by:
 
 ## Protocol
 
-| Aspect         | Specification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Data source    | `Salesforce/GiftEvalParquet` — one `<config>.parquet` per configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Configurations | 21 short-term configurations spanning all seven GIFT-Eval domains (Energy, Healthcare, Nature, Sales, Econ/Fin, Transport, Web/CloudOps)                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Windows        | Up to 50 deterministic windows per configuration (940 total)                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Context        | Most recent `min(history.length, 2048)` observations, identical for every model; NaNs preserved and masked                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Horizon        | Each window's `len(future)` (6–48 steps)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Metrics        | MAE, RMSE, MASE (GluonTS seasonality), WQL (per config: summed `2 × pinball loss` over q10..q90 and all windows divided by summed `\|y\|`, i.e. GluonTS `MeanWeightedSumQuantileLoss`), empirical 80% coverage; NaN future labels masked                                                                                                                                                                                                                                                                                                  |
-| Aggregation    | MAE/RMSE/MASE/WQL/80% coverage are macro-averaged over the 21 configs (equal weight per config); per-config `normMASE = MASE_model / MASE_seasonal-naive` on paired windows; overall `normMASE` = geometric mean over configs                                                                                                                                                                                                                                                                                                             |
-| Backends       | TimesFM 2.5 200M ONNX (`maxContext` 2048); Chronos-2 ONNX (`maxContext` 2048, context NaN-padded left to a multiple of the 16-step output patch); Chronos-3 ONNX (`maxContext` 2048, dynamic-batch graph with `group_ids`, exported by `scripts/export-chronos3-onnx.py`; Tiny is the canonical report with cross-learning enabled, Mini/Small are size-scaled with the same loader)                                                                                                                                                      |
-| Inference mode | CPU only (onnxruntime-node), single deterministic pass. Chronos-3 applies the official pipeline enhancements (negation-symmetric averaging, trend differencing for daily or coarser frequencies matching `predict_df`, 4× context upsampling for histories ≤1024 steps, non-negativity clipping, integer snapping) and cross-learning group attention for graphs with `group_ids` (batches ≤128, grouped within each config by rolling-window index so windows of the same series never share a batch); Chronos-2 uses its graph directly |
-| Hardware       | Deterministic CPU runs; timings are not a throughput comparison                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Aspect         | Specification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data source    | `Salesforce/GiftEvalParquet` — one `<config>.parquet` per configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Configurations | 21 short-term configurations spanning all seven GIFT-Eval domains (Energy, Healthcare, Nature, Sales, Econ/Fin, Transport, Web/CloudOps)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Windows        | Up to 50 deterministic windows per configuration (940 total)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Context        | Most recent `min(history.length, 2048)` observations, identical for every model; NaNs preserved and masked                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Horizon        | Each window's `len(future)` (6–48 steps)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Metrics        | MAE, RMSE, MASE (GluonTS seasonality), WQL (per config: summed `2 × pinball loss` over q10..q90 and all windows divided by summed `\|y\|`, i.e. GluonTS `MeanWeightedSumQuantileLoss`), empirical 80% coverage; NaN future labels masked                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Aggregation    | MAE/RMSE/MASE/WQL/80% coverage are macro-averaged over the 21 configs (equal weight per config); per-config `normMASE = MASE_model / MASE_seasonal-naive` on paired windows; overall `normMASE` = geometric mean over configs                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Backends       | TimesFM 2.5 200M ONNX (`maxContext` 2048); Chronos-2 ONNX (`maxContext` 2048, context NaN-padded left to a multiple of the 16-step output patch); Chronos-3 ONNX (`maxContext` 2048, dynamic-batch graph with `group_ids`, exported by `scripts/export-chronos3-onnx.py`; Tiny is the canonical report with cross-learning enabled, Mini/Small/Base are size-scaled and cross-learning-ablated with the same loader)                                                                                                                                                                                                                                                    |
+| Inference mode | CPU only (onnxruntime-node), single deterministic pass. Chronos-3 applies the official pipeline enhancements (negation-symmetric averaging, trend differencing for daily or coarser frequencies matching `predict_df`, 4× context upsampling for histories ≤1024 steps, non-negativity clipping, integer snapping) and cross-learning group attention for graphs with `group_ids` (batches ≤128, grouped within each config by rolling-window index so windows of the same series never share a batch; the batcher also caps rows × padded-patches² at 10M, so 2048-context batches keep 128 rows while 32768-context batches use 2); Chronos-2 uses its graph directly |
+| Hardware       | Deterministic CPU runs; timings are not a throughput comparison                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### Metric details
 
@@ -120,7 +121,9 @@ Useful flags: `--configs a,b` to restrict configs, `--limit-per-config N` for a
 fast smoke run, `--models timesfm,chronos2,chronos3,baselines` to select
 backends, `--max-context 2048`, `--chronos3-trend-differencing auto|on|off` (default `auto`),
 `--chronos3-cross-learning auto|on|off` (default `auto` = on when the graph
-exposes `group_ids`), `--ensemble-learning-rate` /
+exposes `group_ids`), `--chronos3-batch-size <n>` (default 128; the batcher also
+shrinks batches by a row·patch² memory budget so `--max-context 32768` uses two
+rows per batch on CPU), `--ensemble-learning-rate` /
 `--ensemble-min-weight` for the online Hedge variant, and `--forecast-cache
 <file>` to persist or reuse per-window model forecasts. The cache is incremental:
 a cache containing TimesFM 2.5 and Chronos-2 forecasts computes only the missing
@@ -204,8 +207,8 @@ for daily or coarser frequencies. Evaluating the `auto` mode (matching
 | ---------- | ---- | -----: | --------: | ---------: | -----------: | -------------: |
 | Tiny       | off  | 156.93 |     3.090 |     0.1834 |        0.854 |         0.6646 |
 | Tiny       | auto | 151.26 |     3.144 |     0.1825 |        0.855 |         0.6603 |
-| Mini       | off  | 150.43 |     3.050 |     0.1776 |        0.867 |         0.6459 |
-| Mini       | auto | 149.60 |     3.100 |     0.1775 |        0.859 |         0.6451 |
+| Mini       | off  | 150.43 |     3.049 |     0.1774 |        0.867 |         0.6457 |
+| Mini       | auto | 149.59 |     3.100 |     0.1774 |        0.860 |         0.6448 |
 | Small      | off  | 153.29 | **2.976** |     0.1752 |        0.865 |         0.6446 |
 | Small      | auto | 151.51 |     3.051 | **0.1747** |        0.860 |     **0.6422** |
 
@@ -248,15 +251,31 @@ setting and invalidates cached Chronos-3 forecasts when it changes).
 | ---------- | ---- | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
 | Tiny       | off  |     151.26 |     187.73 |     3.143 |     0.1825 |        0.855 |         0.6603 |
 | Tiny       | on   | **146.70** | **182.33** | **3.135** | **0.1798** |        0.834 |     **0.6520** |
+| Mini       | off  |     149.59 |     186.50 |     3.100 |     0.1774 |        0.860 |         0.6448 |
+| Mini       | on   |     145.13 |     181.12 |     3.048 |     0.1756 |        0.833 |         0.6398 |
 | Small      | off  |     151.51 |     186.62 |     3.051 |     0.1747 |        0.860 |         0.6422 |
 | Small      | on   | **142.70** | **176.26** | **2.933** | **0.1725** |        0.834 |     **0.6153** |
+| Base       | off  |     163.67 |     201.40 |     3.510 |     0.1763 |        0.855 |         0.6608 |
+| Base       | on   |     164.80 |     203.98 |     3.411 |     0.1756 |        0.823 |         0.6492 |
 
-Cross-learning improves every headline metric for both checkpoints: Tiny MAE
-−4.55, MASE −0.008, WQL −0.0027, normMASE −0.0083 (paired WQL ratio 0.9713,
-507W/346L; MASE/MAE ratio 0.9797); Small MAE −8.82, MASE −0.117, WQL −0.0022,
-normMASE −0.0269 (paired WQL ratio 0.9508, 553W/296L; MASE/MAE ratio 0.9684).
-Coverage narrows by ~2 points because group attention sharpens the quantile
-spread. Per-config wins for Tiny include `bizitobs_l2c` (WQL 0.2009 → 0.1762),
+Cross-learning improves MASE, WQL and normMASE for every checkpoint, and
+also MAE/RMSE for Tiny, Mini and Small: Tiny MAE −4.55, RMSE −5.40, MASE
+−0.008, WQL −0.0027, normMASE −0.0083 (paired WQL ratio 0.9713, 507W/346L;
+MASE/MAE ratio 0.9797); Mini MAE −4.46, RMSE −5.38, MASE −0.051, WQL −0.0018,
+normMASE −0.0050 (paired WQL ratio 0.9753, 505W/341L; MASE/MAE ratio 0.9927);
+Small MAE −8.82, RMSE −10.36, MASE −0.117, WQL −0.0022, normMASE −0.0269
+(paired WQL ratio 0.9508, 553W/296L; MASE/MAE ratio 0.9684); Base MASE −0.099,
+WQL −0.0007, normMASE −0.0116 (paired WQL ratio 0.9673, 522W/325L; MASE/MAE
+ratio 0.9786) while its MAE rises 1.13, RMSE 2.58 and coverage falls to
+0.823. Coverage
+narrows by ~2 points everywhere because group attention sharpens the quantile
+spread. Mini and Small used the canonical 128-row (≤50 rows per group)
+batches; Base cross-learning used `--chronos3-batch-size 16` because a
+128-row batch exceeded the 8 GB sandbox at window 464 of 940 (the same
+cross-learning semantics, with groups of at most 16 rows, 7m31s wall time,
+4.5 GB peak RSS).
+
+Per-config wins for Tiny include `bizitobs_l2c` (WQL 0.2009 → 0.1762),
 `m4_hourly` (MAE 313.3 → 210.0) and `m4_yearly` (normMASE 0.868 → 0.803);
 regressions are `m4_daily` (normMASE 0.865 → 0.953), `m4_weekly` (0.741 →
 0.777) and `solar_10T` (WQL 0.3489 → 0.3559). For Small the largest gains are
@@ -264,7 +283,12 @@ regressions are `m4_daily` (normMASE 0.865 → 0.953), `m4_weekly` (0.741 →
 `m4_yearly` (WQL 0.0962 → 0.0884, MAE 863.1 → 779.3, normMASE 0.869 → 0.742),
 `ett1_D` (0.2741 → 0.2678), `jena_weather` (0.0438 → 0.0390) and `bizitobs`
 (0.1806 → 0.1694); `car_parts` (0.8296 → 0.8519) and `m4_monthly` (0.1031 →
-0.1046) regress slightly.
+0.1046) regress slightly. For Mini the largest gains are `m4_hourly` (MAE
+311.6 → 224.9, WQL 0.0178 → 0.0140), `m4_yearly` (normMASE 0.856 → 0.782) and
+`m4_daily` regresses (normMASE 0.899 → 0.974). Base gains on `m4_yearly`
+(normMASE 0.865 → 0.769), `m4_hourly` (MAE 289.5 → 268.7), `ett1_15T` (WQL
+0.1384 → 0.1351) and `jena_weather` (0.0410 → 0.0392) but regresses on
+`m4_daily` (WQL 0.0684 → 0.0789) and `ett1_D` (0.2838 → 0.2944).
 
 Small with cross-learning reaches `normMASE` **0.6153** and macro WQL
 **0.1725**, the best values in this repository's CPU study and, on the
@@ -276,32 +300,35 @@ Chronos-3 Large (0.6372); the subset is not directly comparable with the
 
 All CPU-feasible Apache-2.0 checkpoints were exported with
 `scripts/export-chronos3-onnx.py` and evaluated with the canonical trend
-differencing mode and cross-learning off by changing only
-`--chronos3-model` (TimesFM 2.5 and Chronos-2 forecasts reused from the same
-cache). Base was exported with a low-memory dynamo + external-data path (the
+differencing mode by changing only `--chronos3-model` (TimesFM 2.5 and
+Chronos-2 forecasts reused from the same cache), both with cross-learning off
+and on. Mini, Small and Base were re-exported with the dynamic-batch
+`group_ids` input; Base uses the low-memory dynamo + external-data path (the
 default legacy exporter needs more than 8 GB RAM) and runs on CPU at ~2.4 GB
-RSS:
+RSS per single-row pass:
 
-| Checkpoint  | Params |  ONNX size |        MAE |   RMSE |  MASE |        WQL | 80% coverage | normMASE (geo) |
-| ----------- | -----: | ---------: | ---------: | -----: | ----: | ---------: | -----------: | -------------: |
-| Tiny        |    25M |   67.6 MiB |     151.26 | 187.73 | 3.144 |     0.1825 |        0.855 |         0.6603 |
-| Mini        |    46M |  130.1 MiB | **149.60** | 186.50 | 3.100 |     0.1775 |        0.859 |         0.6451 |
-| Small       |   156M |  459.7 MiB |     151.51 | 186.62 | 3.051 | **0.1747** |        0.860 |     **0.6422** |
-| Base (2048) |   383M | 1463.1 MiB |     163.67 | 201.40 | 3.510 |     0.1763 |        0.855 |         0.6608 |
+| Checkpoint | Params |  ONNX size | Mode |        MAE |   RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| ---------- | -----: | ---------: | ---- | ---------: | -----: | --------: | ---------: | -----------: | -------------: |
+| Tiny       |    25M |   67.6 MiB | off  |     151.26 | 187.73 |     3.143 |     0.1825 |        0.855 |         0.6603 |
+| Tiny       |        |            | on   | **146.70** | 182.33 |     3.135 |     0.1798 |        0.834 |         0.6520 |
+| Mini       |    46M |  130.1 MiB | off  |     149.59 | 186.50 |     3.100 |     0.1774 |        0.860 |         0.6448 |
+| Mini       |        |            | on   |     145.13 | 181.12 |     3.048 |     0.1756 |        0.833 |         0.6398 |
+| Small      |   156M |  459.7 MiB | off  |     151.51 | 186.62 |     3.051 | **0.1747** |        0.860 |         0.6422 |
+| Small      |        |            | on   | **142.70** | 176.26 | **2.933** | **0.1725** |        0.834 |     **0.6153** |
+| Base       |   383M | 1463.1 MiB | off  |     163.67 | 201.40 |     3.510 |     0.1763 |        0.855 |         0.6608 |
+| Base       |        |            | on   |     164.80 | 203.98 |     3.411 |     0.1756 |        0.823 |         0.6492 |
 
-Capacity improves the probabilistic metrics with checkpoint size (WQL 0.1825
-→ 0.1775 → 0.1747, MASE 3.144 → 3.100 → 3.051, normMASE 0.6603 → 0.6451 →
-0.6422) while MAE is non-monotonic (Mini best at 149.60, Small 151.51). Mini
-is the cost-effective default upgrade; Small costs ~105s on the same CPU for
-940 windows at the 2048-step cap. Cross-learning changes the ranking: Small
-with cross-learning reaches 0.6153 / WQL 0.1725 / MAE 142.70 and Tiny reaches
-0.6520 / 0.1798 / 146.70 (table above); the cross-learning ablation is
-measured for Tiny and Small, while Mini and Base are reported independent.
-Base at the shared 2048-step cap shows the
-cost of truncation: long-history trend configurations (notably `m4_daily`)
-lose most of the context the 383M model was trained on, so its MAE/MASE and
-normalized MASE regress despite a competitive WQL; the native-context ablation
-below isolates this protocol effect.
+Independent capacity improves the probabilistic metrics with checkpoint size
+(WQL 0.1825 → 0.1774 → 0.1747, MASE 3.143 → 3.100 → 3.051, normMASE 0.6603 →
+0.6448 → 0.6422) while MAE is non-monotonic (Mini best at 149.59, Small
+151.51). Mini is the cost-effective default upgrade; Small costs ~105s on the
+same CPU for 940 windows at the 2048-step cap. Cross-learning preserves the
+ordering—Small (0.6153) < Mini (0.6398) < Base (0.6492) < Tiny (0.6520)—and
+Small with cross-learning is the best single configuration in the study. Base
+at the shared 2048-step cap shows the cost of truncation: long-history trend
+configurations (notably `m4_daily`) lose most of the context the 383M model was
+trained on, so its MAE/MASE and normalized MASE regress despite a competitive
+WQL; the native-context ablation below isolates this protocol effect.
 
 ### Native-context ablation (model context limit vs shared 2048 cap)
 
@@ -330,6 +357,28 @@ capacity; the shared-2048 cap is
 therefore kept for the canonical head-to-head, with native context available
 through `--max-context`.
 
+Cross-learning at native context (Small, `--max-context 32768`): recomputing
+all 940 windows with `--chronos3-cross-learning on` and the memory-aware
+batcher (two rows per 32768-step batch, 10m13s, 5.0 GB RSS) gives:
+
+| Small variant  | Context cap |        MAE |       RMSE |      MASE |        WQL | 80% coverage | normMASE (geo) |
+| -------------- | ----------: | ---------: | ---------: | --------: | ---------: | -----------: | -------------: |
+| independent    |       32768 |     149.38 |     184.52 |     3.026 |     0.1764 |        0.856 |         0.6407 |
+| cross-learning |        2048 |     142.70 |     176.26 | **2.933** | **0.1725** |        0.834 |     **0.6153** |
+| cross-learning |       32768 | **142.07** | **175.72** |     2.935 |     0.1741 |        0.833 |         0.6164 |
+
+Native context does not stack with cross-learning: relative to cross-learning
+at 2048 it lowers MAE by 0.62 and RMSE by 0.54, but MASE rises 0.002, WQL
+0.0016 and normMASE 0.0011 (paired WQL ratio 1.0001, 198W/199L; MASE/MAE ratio
+1.0046, 192W/215L across the 397 windows whose forecasts change). Per-config
+gains are `jena_weather` (WQL 0.0390 → 0.0353), `m4_daily` (0.0231 → 0.0226)
+and `us_births` (0.0159 → 0.0151); regressions are `solar_10T` (0.2587 →
+0.2943) and `ett1_15T` (0.1332 → 0.1367). Cross-learning at the shared 2048
+cap therefore remains the canonical configuration; the batcher keeps 128-row
+batches at 2048 and shrinks to 2 rows at 32768 through the
+`CHRONOS3_CROSS_LEARNING_PATCH_BUDGET` row·patch² limit (override with
+`--chronos3-batch-size`).
+
 ### Ensemble (Vincentized quantile averaging)
 
 `combineQuantileForecasts` performs weighted quantile averaging (Vincentization)
@@ -351,6 +400,11 @@ run on the same truncated context and horizon, so the blend is label-free.
   Chronos-2 + Small reaches normMASE 0.6443 / WQL 0.1758 and the three-way
   TimesFM + Chronos-2 + Small blend reaches normMASE 0.6464 / WQL 0.1785 /
   MAE 150.14. A 0.6-weight Small blend with Chronos-2 reaches WQL 0.1754.
+- **Cross-learning blends**: equal-weight blends of the cross-learning
+  checkpoints also fail to beat Small cross-learning alone
+  (0.6153 / WQL 0.1725 / MAE 142.70): Small + Mini 0.6247 / 0.1735 / 142.47,
+  Small + Tiny 0.6294 / 0.1753 / 142.87, Small + Base 0.6329 / 0.1734 /
+  152.38, and the three-way Small + Mini + Base 0.6333 / 0.1736 / 148.41.
 - **WQL caveat**: no ensemble beats Chronos-3 Small's single-model macro WQL
   (0.1725 with cross-learning; 0.1747 independent). Averaging quantile curves
   from differently calibrated models widens or shifts the intervals of the
@@ -396,15 +450,16 @@ Notes on interpreting the subset numbers:
   leaderboard reports 0.6767 / 0.6645 / 0.6514 / 0.6445 for Chronos-3
   Tiny / Mini / Small / Base, 0.6978 for Chronos-2 and 0.7050 for TimesFM 2.5
   (geometric mean of per-config normalized MASE). On the subset independent
-  Chronos-3 Tiny/Mini/Small score 0.6603 / 0.6451 / 0.6422 and Base (2048 cap)
-  0.6608; cross-learning lifts Tiny to **0.6520** and Small to **0.6153**
-  (WQL 0.1725). The subset is easier than the full 97-config average (our
+  Chronos-3 Tiny/Mini/Small score 0.6603 / 0.6448 / 0.6422 and Base (2048 cap)
+  0.6608; cross-learning lifts Tiny to **0.6520**, Mini to 0.6398, Small to
+  **0.6153** (WQL 0.1725) and Base to 0.6492. The subset is easier than the full 97-config average (our
   per-config WQL matches the leaderboard at r = 0.997–0.998 and subset WQL
   means are 0.003–0.006 below the leaderboard means on the same configs).
   Within the subset, Small cross-learning beats all single models and all
-  measured ensembles, Tiny cross-learning beats both other backends, and
-  native-context Small reaches 0.6407; Base's 2048-cap regression is a
-  truncation effect that the native-context ablation addresses.
+  measured ensembles, Tiny/Mini cross-learning beat both other backends,
+  native-context independent Small reaches 0.6407, and Base's 2048-cap
+  regression is a truncation effect that the native-context ablation addresses
+  (native context does not improve on Small cross-learning at 2048).
 - Per-config WQL reproduction against the public leaderboard was verified on
   the overlapping 21 configurations: Pearson r = 0.997 (Tiny), 0.998 (Small),
   0.997 (Base) with subset means 0.1825 / 0.1747 / 0.1763 (independent) vs
@@ -431,19 +486,20 @@ Notes on interpreting the subset numbers:
      cross-learning group attention (dynamic-batch `group_ids` export,
      ONNX↔PyTorch parity on Tiny and Small) and quantified both ablations.
      Small with cross-learning is the best CPU point (normMASE **0.6153**,
-     WQL **0.1725**, MAE **142.70**); Tiny cross-learning reaches **0.6520**;
-     independent Small at native context reaches 0.6407; Base native-context
-     is in the ablation table.
-  2. **Next runtime lever: cross-learning for larger checkpoints and
-     cross-learning + native context.** Mini/Base cross-learning were not
-     measured (Base is the largest CPU-feasible tier); Small cross-learning at
-     `--max-context 32768` could combine both levers. Both require only the
-     same loader and flags; no architecture change is needed.
+     WQL **0.1725**, MAE **142.70**); Tiny/Mini/Base cross-learning reach
+     0.6520 / 0.6398 / 0.6492; independent Small at native context reaches
+     0.6407; Base native-context independent reaches 0.6542.
+  2. **Done (cross-learning size scaling and native-context combination)**:
+     Mini and Base cross-learning were measured with the same graph and
+     flags; Small cross-learning at `--max-context 32768` (memory-aware
+     two-row batches) reaches 0.6164 / WQL 0.1741 / MAE 142.07 and does not
+     beat the 2048 cross-learning result (0.6153 / 0.1725 / 142.70), so the
+     remaining runtime levers are exhausted for the exported checkpoints.
   3. Ensemble/stacking: implemented (`combineQuantileForecasts` /
-     `AdaptiveEnsemble`) and quantified above — no blend beats Small
-     cross-learning's 0.6153 / WQL 0.1725. Closing the gap to PDM-Nano /
-     Chronos-3 Large on the full benchmark requires larger weights or a learned
-     combiner.
+     `AdaptiveEnsemble`) and quantified above — no blend, including blends of
+     cross-learning checkpoints, beats Small cross-learning's 0.6153 / WQL
+     0.1725. Closing the gap to PDM-Nano / Chronos-3 Large on the full
+     benchmark requires larger weights or a learned combiner.
   4. Evaluate portable TiRex-2 / Toto-2 / ChakraTS ONNX exports if compatible
      license terms allow redistribution; agentic Acto-style tool use needs a
      model/agent layer outside the runtime's scope.
@@ -468,20 +524,22 @@ Notes on interpreting the subset numbers:
   with batch size 128, so batch composition (and therefore the exact
   cross-learning gain) can differ slightly from a full leaderboard run; the
   cross-learning ablation here is measured on the same 940 windows and same
-  batching for both settings. Legacy two-input graphs fall back to singleton
-  groups.
+  batching for both settings. Base cross-learning uses 16-row batches (a
+  128-row batch exceeds the 8 GB sandbox) and native-context Small
+  cross-learning uses 2-row batches at 32768 steps through the memory-aware
+  batcher; both keep the same cross-learning semantics. Legacy two-input
+  graphs fall back to singleton groups.
 - Shared 2048-step context cap in the canonical head-to-head (official
   notebooks use each model's native context); per-window histories longer than
   2048 are truncated identically for every model. The native-context ablation
-  quantifies the difference for Chronos-3 Tiny and Small (and Base for the
-  long-history subset, independent forecasts); cross-learning is measured at
-  the shared 2048 cap only.
+  quantifies the difference for Chronos-3 Tiny, Small and Base independent
+  forecasts and for Small cross-learning.
 - Chronos-3's pipeline enhancements (symmetric averaging, trend differencing,
   4× upsampling for histories ≤1024) trade CPU time for accuracy; no latency
   comparison is made here. CPU wall time for the 940 windows at 2048 context is
-  ~25s Tiny / ~43s Mini / ~105s Small; Base runs on CPU (~2.4 GB RSS) but is
-  ~6–8× slower per forward pass and was evaluated on the long-history subset
-  for the native-context ablation. Large (3.0 GB fp32 weights) is not
-  practical in the 8 GB CPU sandbox.
+  ~25s Tiny / ~43s Mini / ~105s Small; Base cross-learning (16-row batches)
+  takes ~7.5 min and ~4.5 GB RSS, and Small native-context cross-learning
+  (2-row batches) takes ~10 min and ~5.0 GB RSS. Large (3.0 GB fp32 weights)
+  is not practical in the 8 GB CPU sandbox.
 - CPU timings are not a throughput comparison; use `pnpm benchmark` for latency
   measurements.

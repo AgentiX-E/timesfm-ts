@@ -357,8 +357,10 @@ blending reaches WQL **0.1822** and normalized MASE **0.6580** versus 0.1913 /
 0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); the paired bootstrap
 geometric-mean WQL ratio versus TimesFM 2.5 is 0.9715 [0.9605, 0.9837].
 Chronos-3 cross-learning group attention (`crossLearning: true`, dynamic-batch
-`group_ids` export) lifts Tiny to 0.6520 / 0.1798 and Small to **0.6153** /
-**0.1725**, the best CPU result.
+`group_ids` export) lifts Tiny to 0.6520 / 0.1798, Mini to 0.6398 / 0.1756
+and Small to **0.6153** / **0.1725**, the best CPU result (Base 0.6492;
+native-context cross-learning Small is 0.6164, so 2048 with cross-learning
+remains canonical).
 
 ---
 

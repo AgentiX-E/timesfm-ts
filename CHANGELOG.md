@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Chronos-3 cross-learning size scaling and native-context combination**
+  (`scripts/gift-eval-benchmark.mts`, `scripts/export-chronos3-onnx.py`
+  contract): added `--chronos3-batch-size <n>` and a row·patch² memory-aware
+  batcher (128-row canonical batches at 2048 context; 2 rows at 32768 so CPU
+  memory stays bounded) and exported dynamic-batch `group_ids` graphs for Mini
+  and Base (Base uses the low-memory dynamo + external-data path). On the
+  940-window GIFT-Eval subset: Mini independent normMASE 0.6448 / WQL 0.1774 /
+  MAE 149.59 → cross-learning **0.6398** / **0.1756** / **145.13** (paired
+  WQL ratio 0.9753, 505W/341L); Base independent 0.6608 /
+  0.1763 / 163.67 → cross-learning **0.6492** / **0.1756** / 164.80 with
+  16-row batches (paired WQL 0.9673, 522W/325L; MASE 3.510 → 3.411, coverage
+  0.855 → 0.823). Small cross-learning at native context (`--max-context
+32768`) reaches 0.6164 / 0.1741 / 142.07 and does not improve on the 2048
+  cross-learning result (0.6153 / 0.1725 / 142.70; paired WQL ratio 1.0001),
+  so Small cross-learning at 2048 remains the best CPU configuration; blends
+  of cross-learning checkpoints also stay above it (Small + Mini 0.6247 /
+  0.1735).
 - **Chronos-3 cross-learning group attention (CPU accuracy breakthrough)**
   (`@agentix-e/timesfm-core`, `scripts/export-chronos3-onnx.py`,
   `scripts/gift-eval-benchmark.mts`): the exporter now emits a dynamic-batch
@@ -78,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset (official config-level WQL, macro over configs, independent
   forecasts) Tiny improves MAE 156.93 → **151.26**, WQL 0.1834 → **0.1825**
   and normMASE 0.6646 → **0.6603**; Small reaches WQL **0.1747** / normMASE
-  **0.6422** / MAE 151.51 (Mini 0.1775 / 0.6451 / 149.60).
+  **0.6422** / MAE 151.51 (Mini independent 0.1774 / 0.6448 / 149.59).
 - **Chronos-3 ONNX backend** (`@agentix-e/timesfm-node`): `Chronos3Forecaster`,
   `createChronos3Forecaster` and `loadChronos3Session` run a local fp32 export
   of the Apache-2.0 `amazon/chronos-3-*` univariate graph, with the official
@@ -103,7 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.1776).
 - **Chronos-3 size scaling and generic report labels**: the benchmark derives
   the Chronos-3 row/title from `--chronos3-model`, and the size-agnostic loader
-  was evaluated on CPU for Mini (46M: WQL 0.1775, normMASE 0.6451, MAE 149.60)
+  was evaluated on CPU for Mini (46M: WQL 0.1774, normMASE 0.6448, MAE 149.59)
   and Small (156M: WQL **0.1747**, MASE **3.051**, normMASE **0.6422**), with
   equal-weight ensembles reaching normMASE **0.6413** (Small + Mini) and
   **0.6443** (Chronos-2 + Small); Base (383M) is CPU-feasible with the

@@ -138,6 +138,7 @@ const { values } = parseArgs({
     'chronos3-model': { type: 'string' },
     'chronos3-trend-differencing': { type: 'string', default: 'auto' },
     'chronos3-cross-learning': { type: 'string', default: 'auto' },
+    'chronos3-batch-size': { type: 'string', default: '128' },
     configs: { type: 'string' },
     'limit-per-config': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -161,6 +162,7 @@ if (values.help) {
       `      --chronos3-model <path> Chronos-3 ONNX model path\n` +
       `      --chronos3-trend-differencing <auto|on|off>  Trend differencing mode (default: auto = daily or coarser)\n` +
       `      --chronos3-cross-learning <auto|on|off>  Cross-learning group attention (default: auto = when the model exposes group_ids)\n` +
+      `      --chronos3-batch-size <n>  Max rows per cross-learning batch (default: 128; lower it for large --max-context)\n` +
       `      --configs <list>       Comma-separated config filter\n` +
       `      --limit-per-config <n> Cap windows per config\n` +
       `  -h, --help                 Show help`,
@@ -181,6 +183,12 @@ if (!['auto', 'on', 'off'].includes(chronos3TrendMode)) {
 const chronos3CrossMode = values['chronos3-cross-learning'] as string;
 if (!['auto', 'on', 'off'].includes(chronos3CrossMode)) {
   throw new Error(`--chronos3-cross-learning must be auto, on or off, got ${chronos3CrossMode}`);
+}
+const chronos3BatchSize = Number(values['chronos3-batch-size']);
+if (!Number.isInteger(chronos3BatchSize) || chronos3BatchSize < 1) {
+  throw new Error(
+    `--chronos3-batch-size must be a positive integer, got ${values['chronos3-batch-size']}`,
+  );
 }
 const maxWindowsPerConfig = values['limit-per-config']
   ? Number(values['limit-per-config'])
@@ -434,6 +442,10 @@ function rowToForecast(
   return { point, quantiles };
 }
 
+const CHRONOS3_PATCH_SIZE = 16;
+/** Rows * paddedPatches^2 cap for one cross-learning batch (about 2 rows at 32768 context). */
+const CHRONOS3_CROSS_LEARNING_PATCH_BUDGET = 10_000_000;
+
 function giftEvalWindowIndex(itemId: string | undefined): number {
   const match = /_window(\d+)\//.exec(itemId ?? '');
   return match ? Number(match[1]) : 0;
@@ -491,15 +503,38 @@ async function createChronos3Runner(modelPath: string, name: string): Promise<Mo
               ? 1
               : 0,
         );
-        for (let start = 0; start < group.length; start += 128) {
-          const chunk = group.slice(start, start + 128);
+        // Attention cost and activation memory grow with rows * (padded patches)^2.
+        // Keep the canonical 128-row batches at short contexts while shrinking the
+        // batch for long contexts (e.g. --max-context 32768 yields 2 rows) so CPU
+        // memory stays bounded.
+        let start = 0;
+        while (start < group.length) {
+          let end = start;
+          let paddedPatches = 0;
+          while (end < group.length && end - start < chronos3BatchSize) {
+            const nextPatches = Math.max(
+              paddedPatches,
+              Math.ceil(group[end]!.context.length / CHRONOS3_PATCH_SIZE),
+            );
+            const nextRows = end - start + 1;
+            if (
+              end > start &&
+              nextRows * nextPatches * nextPatches > CHRONOS3_CROSS_LEARNING_PATCH_BUDGET
+            ) {
+              break;
+            }
+            paddedPatches = nextPatches;
+            end += 1;
+          }
+          const chunk = group.slice(start, end);
+          start = end;
           const horizon = chunk[0]!.horizon;
           const out = await forecaster.forecast({
             targets: chunk.map((entry) => entry.context),
             horizon,
             trendDifferencing: trendFor(chunk[0]!.window.frequency),
             crossLearning: true,
-            batchSize: 128,
+            batchSize: chronos3BatchSize,
           });
           for (let i = 0; i < chunk.length; i++) {
             const entry = chunk[i]!;
