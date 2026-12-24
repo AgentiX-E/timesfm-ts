@@ -917,6 +917,8 @@ describe('createLlmAgentPolicy', () => {
     expect(first[0]!.role).toBe('system');
     expect(first[0]!.content).toContain('model_overview');
     expect(first[0]!.content).toContain('submit_plan');
+    expect(first[0]!.content).toContain('lowest validation objective');
+    expect(first[0]!.content).toContain('policy is "select" or "blend"');
     expect(first[1]!.content).toContain('"metric":"wql"');
     expect(first[2]!.role).toBe('assistant');
     expect(first[3]!.content).toBe('Observation (model_overview): ok');
