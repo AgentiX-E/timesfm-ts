@@ -1397,7 +1397,56 @@ function extractChatContent(payload: unknown): string | null {
   if (!Array.isArray(choices) || choices.length === 0) return null;
   const first = choices[0] as { message?: { content?: unknown } } | undefined;
   const content = first?.message?.content;
-  return typeof content === 'string' ? content : null;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const part of content) {
+      if (part && typeof part === 'object') {
+        const text = (part as { text?: unknown }).text;
+        if (typeof text === 'string') parts.push(text);
+      }
+    }
+    return parts.length > 0 ? parts.join('') : null;
+  }
+  return null;
+}
+
+/**
+ * Return the body of the first fenced code block (```json ... ``` or
+ * ``` ... ```) using linear scans, or null when no complete fence exists.
+ */
+function extractCodeFence(text: string): string | null {
+  const start = text.indexOf('```');
+  if (start === -1) return null;
+  let bodyStart = start + 3;
+  const newline = text.indexOf('\n', bodyStart);
+  if (newline !== -1) bodyStart = newline + 1;
+  const end = text.indexOf('```', bodyStart);
+  if (end === -1) return null;
+  return text.slice(bodyStart, end).trim();
+}
+
+/**
+ * Parse a JSON object from model output, tolerating markdown code fences and
+ * leading/trailing prose around a single top-level object.  Returns
+ * `undefined` when no candidate parses.
+ */
+function parseJsonObjectCandidate(content: string): unknown {
+  const trimmed = content.trim();
+  const candidates: string[] = [trimmed];
+  const fence = extractCodeFence(trimmed);
+  if (fence !== null) candidates.push(fence);
+  const first = trimmed.indexOf('{');
+  const last = trimmed.lastIndexOf('}');
+  if (first !== -1 && last > first) candidates.push(trimmed.slice(first, last + 1));
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
 }
 
 function sanitizeForPrompt(value: unknown): unknown {
@@ -1510,10 +1559,8 @@ export function parseAdvisorPlan(
   context: AdvisorParseContext,
   model?: string,
 ): AdvisorPlan {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(content);
-  } catch {
+  const raw: unknown = parseJsonObjectCandidate(content);
+  if (raw === undefined) {
     throw new LlmAdvisorError('Advisor response is not valid JSON.');
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {

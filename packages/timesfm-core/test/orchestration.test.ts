@@ -1320,6 +1320,38 @@ describe('createOpenAiCompatibleAdvisorClient', () => {
     await expect(make('{"choices":[{"message":{"content":42}}]}').complete([])).rejects.toThrow(
       /did not contain/,
     );
+    const arrayContent = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: [{ type: 'text', text: 'part-a' }, 42, { text: 'part-b' }],
+                },
+              },
+            ],
+          });
+        },
+      }),
+    });
+    expect(await arrayContent.complete([])).toBe('part-apart-b');
+    const emptyArrayContent = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ choices: [{ message: { content: [{ type: 'image' }] } }] });
+        },
+      }),
+    });
+    await expect(emptyArrayContent.complete([])).rejects.toThrow(/did not contain/);
   });
 
   it('wraps transport failures and converts aborts into a timeout error', async () => {
@@ -1423,6 +1455,35 @@ describe('parseAdvisorPlan', () => {
     expect(() => parseAdvisorPlan('{"decisions":{}}', context)).toThrow(/must be an array/);
     expect(() => parseAdvisorPlan('{"decisions":[null]}', context)).toThrow(/must be an object/);
     expect(() => parseAdvisorPlan('{"decisions":[[]]}', context)).toThrow(/must be an object/);
+  });
+
+  it('accepts fenced JSON and prose-wrapped JSON objects', () => {
+    const payload = {
+      decisions: [{ groupId: 'g1', mode: 'select', model: 'm2', rationale: 'wins' }],
+      defaultModel: 'm1',
+      rationale: 'ok',
+    };
+    const fenced = parseAdvisorPlan(
+      `Here is the plan:\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\`\nThanks.`,
+      context,
+      'llm-x',
+    );
+    expect(fenced.decisions).toHaveLength(1);
+    expect(fenced.decisions[0]!.model).toBe('m2');
+    expect(fenced.model).toBe('llm-x');
+
+    const prose = parseAdvisorPlan(`Plan: ${JSON.stringify(payload)} end`, context);
+    expect(prose.decisions[0]!.groupId).toBe('g1');
+
+    const bareFence = parseAdvisorPlan(`\`\`\`\n${JSON.stringify(payload)}\n\`\`\``, context);
+    expect(bareFence.decisions).toHaveLength(1);
+
+    expect(() => parseAdvisorPlan('```json\nnot json\n```', context)).toThrow(/not valid JSON/);
+
+    const inlineFence = parseAdvisorPlan(`\`\`\`${JSON.stringify(payload)}\`\`\``, context);
+    expect(inlineFence.decisions).toHaveLength(1);
+    const unclosedFence = parseAdvisorPlan(`\`\`\`json ${JSON.stringify(payload)}`, context);
+    expect(unclosedFence.decisions).toHaveLength(1);
   });
 
   it('rejects unknown groups, duplicates and non-string group ids', () => {

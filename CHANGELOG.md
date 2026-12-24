@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **CLI multi-model orchestration**
+  (`packages/timesfm-cli/src/orchestrate.ts`): `timesfm orchestrate <csv>` runs
+  TimesFM, Chronos-2 and Chronos-3 over the same series, cuts a causal
+  rolling-origin backtest (`--backtest-folds`, `--no-backtest`) for label-free
+  evidence, derives a plan with the deterministic heuristic, a serialized
+  `LearnedRouterModel` (`--advisor learned --router-model`, select/blend) or
+  the OpenAI-compatible LLM advisor (`--advisor llm`; credentials only from
+  `TIMESFM_LLM_*`), and writes JSON (`plan`, per-series
+  `model`/`weights`/`confidence`/`rationale`, `point_forecast`, `q10`..`q90`,
+  `models_summary`, `errors`, `backtest.models_summary`) or CSV
+  (`series_id,horizon_step,model,point_forecast,q10,q50,q90`). The programmatic
+  `orchestrateCSV()` entry point accepts injectable model factories, advisor
+  instances and LLM clients; every loaded model is disposed on error and
+  failures are logged. Covered by 32 tests (100% statements/functions/lines,
+  > 96% branches for `orchestrate.ts`) and documented in the CLI README,
+  > `docs/ORCHESTRATION.md` and `docs/GETTING-STARTED.md`.
+- **LLM client retry and error diagnostics** (`orchestration.ts`): the
+  OpenAI-compatible client accepts `retries` / `retryDelayMs` (transient
+  network errors, timeouts and HTTP 408/429/5xx are retried with a delay;
+  other 4xx fail fast) and includes a bounded, whitespace-collapsed,
+  API-key-redacted HTTP body snippet in failure messages. Exposed as
+  `--llm-retries` / `--llm-retry-delay-ms` in `scripts/benchmark-advisor.mts`
+  and `timesfm orchestrate`, and as a `retries` input in the new
+  `.github/workflows/llm-advisor.yml` integration workflow, which scores two
+  Chronos-3 checkpoints on a small GIFT-Eval subset and evaluates the LLM
+  advisor against a real provider.
+- **TW3Cast calibration proxy and learned-router blend ablation**: a CPU proxy
+  for TW3Cast-style specialists — per-(configuration, model) point/quantile
+  shift calibration fitted on the 25 validation windows — degrades holdout
+  normalized MASE from 0.6815 to 0.7183 (paired config-cluster bootstrap 95%
+  CI [+0.0189, +0.1488]) with unchanged WQL and only a 6-point MAE gain, and
+  gated selection over raw forecasts (0.6847–0.6907) also trails best-fixed
+  Small; the learned router's blend mode matches select mode (0.6814 / 0.0704
+  / 851.30). Neither is shipped as a default; results are recorded in
+  `docs/benchmark/GIFT-EVAL.md` and `docs/ORCHESTRATION.md`.
+
 - **Security and supply-chain hardening**: removes the two quadratic-regex
   alerts (`js/polynomial-redos`) by replacing trailing-slash regexes in
   `model-descriptor.ts` (`dirnameOf`) and `orchestration.ts`
