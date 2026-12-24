@@ -380,7 +380,11 @@ and group-only ridge 0.6835 / 0.6845; grouped-CV tuned XGBoost reached 0.6779
 / WQL 0.0668 / MAE 761.81 (WQL objective) and 0.6798 / 0.0683 / 764.84 (MASE
 objective), with paired bootstrap intervals crossing zero against Small
 (delta -0.0035, 95% interval [-0.0123, +0.0015], P(better) 0.771; delta
--0.0016, 95% interval [-0.0047, +0.0007], P(better) 0.873). The library ships
+-0.0016, 95% interval [-0.0047, +0.0007], P(better) 0.873). Confidence gating
+the ridge router against the heuristic reached 0.6790–0.6795 normMASE on the
+MASE objective (delta -0.0021, 95% interval [-0.0131, +0.0081], P 0.64) but
+degraded WQL/MAE (0.0728–0.0729 / 928–934), and no gate beat Small on
+normalized MASE on the WQL objective. The library ships
 the trainable, serializable router (`LearnedRouterModel`,
 `LearnedRouterAdvisor`, `buildLearnedRouterSamples`) but no pre-fitted weights;
 hosts train on their own backtests and inject it via `ForecastAdvisor`.

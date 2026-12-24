@@ -595,6 +595,12 @@ paired bootstrap intervals still crossing zero against Small (WQL objective:
 delta -0.0035, 95% interval [-0.0123, +0.0015], P(better) 0.771; MASE
 objective: delta -0.0016, 95% interval [-0.0047, +0.0007], P(better) 0.873).
 Scikit-learn gradient boosting reproduced 0.6799–0.6861 across objectives.
+Confidence gating — falling back to the group heuristic when the predicted
+margin between the top two models is below a threshold — did not resolve this:
+the best gated variant reached 0.6790–0.6795 normMASE on the MASE objective
+(delta -0.0021 vs Small, 95% interval [-0.0131, +0.0081], P(better) 0.64) but
+degraded WQL and MAE (0.0728–0.0729 / 928–934), and no gate beat Small on
+normalized MASE on the WQL objective.
 The earlier 10-window pilot (155 series features + 20 validation features,
 five-seed XGBoost 0.6478–0.6523 vs Small 0.6560) also had a bootstrap interval
 crossing zero (delta -0.0084, 95% interval [-0.0170, +0.0002], P(better)
