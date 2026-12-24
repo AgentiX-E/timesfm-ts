@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Heterogeneous LLM advisor workflow and validation**
+  (`.github/workflows/llm-advisor.yml`): new `models` input (`chronos3` or
+  `all`, where `all` adds TimesFM 2.5 and Chronos-2 to the two Chronos-3
+  checkpoints). Run `51574381530` (DeepSeek `deepseek-chat`, 180 s timeout,
+  `max_tokens` 8192, 97 configurations × 4 windows) returned a valid plan
+  (`sources=llm`, 95 `select` decisions plus 2 omitted groups inheriting
+  `defaultModel` `chronos-2`) that matched the heuristic on all 97 groups and
+  routed across all four models (42 Small, 22 Chronos-2, 18 TimesFM, 13 Tiny):
+  WQL 0.0487 / normMASE 0.6721 / MAE 214.67 on the 192-window holdout versus
+  best-fixed Chronos-2 (0.0469 / 0.6871 / 212.40) and heuristic blend
+  (0.0472 / 0.6674 / 211.24). Recorded in `docs/ORCHESTRATION.md` and
+  `docs/benchmark/GIFT-EVAL.md`.
 - **Heuristic confidence gate and CLI heuristic options** (`orchestration.ts`,
   `timesfm-cli`, `scripts/benchmark-advisor.mts`): `HeuristicAdvisorOptions`
   gains `minConfidence` (default `0`, validated in `[0, 1]`); groups whose

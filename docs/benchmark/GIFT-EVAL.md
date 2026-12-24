@@ -435,7 +435,14 @@ cap (`finish_reason=length` at 8192 and 16384 tokens), and `glm-4.5-flash`
 timed out after 240 s. Earlier 97-configuration runs fell back to the heuristic
 plan (DeepSeek HTTP 401, Zhipu 60 s timeout). A live LLM plan is therefore
 measured on both providers, while the deterministic heuristic remains the
-default because it matches or beats both.
+default because it matches or beats both. With heterogeneous candidates
+(`models=all`: TimesFM 2.5, Chronos-2, Chronos-3 Tiny/Small; run `51574381530`,
+DeepSeek `deepseek-chat`, 180 s timeout, `max_tokens` 8192) the LLM returned 95
+`select` decisions plus 2 omitted groups inheriting `defaultModel`
+`chronos-2`, matched the heuristic on all 97 groups and routed across all four
+models (42 Small, 22 Chronos-2, 18 TimesFM, 13 Tiny): WQL 0.0487, normMASE
+0.6721, MAE 214.67 on the 192-window holdout, versus best-fixed Chronos-2
+(0.0469 / 0.6871 / 212.40) and heuristic blend (0.0472 / 0.6674 / 211.24).
 
 ### Reproduction
 

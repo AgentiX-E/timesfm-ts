@@ -438,6 +438,19 @@ providers have returned valid live plans with the minimal JSON schema
   per-decision rationales overflowed the completion cap (the client reported
   `finish_reason=length` at both 8192 and 16384 tokens), which motivated the
   minimal schema; `glm-4.5-flash` timed out after 240 s.
+- **Heterogeneous candidates** (`models=all`: TimesFM 2.5, Chronos-2 and
+  Chronos-3 Tiny/Small; run `51574381530`, DeepSeek `deepseek-chat`, 180 s
+  timeout, `max_tokens` 8192): `sources=llm` with 95 `select` decisions and 2
+  omitted groups inheriting `defaultModel` `chronos-2`; the plan matches the
+  heuristic on all 97 groups and routes across all four candidates (42
+  `chronos-3-small`, 22 `chronos-2`, 18 `timesfm-2.5`, 13 `chronos-3-tiny`).
+  Holdout WQL 0.0487, normMASE 0.6721, MAE 214.67, versus best-fixed
+  `chronos-2` (0.0469 / 0.6871 / 212.40), heuristic blend (0.0472 / 0.6674 /
+  211.24), single Small (0.0492 / 0.6775 / 232.29), Tiny (0.0482 / 0.6735 /
+  211.11) and TimesFM 2.5 (0.0474 / 0.7029 / 216.13). On heterogeneous
+  candidates the LLM therefore does not collapse to the global winner, but on
+  this 4-window split it still reproduces the deterministic per-group winner;
+  the workflow input `models=all` makes this configuration repeatable.
 
 DeepSeek reproduces the deterministic per-group winner, while `glm-4-flash`
 collapses to the global winner, so the deterministic heuristic remains the
