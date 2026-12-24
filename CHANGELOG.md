@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **LLM truncation diagnostics and compact prompts** (`orchestration.ts`,
+  `errors.ts`): the OpenAI-compatible client now inspects `finish_reason` and
+  fails with a non-retryable `LlmAdvisorError` (`LLM response was truncated
+(finish_reason=length)`) instead of handing a truncated plan to the JSON
+  parser; invalid JSON bodies and missing content are also non-retryable, while
+  transport errors, timeouts and HTTP 408/429/5xx remain retryable.
+  `LlmAdvisorError` accepts an optional `retryable` override, and the advisor
+  system prompt requests compact JSON with rationales of at most 12 words to
+  keep plans inside typical completion caps. The integration workflow defaults
+  to `glm-4-flash` with `max_tokens` 8192.
+- **Live LLM advisor validation**: `.github/workflows/llm-advisor.yml` now has
+  a successful end-to-end run against DeepSeek `deepseek-chat` (run
+  `51557892379`, 97-configuration 4-window subset, 192 validation / 192
+  holdout windows): the advisor returned a valid 97-decision `select` plan
+  (`sources=llm`, `defaultModel` `chronos-3-tiny`) that matched the heuristic
+  on every group and scored WQL 0.0478 / normMASE 0.6701 / MAE 210.25 on the
+  holdout half (single Tiny 0.0482 / 0.6735 / 211.11, Small 0.0492 / 0.6775 /
+  232.29). Zhipu `glm-4.5-flash` timed out after 240 s at `max_tokens` 8192 and
+  fell back to the heuristic plan; results are recorded in
+  `docs/ORCHESTRATION.md` and `docs/benchmark/GIFT-EVAL.md`.
 - **CLI multi-model orchestration**
   (`packages/timesfm-cli/src/orchestrate.ts`): `timesfm orchestrate <csv>` runs
   TimesFM, Chronos-2 and Chronos-3 over the same series, cuts a causal

@@ -1354,6 +1354,109 @@ describe('createOpenAiCompatibleAdvisorClient', () => {
     await expect(emptyArrayContent.complete([])).rejects.toThrow(/did not contain/);
   });
 
+  it('reports truncated completions and does not retry protocol failures', async () => {
+    let truncatedAttempts = 0;
+    const truncated = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 2,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        truncatedAttempts += 1;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              choices: [
+                { finish_reason: 'length', message: { content: '{"decisions":[{"groupId":"a"' } },
+              ],
+            });
+          },
+        };
+      },
+    });
+    await expect(truncated.complete([])).rejects.toThrow(/truncated \(finish_reason=length\)/);
+    expect(truncatedAttempts).toBe(1);
+
+    let nullContentAttempts = 0;
+    const nullContent = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 1,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        nullContentAttempts += 1;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              choices: [{ finish_reason: 'length', message: { content: null } }],
+            });
+          },
+        };
+      },
+    });
+    await expect(nullContent.complete([])).rejects.toThrow(/truncated \(finish_reason=length\)/);
+    expect(nullContentAttempts).toBe(1);
+
+    let invalidJsonAttempts = 0;
+    const invalidJson = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 2,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        invalidJsonAttempts += 1;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return 'not json';
+          },
+        };
+      },
+    });
+    await expect(invalidJson.complete([])).rejects.toThrow(/not valid JSON/);
+    expect(invalidJsonAttempts).toBe(1);
+
+    let missingContentAttempts = 0;
+    const missingContent = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 1,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        missingContentAttempts += 1;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ choices: [{ finish_reason: 'stop', message: {} }] });
+          },
+        };
+      },
+    });
+    await expect(missingContent.complete([])).rejects.toThrow(/did not contain/);
+    expect(missingContentAttempts).toBe(1);
+
+    const stop = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: 'complete' } }],
+          });
+        },
+      }),
+    });
+    expect(await stop.complete([])).toBe('complete');
+  });
+
   it('wraps transport failures and converts aborts into a timeout error', async () => {
     const failure = createOpenAiCompatibleAdvisorClient({
       baseUrl: 'https://x.example/v1',
@@ -1422,6 +1525,7 @@ describe('buildAdvisorPrompt', () => {
     expect(messages[0]!.role).toBe('system');
     expect(messages[0]!.content).toContain('time-series forecasting model router');
     expect(messages[0]!.content).toContain('Groups you omit inherit defaultModel');
+    expect(messages[0]!.content).toContain('compact JSON object');
     const payload = JSON.parse(messages[1]!.content);
     expect(payload.metric).toBe('mase');
     expect(payload.models).toEqual(['m1', 'm2']);

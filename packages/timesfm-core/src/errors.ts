@@ -249,6 +249,12 @@ export class LlmAdvisorError extends TimesFMError {
   constructor(
     message: string,
     public readonly status?: number,
+    /**
+     * Explicit retryability override for client-level classification.  When
+     * omitted, HTTP status drives the decision (408/429/5xx and transport
+     * failures without a status are retryable, other statuses are not).
+     */
+    public readonly retryable?: boolean,
   ) {
     super(message, ERROR_CODES.LLM_ADVISOR);
     this.name = 'LlmAdvisorError';

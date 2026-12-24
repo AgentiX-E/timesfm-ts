@@ -1349,11 +1349,22 @@ export function createOpenAiCompatibleAdvisorClient(
           try {
             payload = JSON.parse(text);
           } catch {
-            throw new LlmAdvisorError('LLM response body is not valid JSON.');
+            throw new LlmAdvisorError('LLM response body is not valid JSON.', undefined, false);
+          }
+          if (extractFinishReason(payload) === 'length') {
+            throw new LlmAdvisorError(
+              'LLM response was truncated (finish_reason=length); raise maxTokens or reduce the requested output.',
+              undefined,
+              false,
+            );
           }
           const content = extractChatContent(payload);
           if (content === null) {
-            throw new LlmAdvisorError('LLM response did not contain choices[0].message.content.');
+            throw new LlmAdvisorError(
+              'LLM response did not contain choices[0].message.content.',
+              undefined,
+              false,
+            );
           }
           return content;
         } catch (error) {
@@ -1361,9 +1372,17 @@ export function createOpenAiCompatibleAdvisorClient(
           if (error instanceof LlmAdvisorError) {
             wrapped = error;
           } else if (error instanceof Error && error.name === 'AbortError') {
-            wrapped = new LlmAdvisorError(`LLM request timed out after ${effectiveTimeout} ms.`);
+            wrapped = new LlmAdvisorError(
+              `LLM request timed out after ${effectiveTimeout} ms.`,
+              undefined,
+              true,
+            );
           } else {
-            wrapped = new LlmAdvisorError(`LLM request failed: ${errorMessage(error)}`);
+            wrapped = new LlmAdvisorError(
+              `LLM request failed: ${errorMessage(error)}`,
+              undefined,
+              true,
+            );
           }
           if (attempt >= retries || !isRetryableLlmError(wrapped)) throw wrapped;
           if (retryDelayMs > 0) {
@@ -1386,9 +1405,17 @@ function sanitizeErrorBody(text: string, apiKey?: string): string {
 
 /** Transient network/timeout failures and HTTP 408/429/5xx are retryable. */
 function isRetryableLlmError(error: LlmAdvisorError): boolean {
+  if (error.retryable !== undefined) return error.retryable;
   const status = error.status;
-  if (status === undefined) return true;
-  return status === 408 || status === 429 || status >= 500;
+  return status === 408 || status === 429 || (status !== undefined && status >= 500);
+}
+
+function extractFinishReason(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const choices = (payload as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return null;
+  const reason = (choices[0] as { finish_reason?: unknown } | undefined)?.finish_reason;
+  return typeof reason === 'string' ? reason : null;
 }
 
 function extractChatContent(payload: unknown): string | null {
@@ -1471,7 +1498,8 @@ const ADVISOR_SYSTEM_PROMPT = [
   'Choose the model expected to minimize the requested metric for each group, or an',
   'ensemble with non-negative weights summing to 1 over the listed models.',
   'Groups you omit inherit defaultModel, so only list groups that differ from it.',
-  'Never invent model names. Keep rationales short. Respond with a single JSON object and nothing else:',
+  'Never invent model names. Keep rationales short (at most 12 words).',
+  'Respond with one compact JSON object (no indentation or newlines) and nothing else:',
   '{"decisions":[{"groupId":"<group id>","mode":"select"|"ensemble"|"default",',
   '"model":"<model name>","weights":{"<model>":<number>},"confidence":<0..1>,',
   '"rationale":"<short reason>"}],"defaultModel":"<model name>","rationale":"<short summary>"}',

@@ -304,7 +304,11 @@ The built-in OpenAI-compatible client also accepts a `fetchFn` override, so
 tests and hosts can inject any fetch-compatible HTTP stack. It supports
 `retries` / `retryDelayMs` for transient failures (network errors, timeouts,
 HTTP 408/429/5xx; non-retryable 4xx fail fast) and includes a bounded,
-key-redacted HTTP error body snippet in failure messages.
+key-redacted HTTP error body snippet in failure messages. Protocol failures
+such as invalid JSON, missing content or a completion with
+`finish_reason: "length"` are non-retryable and reported explicitly, so a
+truncated plan is never misreported as malformed JSON; the advisor prompt asks
+for compact JSON and short rationales to keep plans within typical token caps.
 
 ### OpenAI-compatible client
 
@@ -403,6 +407,26 @@ invalid JSON or an invalid plan:
 
 The optional `metricOverride` lets a pipeline pass its explicit metric so the
 plan and the evidence always use the same objective.
+
+### Live provider validation
+
+`.github/workflows/llm-advisor.yml` is a focused integration workflow that
+scores Chronos-3 Tiny and Small on a 97-configuration, 4-window subset (192
+validation / 192 holdout windows, context cap 2048), then runs
+`scripts/benchmark-advisor.mts --llm` against the selected provider with
+repository/organization secrets (never logged or written to reports). In run
+`51557892379` (2026-12-24, `deepseek-chat`, 90 s timeout, `max_tokens` 8192,
+`retries` 0) the advisor returned a valid plan (`sources=llm`, 97 `select`
+decisions, `defaultModel` `chronos-3-tiny`, rationale "Per-group wql winners;
+tiny wins overall and is default.") that matched the heuristic plan on all 97
+groups: WQL 0.0478, normMASE 0.6701, MAE 210.25 on the holdout half, versus
+single Tiny (0.0482 / 0.6735 / 211.11) and Small (0.0492 / 0.6775 / 232.29).
+Zhipu `glm-4.5-flash` timed out after 240 s at `max_tokens` 8192 (slow
+reasoning-model completion) and fell back to the heuristic plan with a
+`(LLM unavailable: ...)` rationale. With two closely related checkpoints the
+LLM reproduces the deterministic heuristic, which confirms the transport,
+prompt, parsing and validation path end-to-end; heterogeneous candidate sets
+are where an LLM advisor can add value over per-group loss comparison.
 
 ## Learned router
 

@@ -16,7 +16,7 @@ on:
       model:
         description: 'Model identifier'
         required: true
-        default: 'glm-4.5-flash'
+        default: 'glm-4-flash'
       per_config:
         description: 'Windows per configuration before evaluation cap'
         required: true
@@ -36,7 +36,7 @@ on:
       max_tokens:
         description: 'Optional LLM completion token cap'
         required: false
-        default: '4096'
+        default: '8192'
       metric:
         description: 'Advisor metric'
         type: choice
