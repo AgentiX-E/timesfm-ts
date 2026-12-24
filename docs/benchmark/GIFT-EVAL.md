@@ -1060,7 +1060,14 @@ Notes on interpreting the numbers:
   improves; the holdout per-configuration oracle is 0.6268 and the per-window
   oracle 0.6061). Scoring uses the full observed history for MASE scaling and
   the seasonal-naive baseline even though cached forecasts were generated from
-  the context-capped series.
+  the context-capped series. A label-free learned-router pilot (155
+  series/forecast features plus 20 validation-evidence features, five-seed
+  gradient-boosted regression) reached 0.6478–0.6523 holdout normMASE on the
+  WQL objective (seed spread 0.6465–0.6572 across objectives), only 0.004–0.008
+  below the heuristic's 0.6562 with a bootstrap interval that crosses zero, so
+  no pre-fitted router weights are shipped; the generic `ForecastAdvisor`
+  contract remains the integration point for hosts that train their own
+  router.
   `scripts/benchmark-advisor.mts` reports the orchestration scorer's pooled
   WQL (not macro-over-config WQL), so its absolute WQL values are not
   comparable to the benchmark table; plan rankings and normalized MASE are.

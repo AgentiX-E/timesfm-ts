@@ -371,6 +371,28 @@ plans from a larger backtest or an LLM advisor. The benchmark's own
 macro-averaged tables (different aggregation; see
 `docs/benchmark/GIFT-EVAL.md`) are not comparable in absolute value.
 
+### Learned-router pilot
+
+On the same 97-configuration validation/holdout split (471 validation and 468
+holdout windows) we also tested whether a learned label-free per-window router
+beats the deterministic per-config selection. Features combine 155 label-free
+series/regime/forecast-shape statistics with 20 validation-evidence features
+(per-model validation score, rank, gap and winner indicators); a gradient
+boosted regression tree (`XGBRegressor`, median-normalized log-loss targets,
+five seeds) reached holdout normalized MASE 0.6478–0.6523 on the WQL objective
+(0.6510–0.6542 on the MASE objective, 0.6465–0.6572 on the MAE objective),
+versus 0.6562 for the heuristic and 0.6560 for Chronos-3 Small. A paired
+config-cluster bootstrap gives a delta of -0.0084 (95% interval [-0.0170,
++0.0002], P(better) 0.973) for the best seed on the WQL objective, but the
+interval crosses zero, seed-to-seed spread reaches 0.010 on the MAE objective
+and the result depends on a specific gradient-boosting trainer; simpler ridge,
+k-nearest-neighbour and random-forest routers reached 0.651–0.661. The library therefore keeps
+`heuristicAdvisorPlan` as the dependency-free default and does **not** ship
+pre-fitted router weights; hosts with an existing trainer can implement
+`ForecastAdvisor` (or wrap it with `createForecastAdvisor`) to inject the same
+learned router over their own backtests. The holdout oracles on this split are
+0.6268 (per-configuration) and 0.6061 (per-window).
+
 ## Relation to public systems
 
 - **TSRouter / TIMEHEDGE** route or hedge among model forecasts online. The

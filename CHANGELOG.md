@@ -19,7 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validation/holdout results: Chronos-3 Small 0.6560, Mini 0.6630, Tiny
   0.6692, Chronos-2 0.6804, TimesFM 2.5 0.6804, best fixed 0.6804, heuristic
   per-config selection 0.6562 (WQL 0.0519, MAE 159.41), holdout per-config
-  oracle 0.6268.
+  oracle 0.6268. Follow-up pilot: a five-seed gradient-boosted router over 155
+  label-free features plus 20 validation-evidence features reached 0.6478–0.6523
+  holdout normMASE on the WQL objective (seed spread up to 0.010 across
+  objectives), not significant at 95%, so no pre-fitted router weights ship and
+  hosts inject their own routers through `ForecastAdvisor`; knobs and results
+  are documented in `docs/ORCHESTRATION.md` and `docs/benchmark/GIFT-EVAL.md`.
 - **Generic `ForecastAdvisor` contract and injectable LLM hooks**
   (`packages/timesfm-core/src/orchestration.ts`): `orchestrateForecasts({ advisor })`
   now accepts any `ForecastAdvisor` (`readonly metric?` +
