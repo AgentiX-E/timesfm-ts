@@ -41,6 +41,7 @@
     "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts",
     "benchmark:accuracy": "tsx scripts/accuracy-benchmark.mts",
     "benchmark:gift-eval": "tsx scripts/gift-eval-benchmark.mts",
+    "benchmark:advisor": "tsx scripts/benchmark-advisor.mts",
     "benchmark:toto2": "python3 scripts/benchmark-toto2-onnx.py",
     "test:e2e": "pnpm build && vitest run --config vitest.e2e.config.ts",
     "download:chronos2-model": "tsx scripts/download-chronos2-model.mts",

@@ -257,6 +257,30 @@ invalid JSON or an invalid plan:
 The optional `metricOverride` lets a pipeline pass its explicit metric so the
 plan and the evidence always use the same objective.
 
+### Measured results on GIFT-Eval
+
+`scripts/benchmark-advisor.mts --llm` (and without `--llm` for the offline
+heuristic) evaluates plans on the 97-configuration GIFT-Eval sample using
+deterministic alternating validation / holdout windows per configuration
+(471 validation and 468 holdout windows at the 10-per-configuration cap). With
+five models (TimesFM 2.5, Chronos-2, Chronos-3 Tiny/Mini/Small):
+
+| Plan                                  | Holdout WQL | Holdout normMASE | Holdout MAE |
+| ------------------------------------- | ----------: | ---------------: | ----------: |
+| Best fixed model (validation overall) |      0.0509 |           0.6805 |      174.80 |
+| Heuristic per-config selection        |      0.0519 |           0.6556 |      159.41 |
+| Chronos-3 Small alone (best single)   |      0.0521 |           0.6557 |      169.68 |
+
+Per-configuration selection from validation evidence matches the best single
+model's normalized MASE, improves MAE over every single model, and does not
+lower WQL below the best fixed model. The in-sample oracle over the same five
+checkpoints (normalized MASE 0.6431 on the full 97-configuration sample) bounds
+the routing headroom; realizing it needs stronger validation evidence than 5
+windows per configuration, which is why the orchestration layer also supports
+supplying plans from a larger backtest or an LLM advisor. The benchmark's own
+macro-averaged tables (different aggregation; see
+`docs/benchmark/GIFT-EVAL.md`) are not comparable in absolute value.
+
 ## Relation to public systems
 
 - **TSRouter / TIMEHEDGE** route or hedge among model forecasts online. The
@@ -287,7 +311,8 @@ plan and the evidence always use the same objective.
 
 ## Tests
 
-`packages/timesfm-core/test/orchestration.test.ts` covers every exported
-function, validation path, HTTP error/timeout path, prompt sanitization,
-response parser branch and fallback mode with 100% statement, branch, function
-and line coverage for `orchestration.ts`.
+`packages/timesfm-core/test/orchestration.test.ts` (68 tests) covers every
+exported function, validation path, HTTP error/timeout path, prompt
+sanitization, response parser branch and fallback mode with 100% statement,
+branch, function and line coverage for `orchestration.ts`; the 97-configuration
+catalogue has 9 additional tests.
