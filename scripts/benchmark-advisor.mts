@@ -1,0 +1,407 @@
+#!/usr/bin/env npx tsx
+/**
+ * Offline evaluation of the multi-model orchestration advisor on cached
+ * GIFT-Eval forecasts.
+ *
+ * The script reads the JSONL subset and the forecast cache written by
+ * `scripts/gift-eval-benchmark.mts` (same `--data`, `--limit-per-config` and
+ * context cap), splits each configuration's windows deterministically into a
+ * validation half (even positions) and a held-out half (odd positions), derives
+ * routing plans from validation evidence only and scores the resulting
+ * recommendations on the held-out windows.
+ *
+ * Compared plans:
+ *   - best-fixed: the single model with the lowest validation metric overall
+ *   - heuristic:  deterministic per-config selection on validation evidence
+ *   - llm:        optional OpenAI-compatible LLM advisor (--llm) on the same
+ *                 evidence, with heuristic fallback when the request fails
+ *
+ * Usage:
+ *   tsx scripts/benchmark-advisor.mts --data subset.jsonl --cache cache.json \
+ *     --metric wql --json advisor-report.json --md advisor-report.md [--llm]
+ *
+ * Environment for --llm (never logged or written):
+ *   TIMESFM_LLM_BASE_URL / DEEPSEEK_BASE_URL (default https://api.deepseek.com/v1)
+ *   TIMESFM_LLM_MODEL    (default deepseek-chat)
+ *   TIMESFM_LLM_API_KEY / DEEPSEEK_API_KEY
+ */
+
+import fs from 'node:fs';
+import readline from 'node:readline';
+import { parseArgs } from 'node:util';
+
+import {
+  applyAdvisorPlan,
+  buildAdvisorInput,
+  createOpenAiCompatibleAdvisorClient,
+  heuristicAdvisorPlan,
+  LlmForecastAdvisor,
+  normalizedMaseForForecasts,
+  scoreOrchestrationForecasts,
+  type AdvisorMetric,
+  type AdvisorPlan,
+  type MetricSummary,
+  type OrchestrationRunResult,
+  type OrchestrationSeries,
+} from '../packages/timesfm-core/src/orchestration.ts';
+import type { GiftEvalForecast } from '../packages/timesfm-core/src/benchmarks/gift-eval.ts';
+
+const { values } = parseArgs({
+  options: {
+    data: { type: 'string', short: 'd' },
+    cache: { type: 'string' },
+    metric: { type: 'string', default: 'wql' },
+    'limit-per-config': { type: 'string', default: '10' },
+    json: { type: 'string' },
+    md: { type: 'string' },
+    llm: { type: 'boolean', default: false },
+    'llm-base-url': { type: 'string' },
+    'llm-model': { type: 'string' },
+    'llm-timeout-ms': { type: 'string', default: '60000' },
+    help: { type: 'boolean', short: 'h' },
+  },
+  allowPositionals: false,
+});
+
+if (values.help) {
+  console.log(
+    `Usage: tsx scripts/benchmark-advisor.mts --data <subset.jsonl> --cache <cache.json> [options]
+
+  -d, --data <file>          GIFT-Eval subset JSONL used by the benchmark run
+      --cache <file>         Forecast cache written by gift-eval-benchmark
+      --metric <name>        wql, mase or mae (default: wql)
+      --limit-per-config <n> Must match the benchmark run (default: 10)
+      --json <file>          Write JSON report
+      --md <file>            Write Markdown report
+      --llm                  Evaluate an LLM advisor (env credentials required)
+      --llm-base-url <url>   OpenAI-compatible base URL
+      --llm-model <model>    Model identifier
+      --llm-timeout-ms <n>   Per-request timeout in ms (default: 60000)
+  -h, --help                 Show help`,
+  );
+  process.exit(0);
+}
+
+interface RawWindow {
+  config: string;
+  item_id: string;
+  frequency: string;
+  history: number[];
+  future: number[];
+}
+
+interface ForecastCache {
+  schema: number;
+  contextCap: number;
+  chronos3CrossLearning?: boolean;
+  windows: string[];
+  models: Record<string, Record<string, GiftEvalForecast>>;
+}
+
+interface PlanEvaluation {
+  readonly id: string;
+  readonly label: string;
+  readonly plan: AdvisorPlan;
+  readonly metrics: MetricSummary | null;
+  readonly normalizedMase: number | null;
+  readonly decisions: number;
+  readonly sources: string;
+}
+
+interface SingleModelEvaluation {
+  readonly name: string;
+  readonly metrics: MetricSummary | null;
+  readonly normalizedMase: number | null;
+}
+
+const metric = values.metric as AdvisorMetric;
+if (!['wql', 'mase', 'mae'].includes(metric)) {
+  throw new Error(`--metric must be wql, mase or mae, got ${values.metric}`);
+}
+const limitPerConfig = Number(values['limit-per-config']);
+if (!Number.isInteger(limitPerConfig) || limitPerConfig < 1) {
+  throw new Error(
+    `--limit-per-config must be a positive integer, got ${values['limit-per-config']}`,
+  );
+}
+if (!values.data || !values.cache) {
+  throw new Error('--data and --cache are required');
+}
+
+for (const required of [values.data, values.cache]) {
+  if (!fs.existsSync(required)) throw new Error(`File not found: ${required}`);
+}
+
+async function loadWindows(dataPath: string): Promise<RawWindow[]> {
+  const rl = readline.createInterface({
+    input: fs.createReadStream(dataPath, 'utf-8'),
+    crlfDelay: Infinity,
+  });
+  const rows: RawWindow[] = [];
+  for await (const line of rl) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    rows.push(JSON.parse(trimmed) as RawWindow);
+  }
+  return rows;
+}
+
+function truncateContext(history: readonly number[], maxContext: number): number[] {
+  if (history.length <= maxContext) return [...history];
+  return history.slice(history.length - maxContext);
+}
+
+async function main(): Promise<void> {
+  const cache = JSON.parse(fs.readFileSync(values.cache!, 'utf-8')) as ForecastCache;
+  if (![1, 2, 3].includes(cache.schema)) {
+    throw new Error(`Unsupported forecast cache schema: ${cache.schema}`);
+  }
+  const raw = await loadWindows(values.data!);
+  // Same deterministic ordering and per-config cap as scripts/gift-eval-benchmark.mts.
+  raw.sort((a, b) =>
+    a.config === b.config ? a.item_id.localeCompare(b.item_id) : a.config.localeCompare(b.config),
+  );
+  const configOrder: string[] = [];
+  const buckets = new Map<string, RawWindow[]>();
+  for (const window of raw) {
+    if (!buckets.has(window.config)) {
+      buckets.set(window.config, []);
+      configOrder.push(window.config);
+    }
+    const bucket = buckets.get(window.config)!;
+    if (bucket.length < limitPerConfig) bucket.push(window);
+  }
+  configOrder.sort();
+  const ordered: RawWindow[] = [];
+  const indicesByConfig = new Map<string, number[]>();
+  for (const config of configOrder) {
+    const indices: number[] = [];
+    for (const window of buckets.get(config) ?? []) {
+      indices.push(ordered.length);
+      ordered.push(window);
+    }
+    indicesByConfig.set(config, indices);
+  }
+  const signature = ordered.map(
+    (w) => `${w.config}|${w.item_id ?? ''}|${w.frequency}|${w.future.length}`,
+  );
+  if (
+    cache.windows.length !== signature.length ||
+    cache.windows.some((sig, i) => sig !== signature[i])
+  ) {
+    throw new Error(
+      'Forecast cache does not match the current data/limit-per-config selection; ' +
+        'rerun the benchmark with the same arguments.',
+    );
+  }
+
+  const modelNames = Object.keys(cache.models).sort();
+  if (modelNames.length < 2) {
+    throw new Error('Advisor evaluation requires at least two cached models.');
+  }
+  const maxContext = cache.contextCap;
+  const toSeries = (window: RawWindow, index: number): OrchestrationSeries => ({
+    id: `${window.config}#${index}`,
+    group: window.config,
+    frequency: window.frequency,
+    history: truncateContext(window.history, maxContext),
+    horizon: window.future.length,
+    future: window.future,
+  });
+
+  const buildRun = (
+    indices: readonly number[],
+  ): {
+    series: OrchestrationSeries[];
+    run: OrchestrationRunResult;
+  } => {
+    const series = indices.map((index) => toSeries(ordered[index]!, index));
+    const forecasts: Record<string, Array<GiftEvalForecast | undefined>> = {};
+    for (const name of modelNames) {
+      const map = cache.models[name] ?? {};
+      forecasts[name] = indices.map((index) => map[String(index)]);
+    }
+    const summaries = modelNames.map((name) => ({
+      name,
+      forecasts: forecasts[name]!.filter(Boolean).length,
+      errors: forecasts[name]!.filter((f) => !f).length,
+      metrics: scoreOrchestrationForecasts(series, forecasts[name]!),
+    }));
+    return {
+      series,
+      run: {
+        modelNames,
+        seriesIds: series.map((s) => s.id),
+        forecasts,
+        errors: [],
+        summaries,
+      },
+    };
+  };
+
+  const validationIndices: number[] = [];
+  const holdoutIndices: number[] = [];
+  for (const config of configOrder) {
+    const indices = indicesByConfig.get(config) ?? [];
+    indices.forEach((index, position) => {
+      if (position % 2 === 0) validationIndices.push(index);
+      else holdoutIndices.push(index);
+    });
+  }
+  if (validationIndices.length === 0 || holdoutIndices.length === 0) {
+    throw new Error('Split produced an empty validation or holdout half.');
+  }
+
+  const validation = buildRun(validationIndices);
+  const holdout = buildRun(holdoutIndices);
+  const evidence = buildAdvisorInput(validation.run, validation.series, metric);
+
+  const singleModels: SingleModelEvaluation[] = holdout.run.summaries.map((summary) => ({
+    name: summary.name,
+    metrics: summary.metrics,
+    normalizedMase: normalizedMaseForForecasts(
+      holdout.series,
+      holdout.run.forecasts[summary.name]!,
+    ),
+  }));
+
+  const heuristicPlan = heuristicAdvisorPlan(evidence, metric);
+  const fixedPlan: AdvisorPlan = {
+    source: 'heuristic',
+    metric,
+    defaultModel: heuristicPlan.defaultModel,
+    decisions: [],
+    rationale: `best validation model overall by ${metric}: ${heuristicPlan.defaultModel}`,
+  };
+
+  const evaluatePlan = (id: string, label: string, plan: AdvisorPlan): PlanEvaluation => {
+    const application = applyAdvisorPlan({
+      plan,
+      forecastsByModel: holdout.run.forecasts,
+      series: holdout.series,
+    });
+    const metrics = scoreOrchestrationForecasts(holdout.series, application.forecasts);
+    const normalizedMase = normalizedMaseForForecasts(holdout.series, application.forecasts);
+    const modes = application.choices.reduce<Record<string, number>>((acc, choice) => {
+      acc[choice.mode] = (acc[choice.mode] ?? 0) + 1;
+      return acc;
+    }, {});
+    return {
+      id,
+      label,
+      plan,
+      metrics,
+      normalizedMase,
+      decisions: plan.decisions.length,
+      sources: plan.source + (Object.keys(modes).length > 0 ? ` (${JSON.stringify(modes)})` : ''),
+    };
+  };
+
+  const plans: PlanEvaluation[] = [
+    evaluatePlan('best-fixed', 'Best fixed model (validation overall)', fixedPlan),
+    evaluatePlan('heuristic', 'Heuristic per-config selection', heuristicPlan),
+  ];
+
+  if (values.llm) {
+    const baseUrl =
+      values['llm-base-url'] ??
+      process.env.TIMESFM_LLM_BASE_URL ??
+      process.env.DEEPSEEK_BASE_URL ??
+      'https://api.deepseek.com/v1';
+    const model = values['llm-model'] ?? process.env.TIMESFM_LLM_MODEL ?? 'deepseek-chat';
+    const apiKey = process.env.TIMESFM_LLM_API_KEY ?? process.env.DEEPSEEK_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        'LLM evaluation requires TIMESFM_LLM_API_KEY or DEEPSEEK_API_KEY in the environment.',
+      );
+    }
+    const timeoutMs = Number(values['llm-timeout-ms']);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error(
+        `--llm-timeout-ms must be a positive number, got ${values['llm-timeout-ms']}`,
+      );
+    }
+    const client = createOpenAiCompatibleAdvisorClient({
+      baseUrl,
+      model,
+      apiKey,
+      timeoutMs,
+    });
+    const advisor = new LlmForecastAdvisor(client, { metric, timeoutMs, allowFallback: true });
+    const llmPlan = await advisor.recommend(evidence, metric);
+    plans.push(evaluatePlan('llm', `LLM advisor (${model})`, llmPlan));
+  }
+
+  const report = {
+    schema: 1,
+    generatedAt: new Date().toISOString(),
+    protocol: {
+      source: 'Salesforce/GiftEvalParquet',
+      configurations: configOrder.length,
+      validationWindows: validationIndices.length,
+      holdoutWindows: holdoutIndices.length,
+      limitPerConfig,
+      contextCap: maxContext,
+      metric,
+      split: 'alternating windows per configuration (even = validation, odd = holdout)',
+      models: modelNames,
+    },
+    singleModels,
+    plans,
+  };
+
+  if (values.json) fs.writeFileSync(values.json, `${JSON.stringify(report, null, 2)}\n`);
+  if (values.md) {
+    const lines: string[] = [];
+    lines.push('# Offline Advisor Evaluation');
+    lines.push('');
+    lines.push(
+      `Plans are derived from the validation half (${validationIndices.length} windows) and scored on the held-out half (${holdoutIndices.length} windows) across ${configOrder.length} configurations (metric: \`${metric}\`, context cap ${maxContext}).`,
+    );
+    lines.push('');
+    lines.push('| Model / plan | WQL | normMASE (geo) | MAE | Decisions |');
+    lines.push('| --- | ---: | ---: | ---: | ---: |');
+    for (const single of singleModels) {
+      lines.push(
+        `| ${single.name} (single) | ${single.metrics ? single.metrics.wql.toFixed(4) : 'n/a'} | ${single.normalizedMase !== null ? single.normalizedMase.toFixed(4) : 'n/a'} | ${single.metrics ? single.metrics.mae.toFixed(2) : 'n/a'} | — |`,
+      );
+    }
+    for (const plan of plans) {
+      lines.push(
+        `| ${plan.label} | ${plan.metrics ? plan.metrics.wql.toFixed(4) : 'n/a'} | ${plan.normalizedMase !== null ? plan.normalizedMase.toFixed(4) : 'n/a'} | ${plan.metrics ? plan.metrics.mae.toFixed(2) : 'n/a'} | ${plan.decisions} |`,
+      );
+    }
+    lines.push('');
+    lines.push('## Plan rationales');
+    lines.push('');
+    for (const plan of plans) {
+      lines.push(`- **${plan.id}** (${plan.sources}): ${plan.plan.rationale}`);
+    }
+    lines.push('');
+    fs.writeFileSync(values.md, `${lines.join('\n')}\n`);
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        validationWindows: validationIndices.length,
+        holdoutWindows: holdoutIndices.length,
+        models: singleModels.map((s) => ({
+          name: s.name,
+          wql: s.metrics?.wql ?? null,
+          normalizedMase: s.normalizedMase,
+        })),
+        plans: plans.map((p) => ({
+          id: p.id,
+          wql: p.metrics?.wql ?? null,
+          normalizedMase: p.normalizedMase,
+          decisions: p.decisions,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+await main();

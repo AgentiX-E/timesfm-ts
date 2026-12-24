@@ -58,6 +58,7 @@ import {
   compareGiftEvalScores,
   geometricMean,
   giftEvalBaselineForecast,
+  giftEvalConfigInfo,
   scoreGiftEvalWindow,
   seasonalityFromFreq,
   summarizeGiftEval,
@@ -73,6 +74,7 @@ import {
   TimesFMModel,
   combineQuantileForecasts,
   createForecastConfig,
+  isDailyOrCoarserFrequency,
 } from '../packages/timesfm-core/src/index.ts';
 import {
   createChronos2Forecaster,
@@ -81,43 +83,41 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** GIFT-Eval domain for each subset config (from dataset_configurations.csv). */
-const CONFIG_DOMAIN: Record<string, string> = {
-  bizitobs_l2c_H_short: 'Web/CloudOps',
-  car_parts_M_short: 'Sales',
-  covid_deaths_D_short: 'Healthcare',
-  ett1_15T_short: 'Energy',
-  ett1_D_short: 'Energy',
-  ett1_H_short: 'Energy',
-  ett2_H_short: 'Energy',
-  hierarchical_sales_W_short: 'Sales',
-  hospital_M_short: 'Healthcare',
-  jena_weather_10T_short: 'Nature',
-  m4_daily_D_short: 'Econ/Fin',
-  m4_hourly_H_short: 'Econ/Fin',
-  m4_monthly_M_short: 'Econ/Fin',
-  m4_quarterly_Q_short: 'Econ/Fin',
-  m4_weekly_W_short: 'Econ/Fin',
-  m4_yearly_A_short: 'Econ/Fin',
-  saugeen_M_short: 'Nature',
-  solar_10T_short: 'Energy',
-  sz_taxi_H_short: 'Transport',
-  temperature_rain_D_short: 'Nature',
-  us_births_D_short: 'Healthcare',
-};
+/** Domain of a GIFT-Eval configuration (all 97 configs are catalogued). */
+function configDomain(config: string): string {
+  return giftEvalConfigInfo(config)?.domain ?? 'Unknown';
+}
 
-/** Published GIFT-Eval leaderboard MASE (normalized geometric mean). */
+/** Horizon term (`short` | `medium` | `long`) of a configuration. */
+function configTerm(config: string): string {
+  return giftEvalConfigInfo(config)?.term ?? 'Unknown';
+}
+
+/** Published GIFT-Eval leaderboard MASE (normalized geometric mean, 97 configs). */
 const LEADERBOARD_REFERENCE = {
   source:
     'GIFT-Eval leaderboard (SalesforceAIResearch/gift-eval results/*/all_results.csv, ' +
     'MASE[0.5] divided by Seasonal_Naive per config, geometric mean over 97 configs)',
-  snapshot: '2026-12-23',
+  snapshot: '2026-12-24',
   models: [
     { name: 'Acto-Agent-1', type: 'agentic', mase: 0.6046, note: 'overall #1' },
+    { name: 'EXAONE-Forecast-Agent', type: 'agentic', mase: 0.6099, note: 'agentic' },
+    { name: 'TS-Evolve-v2', type: 'agentic', mase: 0.6179, note: 'agentic' },
+    { name: 'TSRouter', type: 'agentic', mase: 0.6469, note: 'model router' },
+    { name: 'TIMEHEDGE', type: 'agentic', mase: 0.6497, note: 'online model hedging' },
     { name: 'PDM-Nano', type: 'zero-shot', mase: 0.637, note: 'best zero-shot' },
     { name: 'Chronos-3 (Large)', type: 'pretrained', mase: 0.6372, note: 'best pretrained' },
-    { name: 'TimesFM-3', type: 'zero-shot', mase: 0.6668, note: 'newer TimesFM weights' },
-    { name: 'TiRex-2-Pretrained', type: 'pretrained', mase: 0.6777, note: '' },
+    { name: 'Chronos-3 (Base)', type: 'pretrained', mase: 0.6445, note: 'Apache-2.0' },
+    {
+      name: 'Chronos-3 (Small)',
+      type: 'pretrained',
+      mase: 0.6514,
+      note: 'Apache-2.0; best CPU point in this repo',
+    },
+    { name: 'Chronos-3 (Mini)', type: 'pretrained', mase: 0.6645, note: 'Apache-2.0' },
+    { name: 'Chronos-3 (Tiny)', type: 'pretrained', mase: 0.6767, note: 'Apache-2.0' },
+    { name: 'TimesFM-3', type: 'zero-shot', mase: 0.6668, note: 'unsupported (licence)' },
+    { name: 'TiRex-2-Pretrained', type: 'pretrained', mase: 0.6777, note: 'Apache-2.0' },
     { name: 'Chronos-2', type: 'pretrained', mase: 0.6978, note: 'reproduced in this repo' },
     { name: 'TimesFM-2.5', type: 'zero-shot', mase: 0.705, note: 'reproduced in this repo' },
   ],
@@ -135,7 +135,7 @@ const { values } = parseArgs({
     'forecast-cache': { type: 'string' },
     'timesfm-model': { type: 'string' },
     'chronos-model': { type: 'string' },
-    'chronos3-model': { type: 'string' },
+    'chronos3-model': { type: 'string', multiple: true },
     'chronos3-trend-differencing': { type: 'string', default: 'auto' },
     'chronos3-cross-learning': { type: 'string', default: 'auto' },
     'chronos3-batch-size': { type: 'string', default: '128' },
@@ -159,7 +159,7 @@ if (values.help) {
       `      --forecast-cache <file>  Cache/reuse per-window model forecasts\n` +
       `      --timesfm-model <path> TimesFM ONNX model path\n` +
       `      --chronos-model <path> Chronos-2 ONNX model path\n` +
-      `      --chronos3-model <path> Chronos-3 ONNX model path\n` +
+      `      --chronos3-model <path> Chronos-3 ONNX model path (repeatable, e.g. --chronos3-model tiny.onnx --chronos3-model small.onnx)\n` +
       `      --chronos3-trend-differencing <auto|on|off>  Trend differencing mode (default: auto = daily or coarser)\n` +
       `      --chronos3-cross-learning <auto|on|off>  Cross-learning group attention (default: auto = when the model exposes group_ids)\n` +
       `      --chronos3-batch-size <n>  Max rows per cross-learning batch (default: 128; lower it for large --max-context)\n` +
@@ -220,23 +220,82 @@ const configFilter = values.configs
     )
   : null;
 
-const chronos3Name = (() => {
-  const configured =
-    values['chronos3-model'] ?? process.env.TIMESFM_CHRONOS3_MODEL_PATH ?? 'chronos-3-tiny.onnx';
-  return path.basename(configured, path.extname(configured)) || 'chronos-3-tiny';
-})();
-const chronos3Label = `Chronos-3 ${
-  chronos3Name.replace(/^chronos-3-?/, '').replace(/^./, (c) => c.toUpperCase()) || 'Tiny'
-}`;
+/** Whether a model name is enabled by the `--models` selector. */
+function modelEnabled(name: string): boolean {
+  if (name === 'timesfm-2.5') return enabledModels.has('timesfm');
+  if (name === 'chronos-2') return enabledModels.has('chronos2');
+  if (chronos3Names.includes(name)) return enabledModels.has('chronos3');
+  return true;
+}
+
+interface Chronos3Spec {
+  /** Report/model key (e.g. `chronos-3-tiny`). */
+  name: string;
+  /** Resolved ONNX graph path. */
+  path: string;
+  /** Human-readable label (e.g. `Chronos-3 Tiny`). */
+  label: string;
+}
+
+function chronos3LabelFor(name: string): string {
+  const suffix = name.replace(/^chronos-3-?/, '');
+  return `Chronos-3 ${suffix.replace(/^./, (c) => c.toUpperCase()) || 'Tiny'}`;
+}
 
 /**
- * Official `Chronos3Pipeline.predict_df` enables trend differencing for daily
- * or coarser frequencies. Map GIFT-Eval/ISO frequency strings accordingly.
+ * Resolve the Chronos-3 checkpoint(s) to evaluate.
+ *
+ * `--chronos3-model` is repeatable and accepts `<path>` or `<name>=<path>`;
+ * when omitted, `TIMESFM_CHRONOS3_MODEL_PATH` or the cached Tiny checkpoint is
+ * used.  Every checkpoint shares the same forecaster options (context cap,
+ * trend differencing, cross-learning and batch size).
  */
-function isDailyOrCoarserFrequency(freq: string): boolean {
-  const unit = /^\d*\s*(MIN|T|H|D|W|M|Q|A|Y|B|S)/i.exec(freq.trim())?.[1]?.toUpperCase();
-  return unit !== undefined && !['MIN', 'T', 'H', 'S'].includes(unit);
+function parseChronos3Specs(): Chronos3Spec[] {
+  const raw =
+    values['chronos3-model'] && values['chronos3-model'].length > 0
+      ? values['chronos3-model']
+      : [process.env.TIMESFM_CHRONOS3_MODEL_PATH ?? ''];
+  const entries = raw.filter((entry) => entry.length > 0);
+  let files: Array<{ name?: string; file: string }>;
+  if (entries.length === 0) {
+    files = [
+      {
+        file: resolveFirstExisting(
+          [
+            path.join(ROOT, 'models', 'chronos-3-tiny.onnx'),
+            path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos-3-tiny.onnx'),
+            path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos-3-small.onnx'),
+          ],
+          'Chronos-3',
+        ),
+      },
+    ];
+  } else {
+    files = entries.map((entry) => {
+      const eq = entry.indexOf('=');
+      const explicitName = eq > 0 ? entry.slice(0, eq) : undefined;
+      const file = eq > 0 ? entry.slice(eq + 1) : entry;
+      if (!fs.existsSync(file)) {
+        throw new Error(`Chronos-3 model not found: ${file}`);
+      }
+      return { name: explicitName, file };
+    });
+  }
+  const seen = new Set<string>();
+  return files.map(({ name, file }) => {
+    const derived = name ?? (path.basename(file, path.extname(file)) || 'chronos-3-tiny');
+    if (seen.has(derived)) {
+      throw new Error(
+        `Duplicate Chronos-3 model name "${derived}"; pass <name>=<path> to disambiguate.`,
+      );
+    }
+    seen.add(derived);
+    return { name: derived, path: file, label: chronos3LabelFor(derived) };
+  });
 }
+
+const chronos3Specs = parseChronos3Specs();
+const chronos3Names = chronos3Specs.map((spec) => spec.name);
 
 function resolveFirstExisting(candidates: string[], label: string): string {
   for (const candidate of candidates) {
@@ -270,18 +329,6 @@ function resolveChronosModel(): string {
       path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos2-model', 'chronos-2.onnx'),
     ],
     'Chronos-2',
-  );
-}
-
-function resolveChronos3Model(): string {
-  return resolveFirstExisting(
-    [
-      values['chronos3-model'] ?? '',
-      process.env.TIMESFM_CHRONOS3_MODEL_PATH ?? '',
-      path.join(ROOT, 'models', 'chronos-3-tiny.onnx'),
-      path.join(os.homedir(), '.cache', 'tsfm-bench', 'chronos-3-tiny.onnx'),
-    ],
-    'Chronos-3',
   );
 }
 
@@ -374,11 +421,19 @@ function toQuantilePaths(
   return paths;
 }
 
-async function createTimesfmRunner(modelPath: string): Promise<ModelRunner> {
+async function createTimesfmRunner(modelPath: string, maxHorizon: number): Promise<ModelRunner> {
   const model = await TimesFMModel.fromPretrained({ modelPath });
   const alignedContext = Math.ceil(maxContext / 32) * 32;
+  // TimesFM's continuous quantile head supports horizons up to 1024 steps
+  // (8 output patches of 128); round the requested dataset horizon up to the
+  // output patch multiple so long/medium GIFT-Eval terms (up to 900 steps)
+  // compile in a single pass.
+  const alignedHorizon = Math.min(1024, Math.ceil(maxHorizon / 128) * 128);
   model.compile(
-    createForecastConfig({ maxContext: alignedContext, maxHorizon: 128 }, model.modelConfig),
+    createForecastConfig(
+      { maxContext: alignedContext, maxHorizon: alignedHorizon },
+      model.modelConfig,
+    ),
   );
   return {
     name: 'timesfm-2.5',
@@ -400,16 +455,9 @@ async function createChronosRunner(modelPath: string): Promise<ModelRunner> {
   return {
     name: 'chronos-2',
     async forecast(window, context, horizon) {
-      const trendDifferencing =
-        chronos3TrendMode === 'on'
-          ? true
-          : chronos3TrendMode === 'off'
-            ? false
-            : isDailyOrCoarserFrequency(window.frequency);
       const out = await forecaster.forecast({
         targets: [context],
         horizon,
-        trendDifferencing,
       });
       const pointRow = out.pointForecast[0]!;
       const point = new Array<number>(horizon);
@@ -621,6 +669,7 @@ interface EqualEnsembleCombo {
 interface ConfigReport {
   config: string;
   domain: string;
+  term: string;
   frequency: string;
   seasonality: number;
   horizon: number;
@@ -634,6 +683,13 @@ async function main(): Promise<void> {
   const dataPath = resolveDataPath();
   const windows = await loadWindows(dataPath);
   if (windows.length === 0) throw new Error(`No windows loaded from ${dataPath}`);
+  const maxHorizon = windows.reduce((max, w) => Math.max(max, w.future.length), 0);
+  if (maxHorizon > 1024) {
+    throw new Error(
+      `Dataset contains a ${maxHorizon}-step horizon; this harness supports up to 1024 steps ` +
+        '(TimesFM continuous quantile head and Chronos-2/3 default maxHorizon).',
+    );
+  }
   // Deterministic order: config asc, item id asc.
   windows.sort((a, b) =>
     a.config === b.config
@@ -656,12 +712,13 @@ async function main(): Promise<void> {
   // Scores are keyed by the global window index so that a failed window for
   // one model never shifts the alignment of paired comparisons.
   const baselineNames = ['naive', 'seasonal-naive'];
+  const neuralNames = ['timesfm-2.5', 'chronos-2', ...chronos3Names];
   const scoresByModel = new Map<string, Map<number, GiftEvalWindowScores>>();
-  for (const name of [...baselineNames, 'timesfm-2.5', 'chronos-2', chronos3Name]) {
+  for (const name of [...baselineNames, ...neuralNames]) {
     scoresByModel.set(name, new Map());
   }
   const forecastsByModel = new Map<string, Map<number, GiftEvalForecast>>();
-  for (const name of ['timesfm-2.5', 'chronos-2', chronos3Name]) {
+  for (const name of neuralNames) {
     forecastsByModel.set(name, new Map());
   }
   const indicesByConfig = new Map<string, number[]>();
@@ -728,11 +785,6 @@ async function main(): Promise<void> {
     }
   }
 
-  const runnerNames: Array<'timesfm' | 'chronos2' | 'chronos3'> = [];
-  if (enabledModels.has('timesfm')) runnerNames.push('timesfm');
-  if (enabledModels.has('chronos2')) runnerNames.push('chronos2');
-  if (enabledModels.has('chronos3')) runnerNames.push('chronos3');
-
   const cachePath = values['forecast-cache'];
   const windowSignature = orderedEntries.map(
     (w) => `${w.config}|${w.itemId ?? ''}|${w.frequency}|${w.future.length}`,
@@ -751,7 +803,7 @@ async function main(): Promise<void> {
     cachedSchema = cached.schema;
     cachedChronos3Cross = cached.chronos3CrossLearning === true;
     const matches =
-      (cached.schema === 1 || cached.schema === 2) &&
+      (cached.schema === 1 || cached.schema === 2 || cached.schema === 3) &&
       cached.contextCap === maxContext &&
       Array.isArray(cached.windows) &&
       cached.windows.length === windowSignature.length &&
@@ -775,33 +827,51 @@ async function main(): Promise<void> {
     }
   }
 
-  const kindModelName: Record<'timesfm' | 'chronos2' | 'chronos3', string> = {
-    timesfm: 'timesfm-2.5',
-    chronos2: 'chronos-2',
-    chronos3: chronos3Name,
-  };
   let resolvedChronos3CrossLearning: boolean | null = null;
-  let preloadedChronos3: ModelRunner | null = null;
-  if (enabledModels.has('chronos3') && loadedFromCache.has(chronos3Name)) {
-    resolvedChronos3CrossLearning = cachedChronos3Cross;
-    const needCheck =
-      chronos3CrossMode === 'auto' ||
-      cachedChronos3Cross !== (chronos3CrossMode === 'on') ||
-      cachedSchema !== 2;
-    if (needCheck) {
-      const runner = await createChronos3Runner(resolveChronos3Model(), chronos3Name);
+  const preloadedChronos3 = new Map<string, ModelRunner>();
+  if (enabledModels.has('chronos3')) {
+    for (const spec of chronos3Specs) {
+      if (!loadedFromCache.has(spec.name)) continue;
+      resolvedChronos3CrossLearning = cachedChronos3Cross;
+      const needCheck =
+        chronos3CrossMode === 'auto' ||
+        cachedChronos3Cross !== (chronos3CrossMode === 'on') ||
+        cachedSchema < 3;
+      if (!needCheck) continue;
+      const runner = await createChronos3Runner(spec.path, spec.name);
       if (runner.crossLearning !== cachedChronos3Cross) {
-        forecastsByModel.get(chronos3Name)!.clear();
-        scoresByModel.get(chronos3Name)!.clear();
-        loadedFromCache.delete(chronos3Name);
+        forecastsByModel.get(spec.name)!.clear();
+        scoresByModel.get(spec.name)!.clear();
+        loadedFromCache.delete(spec.name);
         resolvedChronos3CrossLearning = runner.crossLearning ?? false;
-        preloadedChronos3 = runner;
+        preloadedChronos3.set(spec.name, runner);
       } else {
         resolvedChronos3CrossLearning = runner.crossLearning ?? false;
         await runner.dispose();
       }
     }
   }
+
+  const writeForecastCache = (): void => {
+    if (!cachePath) return;
+    const models: Record<string, Record<string, GiftEvalForecast>> = {};
+    for (const [modelName, map] of forecastsByModel.entries()) {
+      models[modelName] = Object.fromEntries(
+        [...map.entries()].map(([index, forecast]) => [String(index), forecast]),
+      );
+    }
+    fs.writeFileSync(
+      path.resolve(cachePath),
+      JSON.stringify({
+        schema: 3,
+        contextCap: maxContext,
+        chronos3CrossLearning: resolvedChronos3CrossLearning,
+        windows: windowSignature,
+        models,
+      }),
+    );
+    console.log(`[gift-eval] wrote forecast cache: ${cachePath}`);
+  };
 
   const pushError = (model: string, window: GiftEvalWindow, error: unknown): void => {
     const message = error instanceof Error ? error.message : String(error);
@@ -811,22 +881,35 @@ async function main(): Promise<void> {
     }
   };
 
-  const pendingKinds = runnerNames.filter((kind) => !loadedFromCache.has(kindModelName[kind]));
-  if (pendingKinds.length > 0) {
-    for (const kind of pendingKinds) {
-      const modelPath =
-        kind === 'timesfm'
-          ? resolveTimesfmModel()
-          : kind === 'chronos2'
-            ? resolveChronosModel()
-            : resolveChronos3Model();
+  interface PendingJob {
+    kind: 'timesfm' | 'chronos2' | 'chronos3';
+    name: string;
+    modelPath: string;
+  }
+  const pendingJobs: PendingJob[] = [];
+  if (enabledModels.has('timesfm') && !loadedFromCache.has('timesfm-2.5')) {
+    pendingJobs.push({ kind: 'timesfm', name: 'timesfm-2.5', modelPath: resolveTimesfmModel() });
+  }
+  if (enabledModels.has('chronos2') && !loadedFromCache.has('chronos-2')) {
+    pendingJobs.push({ kind: 'chronos2', name: 'chronos-2', modelPath: resolveChronosModel() });
+  }
+  if (enabledModels.has('chronos3')) {
+    for (const spec of chronos3Specs) {
+      if (!loadedFromCache.has(spec.name)) {
+        pendingJobs.push({ kind: 'chronos3', name: spec.name, modelPath: spec.path });
+      }
+    }
+  }
+  if (pendingJobs.length > 0) {
+    for (const job of pendingJobs) {
+      const { kind, name: jobName, modelPath } = job;
       const runner =
         kind === 'timesfm'
-          ? await createTimesfmRunner(modelPath)
+          ? await createTimesfmRunner(modelPath, maxHorizon)
           : kind === 'chronos2'
             ? await createChronosRunner(modelPath)
-            : (preloadedChronos3 ?? (await createChronos3Runner(modelPath, chronos3Name)));
-      if (kind === 'chronos3') preloadedChronos3 = null;
+            : (preloadedChronos3.get(jobName) ?? (await createChronos3Runner(modelPath, jobName)));
+      if (kind === 'chronos3') preloadedChronos3.delete(jobName);
       if (kind === 'chronos3') resolvedChronos3CrossLearning = runner.crossLearning ?? false;
       console.log(
         `[gift-eval] loaded ${runner.name} from ${modelPath}` +
@@ -912,25 +995,7 @@ async function main(): Promise<void> {
       } finally {
         await runner.dispose();
       }
-    }
-    if (cachePath) {
-      const models: Record<string, Record<string, GiftEvalForecast>> = {};
-      for (const [modelName, map] of forecastsByModel.entries()) {
-        models[modelName] = Object.fromEntries(
-          [...map.entries()].map(([index, forecast]) => [String(index), forecast]),
-        );
-      }
-      fs.writeFileSync(
-        path.resolve(cachePath),
-        JSON.stringify({
-          schema: 2,
-          contextCap: maxContext,
-          chronos3CrossLearning: resolvedChronos3CrossLearning,
-          windows: windowSignature,
-          models,
-        }),
-      );
-      console.log(`[gift-eval] wrote forecast cache: ${cachePath}`);
+      writeForecastCache();
     }
   }
 
@@ -1157,11 +1222,13 @@ async function main(): Promise<void> {
   }
 
   // ---- Label-free equal-weight ensembles across all enabled neural backends ----
-  const neuralModelNames = ['timesfm-2.5', 'chronos-2', chronos3Name].filter((name) => {
+  const neuralModelNames = ['timesfm-2.5', 'chronos-2', ...chronos3Names].filter((name) => {
     const enabled =
-      (name === 'timesfm-2.5' && enabledModels.has('timesfm')) ||
-      (name === 'chronos-2' && enabledModels.has('chronos2')) ||
-      (name === chronos3Name && enabledModels.has('chronos3'));
+      name === 'timesfm-2.5'
+        ? enabledModels.has('timesfm')
+        : name === 'chronos-2'
+          ? enabledModels.has('chronos2')
+          : enabledModels.has('chronos3');
     return enabled && (scoresByModel.get(name)?.size ?? 0) > 0;
   });
   const ensembleCombos: EqualEnsembleCombo[] = [];
@@ -1169,9 +1236,12 @@ async function main(): Promise<void> {
   for (let i = 0; i < neuralModelNames.length; i++) {
     for (let j = i + 1; j < neuralModelNames.length; j++) {
       comboSets.push([neuralModelNames[i]!, neuralModelNames[j]!]);
+      for (let k = j + 1; k < neuralModelNames.length; k++) {
+        comboSets.push([neuralModelNames[i]!, neuralModelNames[j]!, neuralModelNames[k]!]);
+      }
     }
   }
-  if (neuralModelNames.length >= 3) comboSets.push([...neuralModelNames]);
+  if (neuralModelNames.length > 3) comboSets.push([...neuralModelNames]);
   for (const members of comboSets) {
     const map = new Map<number, GiftEvalWindowScores>();
     const weights = members.map(() => 1 / members.length);
@@ -1222,9 +1292,7 @@ async function main(): Promise<void> {
     const horizon = Math.max(...windowsByConfig.get(config)!.map((w) => w.future.length));
     const summary: Record<string, GiftEvalSummary> = {};
     for (const name of scoresByModel.keys()) {
-      if (name === 'timesfm-2.5' && !enabledModels.has('timesfm')) continue;
-      if (name === 'chronos-2' && !enabledModels.has('chronos2')) continue;
-      if (name === chronos3Name && !enabledModels.has('chronos3')) continue;
+      if (!modelEnabled(name)) continue;
       const scores = scoresFor(name, indices);
       if (scores.length === 0) continue;
       summary[name] = summarizeGiftEval(scores);
@@ -1244,7 +1312,8 @@ async function main(): Promise<void> {
     }
     configReports.push({
       config,
-      domain: CONFIG_DOMAIN[config] ?? 'Unknown',
+      domain: configDomain(config),
+      term: configTerm(config),
       frequency: firstWindow.frequency,
       seasonality,
       horizon,
@@ -1287,19 +1356,36 @@ async function main(): Promise<void> {
     byDomain[domain] = summaries;
   }
 
+  const termOrder = ['short', 'medium', 'long'].filter((term) =>
+    configReports.some((r) => r.term === term),
+  );
+  const byTerm: Record<string, Record<string, GiftEvalSummary>> = {};
+  for (const term of termOrder) {
+    const reportsInTerm = configReports.filter((r) => r.term === term);
+    const summaries: Record<string, GiftEvalSummary> = {};
+    for (const name of scoresByModel.keys()) {
+      const termSummaries = reportsInTerm
+        .map((report) => report.summary[name])
+        .filter((summary): summary is GiftEvalSummary => summary !== undefined);
+      if (termSummaries.length > 0) {
+        summaries[name] = averageGiftEvalSummaries(termSummaries);
+      }
+    }
+    byTerm[term] = summaries;
+  }
+
   // ---- Head-to-head ----
   const headToHead: Record<string, unknown> = {};
   {
     const has = (name: string): boolean =>
-      name === 'timesfm-2.5'
-        ? enabledModels.has('timesfm')
-        : name === 'chronos-2'
-          ? enabledModels.has('chronos2')
-          : name === chronos3Name && enabledModels.has('chronos3');
+      modelEnabled(name) && (scoresByModel.get(name)?.size ?? 0) > 0;
     const pairDefs: Array<[string, string]> = [];
-    if (has('timesfm-2.5') && has('chronos-2')) pairDefs.push(['timesfm-2.5', 'chronos-2']);
-    if (has(chronos3Name) && has('timesfm-2.5')) pairDefs.push([chronos3Name, 'timesfm-2.5']);
-    if (has(chronos3Name) && has('chronos-2')) pairDefs.push([chronos3Name, 'chronos-2']);
+    const ordered = ['timesfm-2.5', 'chronos-2', ...chronos3Names].filter(has);
+    for (let i = 0; i < ordered.length; i++) {
+      for (let j = i + 1; j < ordered.length; j++) {
+        pairDefs.push([ordered[i]!, ordered[j]!]);
+      }
+    }
     const pairs: Record<
       string,
       {
@@ -1351,22 +1437,25 @@ async function main(): Promise<void> {
   }
 
   const report = {
-    schema: 5,
+    schema: 6,
     benchmark: 'gift-eval-parquet-subset',
     generatedAt: new Date().toISOString(),
     protocol: {
-      dataSource: 'Salesforce/GiftEvalParquet (short-term configs)',
+      dataSource: 'Salesforce/GiftEvalParquet',
       dataPath: path.basename(dataPath),
       configs: configReports.length,
       windows: orderedEntries.length,
       windowsPerConfig: configReports.map((r) => ({
         config: r.config,
+        domain: r.domain,
+        term: r.term,
         windows: r.windows,
         horizon: r.horizon,
         frequency: r.frequency,
         seasonality: r.seasonality,
       })),
       contextCap: maxContext,
+      chronos3Models: chronos3Specs.map((spec) => spec.name),
       chronos3TrendDifferencing: chronos3TrendMode,
       chronos3CrossLearning: resolvedChronos3CrossLearning,
       metrics: {
@@ -1383,6 +1472,7 @@ async function main(): Promise<void> {
     },
     overall,
     byDomain,
+    byTerm,
     normalizedMase: normalizedMaseSummary,
     headToHead,
     ensemble: ensembleReport,
@@ -1409,13 +1499,17 @@ async function main(): Promise<void> {
 
 interface ReportShape {
   protocol: {
+    dataSource?: string;
     configs: number;
     windows: number;
     contextCap: number;
+    chronos3Models?: string[];
     chronos3TrendDifferencing?: string;
     chronos3CrossLearning?: boolean | null;
     windowsPerConfig: Array<{
       config: string;
+      domain?: string;
+      term?: string;
       windows: number;
       horizon: number;
       frequency: string;
@@ -1425,6 +1519,7 @@ interface ReportShape {
   };
   overall: Record<string, GiftEvalSummary>;
   byDomain: Record<string, Record<string, GiftEvalSummary>>;
+  byTerm: Record<string, Record<string, GiftEvalSummary>>;
   normalizedMase: Record<string, { configs: number; geometricMean: number }>;
   headToHead: Record<string, unknown>;
   ensemble: EnsembleReportShape | null;
@@ -1471,12 +1566,17 @@ function renderConsoleSummary(report: ReportShape): string {
 
 function renderMarkdown(report: ReportShape): string {
   const lines: string[] = [];
-  lines.push(`# GIFT-Eval Head-to-Head: TimesFM 2.5, Chronos-2 and ${chronos3Label} ONNX`);
+  const chronosLabels = chronos3Specs.map((spec) => spec.label);
+  const chronosTitle =
+    chronosLabels.length <= 1
+      ? (chronosLabels[0] ?? 'Chronos-3')
+      : `${chronosLabels.slice(0, -1).join(', ')} and ${chronosLabels.at(-1)}`;
+  lines.push(`# GIFT-Eval Head-to-Head: TimesFM 2.5, Chronos-2 and ${chronosTitle} ONNX`);
   lines.push('');
   lines.push(
     '> Generated by `pnpm exec tsx scripts/gift-eval-benchmark.mts`. ' +
       'This report quantifies the ONNX backends shipped in this repository on an identical ' +
-      'GIFT-Eval subset, using the leaderboard metric definitions and a shared context cap.',
+      'GIFT-Eval window sample, using the leaderboard metric definitions and a shared context cap.',
   );
   lines.push('');
   lines.push('## Protocol');
@@ -1497,14 +1597,15 @@ function renderMarkdown(report: ReportShape): string {
     '- **Aggregation**: MAE/RMSE/MASE/WQL/coverage are macro-averaged over configs (equal weight per config); `normMASE (geo)` = geometric mean across configs of `MASE_model / MASE_seasonal-naive`, matching the GIFT-Eval leaderboard statistic.',
   );
   lines.push('');
-  lines.push('### Dataset coverage (all seven GIFT-Eval domains)');
+  lines.push('### Dataset coverage');
   lines.push('');
-  lines.push('| Config | Domain | Freq | Seasonality | Horizon | Windows |');
-  lines.push('| --- | --- | --- | ---: | ---: | ---: |');
+  lines.push('| Config | Domain | Term | Freq | Seasonality | Horizon | Windows |');
+  lines.push('| --- | --- | --- | --- | ---: | ---: | ---: |');
   for (const row of report.protocol.windowsPerConfig) {
-    const domain = CONFIG_DOMAIN[row.config] ?? 'Unknown';
+    const domain = row.domain ?? configDomain(row.config);
+    const term = row.term ?? configTerm(row.config);
     lines.push(
-      `| ${row.config} | ${domain} | ${row.frequency} | ${row.seasonality} | ${row.horizon} | ${row.windows} |`,
+      `| ${row.config} | ${domain} | ${term} | ${row.frequency} | ${row.seasonality} | ${row.horizon} | ${row.windows} |`,
     );
   }
   lines.push('');
@@ -1515,7 +1616,7 @@ function renderMarkdown(report: ReportShape): string {
   const overallNames: string[] = [
     'timesfm-2.5',
     'chronos-2',
-    chronos3Name,
+    ...chronos3Names,
     ...report.ensembleCombos.map((combo) => combo.id),
     'ensemble-adaptive',
     'ensemble-equal',
@@ -1535,6 +1636,31 @@ function renderMarkdown(report: ReportShape): string {
     );
   }
   lines.push('');
+
+  const termRows = Object.keys(report.byTerm ?? {}).sort();
+  if (termRows.length > 0) {
+    lines.push('### By horizon term');
+    lines.push('');
+    lines.push('| Term | Configs | Model | Windows | MAE | MASE | WQL | normMASE (geo) |');
+    lines.push('| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |');
+    for (const term of termRows) {
+      const summaries = report.byTerm[term] ?? {};
+      const configCount = report.perConfig.filter((row) => row.term === term).length;
+      for (const name of [...new Set(overallNames)]) {
+        const summary = summaries[name];
+        if (!summary) continue;
+        const ratios = report.perConfig
+          .filter((row) => row.term === term)
+          .map((row) => row.normalizedMase[name])
+          .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+        lines.push(
+          `| ${term} | ${configCount} | ${name} | ${summary.windows} | ${fmt(summary.mae)} | ` +
+            `${fmt(summary.mase)} | ${fmt(summary.wql)} | ${fmt(geometricMean(ratios))} |`,
+        );
+      }
+    }
+    lines.push('');
+  }
 
   const pairs = (report.headToHead.pairs ?? {}) as Record<
     string,
@@ -1753,14 +1879,14 @@ function renderMarkdown(report: ReportShape): string {
 
   lines.push('## Per-config results');
   lines.push('');
-  const singleModels = ['timesfm-2.5', 'chronos-2', chronos3Name].filter((name) =>
+  const singleModels = ['timesfm-2.5', 'chronos-2', ...chronos3Names].filter((name) =>
     report.perConfig.some((row) => row.summary[name] !== undefined),
   );
   const shortName: Record<string, string> = {
     'timesfm-2.5': 'TimesFM 2.5',
     'chronos-2': 'Chronos-2',
-    [chronos3Name]: chronos3Label,
   };
+  for (const spec of chronos3Specs) shortName[spec.name] = spec.label;
   const perHeader = ['Config', 'n'];
   const perAlign = ['---', '---:'];
   for (const model of singleModels) {
@@ -1799,46 +1925,71 @@ function renderMarkdown(report: ReportShape): string {
   lines.push('');
   const tfNorm = report.normalizedMase['timesfm-2.5']?.geometricMean;
   const chNorm = report.normalizedMase['chronos-2']?.geometricMean;
-  if (tfNorm !== undefined && chNorm !== undefined) {
-    const relativeOrderAgrees = tfNorm > chNorm;
+  const singleNameSet = new Set(['timesfm-2.5', 'chronos-2', ...chronos3Names]);
+  const measuredSingle = Object.entries(report.normalizedMase)
+    .filter(([name, entry]) => singleNameSet.has(name) && Number.isFinite(entry.geometricMean))
+    .sort((a, b) => a[1].geometricMean - b[1].geometricMean);
+  const bestMeasured = measuredSingle[0];
+  if (bestMeasured) {
+    const publishedByModel: Record<string, number> = {
+      'timesfm-2.5': 0.705,
+      'chronos-2': 0.6978,
+      'chronos-3-tiny': 0.6767,
+      'chronos-3-mini': 0.6645,
+      'chronos-3-small': 0.6514,
+      'chronos-3-base': 0.6445,
+      'chronos-3-large': 0.6372,
+    };
+    const published = publishedByModel[bestMeasured[0]];
     lines.push(
-      `On this subset the normalized MASE is **${fmt(tfNorm)}** (TimesFM 2.5) vs **${fmt(chNorm)}** ` +
-        `(Chronos-2); the published full-benchmark values are 0.7050 and 0.6978. ` +
-        'The subset contains short-term configurations only, so absolute normalized MASE is lower ' +
-        'than the full-benchmark values; compare ordering and relative gaps rather than absolute levels. ' +
-        (relativeOrderAgrees
-          ? 'The subset preserves the published ordering (Chronos-2 ahead of TimesFM 2.5).'
-          : 'The subset does not preserve the published ordering, so absolute gap conclusions should be ' +
-            'treated cautiously and verified on the full benchmark.'),
+      `This sample covers **${report.protocol.configs} of 97** GIFT-Eval configurations ` +
+        `(${report.protocol.windows} windows, up to ${maxWindowsPerConfig === Number.POSITIVE_INFINITY ? 'all' : maxWindowsPerConfig} per configuration). The best measured single ` +
+        `checkpoint on it is **${shortName[bestMeasured[0]] ?? bestMeasured[0]}** with normalized MASE ` +
+        `**${fmt(bestMeasured[1].geometricMean)}**` +
+        (published !== undefined
+          ? ` (published full-test-split value for the same checkpoint: ${published.toFixed(4)}). `
+          : '. ') +
+        'The subsample is not the full test split, so absolute values are only comparable within ' +
+        'this report; relative ordering and paired ratios are the valid comparisons.',
     );
   }
   lines.push('');
+  const bestSingleWql = measuredSingle
+    .map(([name]) => report.overall[name]?.wql ?? Number.POSITIVE_INFINITY)
+    .reduce((min, value) => Math.min(min, value), Number.POSITIVE_INFINITY);
+  const bestCombo = [...report.ensembleCombos]
+    .filter((combo) => Number.isFinite(combo.summary.wql))
+    .sort((a, b) => a.summary.wql - b.summary.wql)[0];
   lines.push(
     '**SOTA status**: this repository executes the official TimesFM 2.5 200M weights and Apache-2.0 ' +
-      `Chronos-2 and ${chronos3Label} ONNX exports; runtime implementation does not change the weight-level ` +
-      'accuracy ceiling. On GIFT-Eval raw accuracy the product is therefore **not SOTA**: the current best ' +
-      'zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 (Large) (0.6372)**, ' +
-      '**TimesFM-3** reaches **0.6668**, and agentic systems such as **Acto-Agent-1 (0.6046)** lead overall. ' +
-      'TimesFM-3 is intentionally **not** integrated because its license restricts redistribution and use here; ' +
-      'Chronos-3 is Apache-2.0 and is integrated with a size-agnostic loader; the same export script supports the ' +
-      'Tiny, Mini and Small checkpoints on CPU (Base/Large need a GPU). ' +
-      'The remaining gap is closed by (1) exporting larger Apache-2.0 Chronos-3 checkpoints and (2) equal-weight ' +
-      'ensemble combinations across the three backends measured above; reaching the top of the leaderboard ' +
-      'additionally requires larger/GPU weights or an agentic search layer (Acto-Agent style), not runtime work. ' +
-      'Product-level SOTA is claimed on the TypeScript/Node/browser runtime axis (deterministic output, browser ' +
-      'WASM execution verified in Chromium, full protocol and covariate tooling), not on raw accuracy.',
+      'Chronos-2 / Chronos-3 ONNX exports; the runtime does not change the weight-level accuracy ceiling. ' +
+      'On raw GIFT-Eval accuracy the product is **not SOTA**: the leaderboard snapshot is led by agentic ' +
+      'systems (**Acto-Agent-1 0.6046**, EXAONE-Forecast-Agent 0.6099, TS-Evolve-v2 0.6179), the best ' +
+      'zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 Large (0.6372)**, ' +
+      'and TimesFM-3 reaches 0.6668 (intentionally unsupported for licence reasons). ' +
+      'Among portable Apache-2.0 weights, Chronos-3 Small (published 0.6514, CPU cross-learning) is the ' +
+      'strongest checkpoint measured here; on this 97-configuration sample its measured normalized MASE is ' +
+      `${bestMeasured && bestMeasured[0].startsWith('chronos-3') ? fmt(bestMeasured[1].geometricMean) : 'reported above'}` +
+      `. The closest ensemble on the sample reaches WQL ${fmt(bestCombo?.summary.wql)} ` +
+      `(best single model ${fmt(bestSingleWql)}). Reaching the very top additionally requires either the ` +
+      'larger/GPU-only checkpoints (Chronos-3 Large, which exceeds CPU memory at fp32) or an agentic ' +
+      'orchestration layer that routes/blends models per series; the library ships that orchestration layer ' +
+      '(`orchestrateForecasts` / `runParallelOrchestration` / `LlmForecastAdvisor`) for callers with multiple backends. ' +
+      'Product-level SOTA is claimed only on the TypeScript/Node/browser runtime axis, not on raw accuracy.',
   );
   lines.push('');
   lines.push('## Reproduction');
   lines.push('');
   lines.push('```bash');
   lines.push('# 1. Download Salesforce/GiftEvalParquet configs (see docs/benchmark/GIFT-EVAL.md)');
-  lines.push('# 2. Build the deterministic subset JSONL');
+  lines.push('# 2. Build the deterministic 97-configuration subset JSONL (<=50 windows/config)');
   lines.push(
-    'python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>',
+    'python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --per-config 50 --max-history 32768 --output <subset.jsonl>',
   );
-  lines.push('# 3. Run both backends on identical windows');
+  lines.push('# 3. Run every backend on identical windows');
   lines.push('pnpm exec tsx scripts/gift-eval-benchmark.mts --data <subset.jsonl> \\');
+  lines.push('  --chronos3-model models/chronos-3-tiny.onnx \\');
+  lines.push('  --chronos3-model models/chronos-3-small.onnx \\');
   lines.push('  --json docs/benchmark/gift-eval-head-to-head.json \\');
   lines.push('  --md docs/benchmark/gift-eval-head-to-head.md');
   lines.push('```');

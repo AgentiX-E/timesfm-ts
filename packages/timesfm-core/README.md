@@ -11,15 +11,16 @@
 
 `@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages:
 
-| Capability              | Import path                              | Key exports                                                                                                  |
-| ----------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Core forecasting        | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                      |
-| Determinism & lifecycle | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`   |
-| XReg covariates         | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                    |
-| Hierarchical            | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                         |
-| Multivariate            | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                      |
-| Benchmarks              | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics |
-| Root re-export          | `@agentix-e/timesfm-core`                | All of the above                                                                                             |
+| Capability                | Import path                              | Key exports                                                                                                          |
+| ------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Core forecasting          | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                              |
+| Determinism & lifecycle   | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`           |
+| XReg covariates           | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                            |
+| Hierarchical              | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                                 |
+| Multivariate              | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                              |
+| Benchmarks                | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics         |
+| Multi-model orchestration | `@agentix-e/timesfm-core`                | `runParallelOrchestration`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `applyAdvisorPlan`, `orchestrateForecasts` |
+| Root re-export            | `@agentix-e/timesfm-core`                | All of the above                                                                                                     |
 
 ### Architecture
 
@@ -82,6 +83,7 @@ Key exports:
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
 - Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble`, `FeatureGatedCombiner` — weighted quantile averaging (Vincentization), online Hedge weights and softmax feature gates for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
 - Forecasting advisor: `profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`, `isDailyOrCoarserFrequency` — history profiling and memory-aware planning (context cap, cross-learning, trend differencing, batch size) encoding the measured GIFT-Eval ablations
+- Multi-model orchestration: `runParallelOrchestration`, `buildAdvisorInput`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `createOpenAiCompatibleAdvisorClient`, `parseAdvisorPlan`, `applyAdvisorPlan`, `orchestrateForecasts`, `normalizedMaseForForecasts`, `LlmAdvisorError` — parallel runs, aggregate evidence, strict heuristic/LLM routing or ensembles with fallback; see [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md)
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 
 ## Deterministic Forecasting & Host Integration
@@ -218,16 +220,24 @@ const next = combineQuantileForecasts([componentA, componentB], weights.weights)
 weights.update([wqlA, wqlB]); // uses only past observations
 ```
 
-On the shipped GIFT-Eval subset (940 windows, 21 configs; official config-level
-WQL and macro-over-config aggregation) equal-weight TimesFM 2.5 + Chronos-2
-blending reaches macro WQL **0.1822** (vs 0.1913 TimesFM, 0.1799 Chronos-2)
-and normalized MASE **0.6580** (vs 0.6765 / 0.6621); Chronos-2 + Chronos-3
-Tiny (cross-learning) reaches **0.6484** and Chronos-3 Small with
-cross-learning alone reaches **0.6153** (WQL **0.1725**; Mini 0.6398, Base
-0.6492, Large int8 0.6237 with 8-row batches, Small with the same 8-row
-batches 0.6197). Causal Hedge, per-config oracles and leave-one-config-out
-feature gating do not beat Small alone, so `FeatureGatedCombiner` ships no
-fitted weights; see
+On the 97-configuration GIFT-Eval sample (939 evaluated windows at the
+10-per-configuration cap; official config-level WQL and macro-over-config
+aggregation) Chronos-3 Small with cross-learning is the best single model
+(normMASE **0.6838**), ahead of TimesFM 2.5 (0.6984 / WQL 0.2160), Chronos-3
+Mini (0.6996), Tiny (0.7042) and Chronos-2 (0.7079); the best ensemble is
+TimesFM 2.5 + Chronos-3 Small (0.6863 / WQL 0.3902). Macro-WQL on that sample
+is dominated by one scale-shift configuration (`bitbrains_fast_storage_5T_short`);
+excluding it, the ordering matches the public leaderboard (Small 0.6626, Mini
+0.6731, Tiny 0.6842, Chronos-2 0.6911, TimesFM 0.6959) with WQL 0.175–0.184 for
+all five. On the 21-configuration short-term ablation subset (940 windows)
+equal-weight TimesFM 2.5 + Chronos-2 blending reaches macro WQL **0.1822** (vs
+0.1913 TimesFM, 0.1799 Chronos-2) and normalized MASE **0.6580** (vs 0.6765 /
+0.6621); Chronos-2 + Chronos-3 Tiny (cross-learning) reaches **0.6484** and
+Chronos-3 Small with cross-learning alone reaches **0.6153** (WQL **0.1725**;
+Mini 0.6398, Base 0.6492, Large int8 0.6237 with 8-row batches, Small with the
+same 8-row batches 0.6197). Causal Hedge, per-config oracles and
+leave-one-config-out feature gating do not beat Small alone, so
+`FeatureGatedCombiner` ships no fitted weights; see
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md).
 
 ## Forecast Advisor
@@ -265,6 +275,54 @@ trend differencing for daily-or-coarser frequencies and memory-aware batches
 all shapes/finiteness and uses a max-shifted softmax for numerical stability;
 no pre-fitted weights are shipped because leave-one-config-out validation on
 the GIFT-Eval subset degraded macro WQL from 0.1725 to 0.1746.
+
+## Multi-Model Orchestration
+
+```typescript
+import {
+  orchestrateForecasts,
+  createOpenAiCompatibleAdvisorClient,
+  LlmForecastAdvisor,
+  type OrchestrationModel,
+} from '@agentix-e/timesfm-core';
+
+const models: OrchestrationModel[] = [
+  { name: 'timesfm-2.5', forecast: (series) => runTimesfm(series) },
+  { name: 'chronos-3-small', forecast: (series) => runChronos3(series) },
+];
+
+const outcome = await orchestrateForecasts({
+  models,
+  series, // { id, group, frequency, history, horizon, future? }
+  concurrency: 2,
+  metric: 'wql',
+});
+// outcome.plan, outcome.application.forecasts,
+// outcome.recommendedMetrics, outcome.recommendedNormalizedMase
+
+// Optional OpenAI-compatible LLM advisor with deterministic fallback
+const advisor = new LlmForecastAdvisor(
+  createOpenAiCompatibleAdvisorClient({
+    baseUrl: process.env.TIMESFM_LLM_BASE_URL,
+    model: process.env.TIMESFM_LLM_MODEL,
+    // apiKey defaults to TIMESFM_LLM_API_KEY; never logged
+  }),
+  { metric: 'wql', allowFallback: true },
+);
+const advised = await orchestrateForecasts({ models, series, advisor });
+```
+
+`orchestrateForecasts` runs every model over every series with bounded
+concurrency and per-job error isolation, derives per-group evidence from
+aggregate metrics and label-free series profiles, obtains a plan from the
+deterministic heuristic or the optional LLM advisor, applies it (select or
+weighted ensemble via `combineQuantileForecasts`) and scores the recommendation
+with GIFT-Eval metrics and seasonal-naive-normalized geometric MASE. Evidence
+requires labeled validation windows (e.g. a rolling-origin backtest); the plan
+itself stores only group/model/weight choices and can be saved and applied to
+new unlabeled series by group id. See
+[`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md) for semantics, prompt
+safety, strict response validation and fallback behaviour.
 
 ## Benchmark Protocol Adapters
 

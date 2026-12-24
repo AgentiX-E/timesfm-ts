@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Multi-model orchestration, offline adaptive recommendation and LLM advisor**
+  (`packages/timesfm-core/src/orchestration.ts`,
+  `packages/timesfm-core/src/errors.ts`, `scripts/benchmark-advisor.mts`,
+  `.github/workflows/gift-eval.yml`, `docs/ORCHESTRATION.md`):
+  `runParallelOrchestration` runs an arbitrary list of model runners over the
+  same series with a bounded worker pool, deterministic result caching,
+  per-job error isolation, per-model coverage/error summaries and normalized
+  MASE. `scoreOrchestrationForecasts` / `normalizedMaseForForecasts` score
+  candidate forecasts on the GIFT-Eval conventions. `buildAdvisorInput`
+  derives compact, privacy-safe series profiles and metric evidence (no raw
+  observations or labels), `heuristicAdvisorPlan` produces a deterministic
+  offline plan (per-group best model, confidence from runner-up margin,
+  overall default), and `applyAdvisorPlan` executes it in `default`,
+  `select` or `ensemble` mode through `combineQuantileForecasts` (normalized
+  weights, zero-weight pruning). `createOpenAiCompatibleAdvisorClient` and
+  `LlmForecastAdvisor` add an optional provider-agnostic LLM advisor
+  (OpenAI-compatible `/chat/completions`, `response_format: json_object`,
+  env-based `TIMESFM_LLM_BASE_URL` / `TIMESFM_LLM_MODEL` /
+  `TIMESFM_LLM_API_KEY` with DeepSeek/Zhipu compatibility, abort timeouts,
+  `LlmAdvisorError` for HTTP/parse failures, strict JSON plan validation and
+  `allowFallback` control returning the heuristic plan otherwise);
+  `orchestrateForecasts` wires profiling, recommendation and application into
+  one pipeline. New `LlmAdvisorError` (`ERR_LLM_ADVISOR`) exported from core,
+  browser and node entries; API keys are never logged or embedded in docs.
+  77 new unit tests (`orchestration.test.ts`: 68, 100% statements / branches /
+  functions / lines; `benchmarks-gift-eval-configs.test.ts`: 9).
+  `scripts/benchmark-advisor.mts` evaluates `best-fixed`, `heuristic` and
+  optional `--llm` plans on alternating validation / holdout windows from a
+  benchmark forecast cache (97 configs: validation 471 and holdout 468
+  windows at the 10-per-config cap — per-config selection matches
+  Chronos-3 Small's held-out normMASE 0.6556 vs 0.6557 and lowers MAE to
+  159.41; per-config oracle bound 0.6431). `.github/workflows/gift-eval.yml`
+  runs the 97-config benchmark manually and, when `llm_provider` is
+  `deepseek` or `zhipu`, evaluates the LLM advisor using repository secrets
+  (`DEEPSEEK_API_KEY` / `ZHIPU_API_KEY`).
+- **Full 97-configuration GIFT-Eval coverage**
+  (`packages/timesfm-core/src/benchmarks/gift-eval-configs.ts`,
+  `scripts/prepare-gift-eval-subset.py`, `scripts/gift-eval-benchmark.mts`):
+  the new catalogue freezes all 97 GIFT-Eval configurations with domain
+  (Energy 32, Web/CloudOps 20, Nature 15, Transport 15, Econ/Fin 6,
+  Healthcare 5, Sales 4), frequency, term (short 55, medium 21, long 21) and
+  variate count plus `normalizeGiftEvalConfigName`, `giftEvalConfigInfo` and
+  `giftEvalVariates`. The subset builder gains a streaming remote mode
+  (`--remote-base-url`, configuration discovery from the Hugging Face tree
+  API, per-config part files with resume, temporary parquet cleanup,
+  `--max-history` tail truncation) and accepts both
+  `<config>.parquet` and `<config>/train.parquet` local layouts while keeping
+  two-phase, low-memory SHA-1 sampling. The 97-configuration dataset used
+  here holds 4145 windows (up to 50 per config, history capped at 32768,
+  horizons up to 900, all 97 configs present). `gift-eval-benchmark.mts`
+  derives protocol metadata from the catalogue, accepts repeatable
+  `--chronos3-model` (all pairwise / triple / full ensemble combinations and
+  every pairwise head-to-head), flushes the forecast cache after each model
+  finishes, and writes schema 6 reports. Measured on 97 configurations × 10
+  windows (939 evaluated windows, context 2048, Chronos-3 cross-learning on):
+  Chronos-3 Small is the best single model (normMASE 0.6838 / WQL 0.5733 /
+  MAE 257.59), ahead of TimesFM 2.5 (0.6984 / 0.2160 / 242.59), Chronos-3
+  Mini (0.6996), Chronos-3 Tiny (0.7042) and Chronos-2 (0.7079); the best
+  ensemble is TimesFM 2.5 + Chronos-3 Small (0.6863 / WQL 0.3902). A
+  50-window recheck of `bitbrains_fast_storage_5T_short` (45 windows with
+  finite futures) shows the 10-window config-level WQL was dominated by one
+  scale-shift window; at 50 windows TimesFM 2.5 leads that config
+  (normMASE 0.7332, WQL 0.5087 vs Chronos-3 Small 3.3211 / 0.6501).
+  Excluding that configuration (96 configs), normal MASE is Small 0.6626,
+  Mini 0.6731, Tiny 0.6842, Chronos-2 0.6911 and TimesFM 2.5 0.6959 with
+  macro WQL 0.175–0.184 for every model. Per-config winners are spread across
+  all five checkpoints (Small 44/97, TimesFM 16, Chronos-2 13, Mini 13, Tiny
+  11 by normMASE), giving a per-config routing oracle bound of 0.6431.
+  Public leaderboard snapshot, protocol limits and the remaining gap are
+  documented in `docs/benchmark/GIFT-EVAL.md` and the regenerated
+  `docs/benchmark/gift-eval-head-to-head.{json,md}`.
 - **External-data support for Chronos-3 release packages**
   (`packages/timesfm-node/src/chronos3-downloader.ts`,
   `.github/workflows/chronos3-model-release.yml`): Chronos-3 Base and Large

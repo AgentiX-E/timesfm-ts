@@ -1,0 +1,1243 @@
+/**
+ * Multi-model forecast orchestration with offline adaptive recommendation.
+ *
+ * This module turns the benchmark findings of the GIFT-Eval study into a
+ * reusable orchestration layer:
+ *
+ *   - {@link runParallelOrchestration} runs any number of named forecast
+ *     models over the same series in parallel with a bounded worker pool,
+ *     per-job error isolation, deterministic ordering and an optional
+ *     forecast cache.
+ *   - {@link buildAdvisorInput} condenses the per-window forecasts into
+ *     aggregate per-group evidence (series profile + metric summary per
+ *     model).  No raw labels are exposed to the advisor.
+ *   - {@link heuristicAdvisorPlan} is the deterministic offline
+ *     recommendation policy: it selects the lowest-loss model per group with
+ *     a confidence derived from the margin to the runner-up.
+ *   - {@link createOpenAiCompatibleAdvisorClient} and
+ *     {@link LlmForecastAdvisor} add an optional, provider-agnostic LLM
+ *     decision layer (OpenAI-compatible `chat/completions`, e.g. DeepSeek or
+ *     any local endpoint).  Credentials are read only from options or the
+ *     `TIMESFM_LLM_API_KEY` environment variable and are never serialized or
+ *     included in errors.  Invalid, timed-out or unreachable responses fall
+ *     back to the deterministic heuristic when enabled.
+ *   - {@link applyAdvisorPlan} turns an advisor plan into per-series
+ *     recommended forecasts (model selection or Vincentized ensemble of the
+ *     recommended weights, produced by `combineQuantileForecasts`).
+ *
+ * Every planning step is deterministic given the same evidence; the LLM layer
+ * is optional and never required for offline operation.
+ */
+
+import { ConfigValidationError, LlmAdvisorError } from './errors.js';
+import { combineQuantileForecasts, type EnsembleForecastLike } from './ensemble.js';
+import {
+  geometricMean,
+  giftEvalBaselineForecast,
+  scoreGiftEvalWindow,
+  summarizeGiftEval,
+  type GiftEvalForecast,
+  type GiftEvalWindow,
+  type GiftEvalWindowScores,
+} from './benchmarks/gift-eval.js';
+import { profileSeries, type SeriesProfile } from './forecast-advisor.js';
+
+// ---------------------------------------------------------------------------
+// Parallel multi-model execution
+// ---------------------------------------------------------------------------
+
+/** One series submitted to the orchestrator. */
+export interface OrchestrationSeries {
+  /** Unique series identifier. */
+  readonly id: string;
+  /** Optional group key (e.g. GIFT-Eval configuration); defaults to `default`. */
+  readonly group?: string;
+  /** Sampling frequency string used for seasonality-aware scoring. */
+  readonly frequency: string;
+  /** Observed history in chronological order (NaN marks missing values). */
+  readonly history: readonly number[];
+  /** Requested forecast horizon (steps). */
+  readonly horizon: number;
+  /** Optional future observations; when present the orchestrator scores the forecasts. */
+  readonly future?: readonly number[];
+}
+
+/** One named forecasting model available to the orchestrator. */
+export interface OrchestrationModel {
+  /** Unique model name (e.g. `chronos-3-small`). */
+  readonly name: string;
+  /** Produce a point forecast and nine quantile paths (q10..q90). */
+  forecast(series: OrchestrationSeries): Promise<GiftEvalForecast>;
+}
+
+/** Options for {@link runParallelOrchestration}. */
+export interface OrchestrationRunOptions {
+  readonly models: readonly OrchestrationModel[];
+  readonly series: readonly OrchestrationSeries[];
+  /** Maximum concurrently running forecast jobs (default 1). */
+  readonly concurrency?: number;
+  /** Optional cache keyed by `<model>\\0<seriesId>`; hits skip inference. */
+  readonly cache?: Map<string, GiftEvalForecast>;
+}
+
+/** One failed forecast request. */
+export interface OrchestrationRunError {
+  readonly model: string;
+  readonly seriesId: string;
+  readonly message: string;
+}
+
+/** Aggregated GIFT-Eval metric summary. */
+export interface MetricSummary {
+  windows: number;
+  mae: number;
+  rmse: number;
+  mase: number;
+  wql: number;
+  coverage80: number;
+}
+
+/** Per-model run summary. */
+export interface ModelRunSummary {
+  readonly name: string;
+  /** Number of series with a forecast. */
+  readonly forecasts: number;
+  /** Number of failed requests (forecast or scoring). */
+  readonly errors: number;
+  /** Aggregate metrics when scored series are available, otherwise null. */
+  readonly metrics: MetricSummary | null;
+}
+
+/** Result of a parallel multi-model run. */
+export interface OrchestrationRunResult {
+  readonly modelNames: readonly string[];
+  readonly seriesIds: readonly string[];
+  /** `forecasts[modelName][seriesIndex]` (undefined when the job failed). */
+  readonly forecasts: Readonly<Record<string, ReadonlyArray<GiftEvalForecast | undefined>>>;
+  readonly errors: readonly OrchestrationRunError[];
+  readonly summaries: readonly ModelRunSummary[];
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function requireNonEmptyString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new ConfigValidationError(`${name} must be a non-empty string.`);
+  }
+  return value;
+}
+
+function validateModels(models: readonly OrchestrationModel[]): void {
+  if (!Array.isArray(models) || models.length === 0) {
+    throw new ConfigValidationError('At least one orchestration model is required.');
+  }
+  const seen = new Set<string>();
+  for (const model of models) {
+    if (!model || typeof model !== 'object') {
+      throw new ConfigValidationError('Each orchestration model must be an object.');
+    }
+    const name = requireNonEmptyString(model.name, 'model name');
+    if (seen.has(name)) {
+      throw new ConfigValidationError(`Duplicate orchestration model name "${name}".`);
+    }
+    if (typeof model.forecast !== 'function') {
+      throw new ConfigValidationError(`Model "${name}" must provide a forecast(series) function.`);
+    }
+    seen.add(name);
+  }
+}
+
+function validateSeries(series: readonly OrchestrationSeries[]): void {
+  if (!Array.isArray(series)) {
+    throw new ConfigValidationError('series must be an array.');
+  }
+  const seen = new Set<string>();
+  for (const item of series) {
+    if (!item || typeof item !== 'object') {
+      throw new ConfigValidationError('Each orchestration series must be an object.');
+    }
+    const id = requireNonEmptyString(item.id, 'series id');
+    if (seen.has(id)) {
+      throw new ConfigValidationError(`Duplicate series id "${id}".`);
+    }
+    if (!Number.isInteger(item.horizon) || item.horizon < 1) {
+      throw new ConfigValidationError(
+        `series "${id}" horizon must be a positive integer, got ${String(item.horizon)}.`,
+      );
+    }
+    if (!Array.isArray(item.history)) {
+      throw new ConfigValidationError(`series "${id}" history must be an array.`);
+    }
+    if (typeof item.frequency !== 'string' || item.frequency.length === 0) {
+      throw new ConfigValidationError(`series "${id}" frequency must be a non-empty string.`);
+    }
+    seen.add(id);
+  }
+}
+
+/**
+ * Score one series forecast when future observations are available.
+ * Returns `null` when the series has no future data.
+ */
+function scoreSeries(
+  series: OrchestrationSeries,
+  forecast: GiftEvalForecast,
+): GiftEvalWindowScores | null {
+  if (!series.future || series.future.length === 0) return null;
+  const window: GiftEvalWindow = {
+    config: series.group ?? 'default',
+    itemId: series.id,
+    frequency: series.frequency,
+    history: series.history,
+    future: series.future,
+  };
+  return scoreGiftEvalWindow(window, forecast);
+}
+
+/**
+ * Run every model over every series with a bounded worker pool.
+ *
+ * Jobs are independent; a failure in one model/series pair is recorded in
+ * `errors` and never aborts the remaining work.  Results are stored by model
+ * name and series index so output order is deterministic regardless of
+ * completion order.
+ */
+export async function runParallelOrchestration(
+  options: OrchestrationRunOptions,
+): Promise<OrchestrationRunResult> {
+  const { models, series, cache } = options;
+  validateModels(models);
+  validateSeries(series);
+  const concurrency = options.concurrency ?? 1;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new ConfigValidationError(
+      `concurrency must be a positive integer, got ${String(concurrency)}.`,
+    );
+  }
+  const modelNames = models.map((model) => model.name);
+  const seriesIds = series.map((item) => item.id);
+  const forecasts: Record<string, Array<GiftEvalForecast | undefined>> = {};
+  for (const name of modelNames) {
+    forecasts[name] = new Array<GiftEvalForecast | undefined>(series.length).fill(undefined);
+  }
+  const errors: OrchestrationRunError[] = [];
+
+  interface Job {
+    modelIndex: number;
+    seriesIndex: number;
+  }
+  const jobs: Job[] = [];
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+    for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
+      jobs.push({ modelIndex, seriesIndex });
+    }
+  }
+
+  let nextJob = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const jobIndex = nextJob;
+      nextJob += 1;
+      const job = jobs[jobIndex];
+      if (!job) return;
+      const model = models[job.modelIndex]!;
+      const item = series[job.seriesIndex]!;
+      const cacheKey = `${model.name}\u0000${item.id}`;
+      const cached = cache?.get(cacheKey);
+      if (cached) {
+        forecasts[model.name]![job.seriesIndex] = cached;
+        continue;
+      }
+      try {
+        const result = await model.forecast(item);
+        forecasts[model.name]![job.seriesIndex] = result;
+        cache?.set(cacheKey, result);
+      } catch (error) {
+        errors.push({ model: model.name, seriesId: item.id, message: errorMessage(error) });
+      }
+    }
+  };
+  const workerCount = Math.min(concurrency, Math.max(1, jobs.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  const summaries: ModelRunSummary[] = [];
+  for (const name of modelNames) {
+    const modelForecasts = forecasts[name]!;
+    const windowScores: GiftEvalWindowScores[] = [];
+    let forecastCount = 0;
+    let modelErrors = 0;
+    for (let index = 0; index < series.length; index++) {
+      const forecast = modelForecasts[index];
+      if (!forecast) {
+        modelErrors += 1;
+        continue;
+      }
+      forecastCount += 1;
+      try {
+        const score = scoreSeries(series[index]!, forecast);
+        if (score) windowScores.push(score);
+      } catch (error) {
+        modelErrors += 1;
+        errors.push({
+          model: name,
+          seriesId: series[index]!.id,
+          message: errorMessage(error),
+        });
+      }
+    }
+    summaries.push({
+      name,
+      forecasts: forecastCount,
+      errors: modelErrors,
+      metrics: windowScores.length > 0 ? summarizeGiftEval(windowScores) : null,
+    });
+  }
+
+  errors.sort((a, b) => a.model.localeCompare(b.model) || a.seriesId.localeCompare(b.seriesId));
+  return { modelNames, seriesIds, forecasts, errors, summaries };
+}
+
+/**
+ * Score an array of forecasts (aligned with `series`) using the GIFT-Eval
+ * definitions; returns `null` when no series has future observations.
+ */
+export function scoreOrchestrationForecasts(
+  series: readonly OrchestrationSeries[],
+  forecasts: readonly (GiftEvalForecast | undefined)[],
+): MetricSummary | null {
+  const scores: GiftEvalWindowScores[] = [];
+  for (let index = 0; index < series.length; index++) {
+    const forecast = forecasts[index];
+    const item = series[index]!;
+    if (!forecast) continue;
+    const score = scoreSeries(item, forecast);
+    if (score) scores.push(score);
+  }
+  return scores.length > 0 ? summarizeGiftEval(scores) : null;
+}
+
+/**
+ * Geometric-mean normalized MASE over groups for a forecast application,
+ * using the seasonal-naive baseline on the same series (null when no group
+ * has a finite ratio).  Mirrors the GIFT-Eval leaderboard statistic.
+ */
+export function normalizedMaseForForecasts(
+  series: readonly OrchestrationSeries[],
+  forecasts: readonly (GiftEvalForecast | undefined)[],
+): number | null {
+  const ratiosByGroup = new Map<string, { model: number[]; baseline: number[] }>();
+  for (let index = 0; index < series.length; index++) {
+    const item = series[index]!;
+    const forecast = forecasts[index];
+    if (!forecast || !item.future || item.future.length === 0) continue;
+    const group = item.group ?? 'default';
+    if (!ratiosByGroup.has(group)) ratiosByGroup.set(group, { model: [], baseline: [] });
+    const bucket = ratiosByGroup.get(group)!;
+    try {
+      const window: GiftEvalWindow = {
+        config: group,
+        itemId: item.id,
+        frequency: item.frequency,
+        history: item.history,
+        future: item.future,
+      };
+      bucket.model.push(scoreGiftEvalWindow(window, forecast).mase);
+      const baseline = giftEvalBaselineForecast(window, 'seasonal-naive');
+      bucket.baseline.push(scoreGiftEvalWindow(window, baseline).mase);
+    } catch {
+      // Malformed forecasts are excluded from the normalized ratio.
+    }
+  }
+  const ratios: number[] = [];
+  for (const bucket of ratiosByGroup.values()) {
+    const modelMase = safeFiniteMean(bucket.model);
+    const baselineMase = safeFiniteMean(bucket.baseline);
+    if (modelMase !== null && baselineMase !== null && baselineMase > 0 && modelMase >= 0) {
+      ratios.push(modelMase / baselineMase);
+    }
+  }
+  if (ratios.length === 0) return null;
+  // A perfect forecast has ratio 0, which dominates any geometric mean.
+  if (ratios.some((ratio) => ratio === 0)) return 0;
+  return geometricMean(ratios);
+}
+
+function safeFiniteMean(values: readonly number[]): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const value of values) {
+    if (Number.isFinite(value)) {
+      sum += value;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : null;
+}
+
+// ---------------------------------------------------------------------------
+// Advisor evidence
+// ---------------------------------------------------------------------------
+
+/** Metric used to compare models during recommendation. */
+export type AdvisorMetric = 'wql' | 'mase' | 'mae';
+
+/** Condensed evidence for one series group (e.g. one dataset configuration). */
+export interface AdvisorGroupEvidence {
+  readonly id: string;
+  readonly seriesCount: number;
+  /** Mean series profile across the group (history-derived, no labels). */
+  readonly profile: SeriesProfile;
+  /** Per-model metric summary on the group (models with scores only). */
+  readonly metrics: Readonly<Record<string, MetricSummary>>;
+}
+
+/** Complete aggregate evidence handed to the advisor. */
+export interface AdvisorInput {
+  readonly metric: AdvisorMetric;
+  readonly modelNames: readonly string[];
+  readonly overall: Readonly<Record<string, MetricSummary>>;
+  readonly groups: readonly AdvisorGroupEvidence[];
+}
+
+function metricValue(summary: MetricSummary, metric: AdvisorMetric): number {
+  return summary[metric];
+}
+
+function averageProfile(
+  items: readonly OrchestrationSeries[],
+  profiles: readonly SeriesProfile[],
+): SeriesProfile {
+  const first = items[0]!;
+  const firstProfile = profiles[0]!;
+  const count = profiles.length;
+  let missingFraction = 0;
+  let trendR2 = 0;
+  let trendScore = 0;
+  let volatility = 0;
+  let seasonalAutocorrelation = 0;
+  let historyLength = 0;
+  for (const profile of profiles) {
+    missingFraction += profile.missingFraction;
+    trendR2 += profile.trendR2;
+    trendScore += profile.trendScore;
+    volatility += profile.volatility;
+    seasonalAutocorrelation += profile.seasonalAutocorrelation;
+    historyLength += profile.historyLength;
+  }
+  return {
+    historyLength: historyLength / count,
+    horizon: first.horizon,
+    frequency: first.frequency,
+    missingFraction: missingFraction / count,
+    seasonalityPeriod: firstProfile.seasonalityPeriod,
+    trendR2: trendR2 / count,
+    trendScore: trendScore / count,
+    volatility: volatility / count,
+    seasonalAutocorrelation: seasonalAutocorrelation / count,
+  };
+}
+
+/**
+ * Condense a completed orchestration run into advisor evidence: one group
+ * entry per `series.group` with the mean profile and per-model metrics, plus
+ * overall per-model metrics.  Only aggregate numbers are produced; raw
+ * futures are never part of the evidence.
+ */
+export function buildAdvisorInput(
+  run: OrchestrationRunResult,
+  series: readonly OrchestrationSeries[],
+  metric: AdvisorMetric = 'wql',
+): AdvisorInput {
+  if (!Array.isArray(series) || series.length !== run.seriesIds.length) {
+    throw new ConfigValidationError(
+      'series must align with the orchestration run (same length and order).',
+    );
+  }
+  const overall: Record<string, MetricSummary> = {};
+  for (const summary of run.summaries) {
+    if (summary.metrics) overall[summary.name] = summary.metrics;
+  }
+  const groupOrder: string[] = [];
+  const itemsByGroup = new Map<string, Array<{ index: number; item: OrchestrationSeries }>>();
+  for (let index = 0; index < series.length; index++) {
+    const item = series[index]!;
+    const group = item.group ?? 'default';
+    if (!itemsByGroup.has(group)) {
+      itemsByGroup.set(group, []);
+      groupOrder.push(group);
+    }
+    itemsByGroup.get(group)!.push({ index, item });
+  }
+  const groups: AdvisorGroupEvidence[] = [];
+  for (const group of groupOrder) {
+    const entries = itemsByGroup.get(group)!;
+    const profiles = entries.map(({ item }) =>
+      profileSeries(item.history, item.frequency, item.horizon),
+    );
+    const metrics: Record<string, MetricSummary> = {};
+    for (const name of run.modelNames) {
+      const scores: GiftEvalWindowScores[] = [];
+      for (const { index, item } of entries) {
+        const forecast = run.forecasts[name]?.[index];
+        if (!forecast) continue;
+        try {
+          const score = scoreSeries(item, forecast);
+          if (score) scores.push(score);
+        } catch {
+          // Invalid forecasts do not contribute to the group summary.
+        }
+      }
+      if (scores.length > 0) metrics[name] = summarizeGiftEval(scores);
+    }
+    groups.push({
+      id: group,
+      seriesCount: entries.length,
+      profile: averageProfile(
+        entries.map(({ item }) => item),
+        profiles,
+      ),
+      metrics,
+    });
+  }
+  return { metric, modelNames: [...run.modelNames], overall, groups };
+}
+
+// ---------------------------------------------------------------------------
+// Recommendation plan
+// ---------------------------------------------------------------------------
+
+/** One recommendation decision (per group or global when `groupId` is null). */
+export interface AdvisorDecision {
+  readonly groupId: string | null;
+  readonly mode: 'default' | 'select' | 'ensemble';
+  readonly model?: string;
+  readonly weights?: Readonly<Record<string, number>>;
+  readonly confidence: number;
+  readonly rationale: string;
+}
+
+/** A validated recommendation plan produced by the LLM or the heuristic. */
+export interface AdvisorPlan {
+  readonly source: 'llm' | 'heuristic';
+  readonly metric: AdvisorMetric;
+  readonly defaultModel: string;
+  readonly decisions: readonly AdvisorDecision[];
+  readonly rationale: string;
+  /** LLM model identifier when `source === 'llm'`. */
+  readonly model?: string;
+}
+
+function finiteBestModel(
+  metrics: Readonly<Record<string, MetricSummary>>,
+  modelNames: readonly string[],
+  metric: AdvisorMetric,
+): { model: string; value: number; runnerUp: number | null } | null {
+  let best: { model: string; value: number } | null = null;
+  let second: number | null = null;
+  for (const name of new Set(modelNames)) {
+    const summary = metrics[name];
+    if (!summary) continue;
+    const value = metricValue(summary, metric);
+    if (!Number.isFinite(value)) continue;
+    if (!best || value < best.value) {
+      if (best) second = best.value;
+      best = { model: name, value };
+    } else if (second === null || value < second) {
+      second = value;
+    }
+  }
+  if (!best) return null;
+  return { ...best, runnerUp: second };
+}
+
+/**
+ * Deterministic offline recommendation: for every group pick the model with
+ * the lowest average loss under `metric`; the confidence is the relative
+ * margin to the runner-up (1 when only one model scored).
+ */
+export function heuristicAdvisorPlan(
+  input: AdvisorInput,
+  metric: AdvisorMetric = input.metric,
+): AdvisorPlan {
+  if (!Array.isArray(input.modelNames) || input.modelNames.length === 0) {
+    throw new ConfigValidationError('Advisor input requires at least one model name.');
+  }
+  const overallBest = finiteBestModel(input.overall, input.modelNames, metric);
+  const defaultModel = overallBest ? overallBest.model : input.modelNames[0]!;
+  const decisions: AdvisorDecision[] = [];
+  for (const group of input.groups) {
+    const best = finiteBestModel(group.metrics, input.modelNames, metric);
+    if (!best) continue;
+    const confidence =
+      best.runnerUp !== null && best.runnerUp > 0
+        ? Math.max(0, Math.min(1, (best.runnerUp - best.value) / best.runnerUp))
+        : 1;
+    decisions.push({
+      groupId: group.id,
+      mode: 'select',
+      model: best.model,
+      confidence,
+      rationale:
+        `lowest ${metric} on ${group.id}: ${best.model} ${best.value.toFixed(6)}` +
+        (best.runnerUp !== null ? ` vs runner-up ${best.runnerUp.toFixed(6)}` : ''),
+    });
+  }
+  return {
+    source: 'heuristic',
+    metric,
+    defaultModel,
+    decisions,
+    rationale:
+      `heuristic selection by ${metric}: default ${defaultModel}, ` +
+      `${decisions.length}/${input.groups.length} groups with finite metrics`,
+  };
+}
+
+/**
+ * Resolve the decision that applies to a group: an explicit group decision,
+ * otherwise a global decision (`groupId === null`), otherwise `null`.
+ */
+export function resolveAdvisorDecision(
+  plan: AdvisorPlan,
+  groupId: string | null,
+): AdvisorDecision | null {
+  if (groupId !== null) {
+    const specific = plan.decisions.find((decision) => decision.groupId === groupId);
+    if (specific) return specific;
+  }
+  return plan.decisions.find((decision) => decision.groupId === null) ?? null;
+}
+
+/** Error raised while applying a plan to one series. */
+export interface AdvisorApplicationError {
+  readonly seriesId: string;
+  readonly message: string;
+}
+
+/** Recorded choice for one series. */
+export interface AdvisorApplicationChoice {
+  readonly seriesId: string;
+  readonly groupId: string;
+  readonly decisionGroupId: string | null;
+  readonly mode: 'default' | 'select' | 'ensemble';
+  readonly model?: string;
+  readonly weights?: Readonly<Record<string, number>>;
+  readonly confidence: number;
+  readonly rationale: string;
+}
+
+/** Result of applying an advisor plan to a run. */
+export interface AdvisorApplication {
+  readonly forecasts: ReadonlyArray<GiftEvalForecast | undefined>;
+  readonly choices: readonly AdvisorApplicationChoice[];
+  readonly errors: readonly AdvisorApplicationError[];
+}
+
+/** Options for {@link applyAdvisorPlan}. */
+export interface ApplyAdvisorOptions {
+  readonly plan: AdvisorPlan;
+  readonly forecastsByModel: Readonly<Record<string, ReadonlyArray<GiftEvalForecast | undefined>>>;
+  readonly series: readonly OrchestrationSeries[];
+}
+
+function normalizeWeightsForApply(
+  weights: Readonly<Record<string, number>>,
+): Array<[string, number]> {
+  const entries: Array<[string, number]> = [];
+  let sum = 0;
+  for (const [name, weight] of Object.entries(weights)) {
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new ConfigValidationError(`Advisor weight for "${name}" must be finite and >= 0.`);
+    }
+    if (weight > 0) {
+      entries.push([name, weight]);
+      sum += weight;
+    }
+  }
+  if (entries.length === 0 || !(sum > 0)) {
+    throw new ConfigValidationError('Advisor ensemble weights must include a positive weight.');
+  }
+  return entries.map(([name, weight]) => [name, weight / sum]);
+}
+
+/**
+ * Apply an advisor plan to per-model forecasts, producing one recommended
+ * forecast per series.  Missing member forecasts or malformed weights are
+ * recorded in `errors` and the affected series stays `undefined`.
+ */
+export function applyAdvisorPlan(options: ApplyAdvisorOptions): AdvisorApplication {
+  const { plan, forecastsByModel, series } = options;
+  const forecasts = new Array<GiftEvalForecast | undefined>(series.length).fill(undefined);
+  const choices: AdvisorApplicationChoice[] = [];
+  const errors: AdvisorApplicationError[] = [];
+  for (let index = 0; index < series.length; index++) {
+    const item = series[index]!;
+    const groupId = item.group ?? 'default';
+    const decision = resolveAdvisorDecision(plan, groupId);
+    const mode = decision?.mode ?? 'default';
+    const decisionGroupId = decision?.groupId ?? null;
+    const confidence = decision?.confidence ?? 1;
+    const rationale = decision?.rationale ?? 'default model (no group or global decision)';
+    let chosenModel: string | undefined;
+    let chosenWeights: Record<string, number> | undefined;
+    try {
+      let forecast: GiftEvalForecast | undefined;
+      if (mode === 'ensemble') {
+        if (!decision?.weights) {
+          throw new ConfigValidationError('Ensemble decision must include weights.');
+        }
+        const entries = normalizeWeightsForApply(decision.weights);
+        chosenWeights = Object.fromEntries(entries);
+        const components: GiftEvalForecast[] = [];
+        const weights: number[] = [];
+        for (const [name, weight] of entries) {
+          const memberForecast = forecastsByModel[name]?.[index];
+          if (!memberForecast) {
+            throw new ConfigValidationError(
+              `Missing forecast for ensemble member "${name}" on series "${item.id}".`,
+            );
+          }
+          components.push(memberForecast);
+          weights.push(weight);
+        }
+        forecast =
+          components.length === 1
+            ? components[0]!
+            : (combineQuantileForecasts(
+                components as readonly EnsembleForecastLike[],
+                weights,
+              ) as GiftEvalForecast);
+      } else {
+        chosenModel = mode === 'select' && decision?.model ? decision.model : plan.defaultModel;
+        forecast = forecastsByModel[chosenModel]?.[index];
+        if (!forecast) {
+          throw new ConfigValidationError(
+            `Missing forecast for model "${chosenModel}" on series "${item.id}".`,
+          );
+        }
+      }
+      forecasts[index] = forecast;
+      choices.push({
+        seriesId: item.id,
+        groupId,
+        decisionGroupId,
+        mode,
+        ...(chosenModel !== undefined ? { model: chosenModel } : {}),
+        ...(chosenWeights !== undefined ? { weights: chosenWeights } : {}),
+        confidence,
+        rationale,
+      });
+    } catch (error) {
+      errors.push({ seriesId: item.id, message: errorMessage(error) });
+    }
+  }
+  return { forecasts, choices, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Provider-agnostic LLM advisor
+// ---------------------------------------------------------------------------
+
+/** One chat message sent to an LLM advisor client. */
+export interface AdvisorChatMessage {
+  readonly role: 'system' | 'user' | 'assistant';
+  readonly content: string;
+}
+
+/** Minimal chat client contract (provider agnostic). */
+export interface AdvisorLlmClient {
+  /** Optional model identifier reported in the plan. */
+  readonly model?: string;
+  /** Return the assistant message content for the given conversation. */
+  complete(
+    messages: readonly AdvisorChatMessage[],
+    options?: { timeoutMs?: number },
+  ): Promise<string>;
+}
+
+/** Minimal fetch contract so tests and hosts can inject any HTTP stack. */
+export type FetchLike = (
+  url: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+) => Promise<{
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}>;
+
+/** Options for {@link createOpenAiCompatibleAdvisorClient}. */
+export interface OpenAiCompatibleClientOptions {
+  /** API base URL (default: `TIMESFM_LLM_BASE_URL`), e.g. `https://host/v1`. */
+  readonly baseUrl?: string;
+  /** API key (default: `TIMESFM_LLM_API_KEY`); never logged or serialized. */
+  readonly apiKey?: string;
+  /** Model name (default: `TIMESFM_LLM_MODEL`). */
+  readonly model?: string;
+  /** Request timeout in milliseconds (default 30000). */
+  readonly timeoutMs?: number;
+  /** Sampling temperature (default 0 for deterministic planning). */
+  readonly temperature?: number;
+  /** Optional max completion tokens forwarded to the provider. */
+  readonly maxTokens?: number;
+  /** Extra HTTP headers merged into the request. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Fetch implementation (default `globalThis.fetch`). */
+  readonly fetchFn?: FetchLike;
+}
+
+function readEnv(name: string): string | undefined {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return proc?.env?.[name];
+}
+
+/**
+ * Create an OpenAI-compatible chat-completions client.
+ *
+ * The request targets `${baseUrl}/chat/completions` with
+ * `response_format: { type: 'json_object' }`.  The API key is only attached as
+ * an `Authorization` header and never appears in error messages.
+ *
+ * @throws {LlmAdvisorError} when the base URL, model or fetch implementation
+ *         cannot be resolved.
+ */
+export function createOpenAiCompatibleAdvisorClient(
+  options: OpenAiCompatibleClientOptions = {},
+): AdvisorLlmClient {
+  const baseUrl = (options.baseUrl ?? readEnv('TIMESFM_LLM_BASE_URL') ?? '').trim();
+  if (baseUrl.length === 0) {
+    throw new LlmAdvisorError(
+      'LLM advisor base URL is required: pass baseUrl or set TIMESFM_LLM_BASE_URL.',
+    );
+  }
+  const model = (options.model ?? readEnv('TIMESFM_LLM_MODEL') ?? '').trim();
+  if (model.length === 0) {
+    throw new LlmAdvisorError(
+      'LLM advisor model is required: pass model or set TIMESFM_LLM_MODEL.',
+    );
+  }
+  const apiKey = options.apiKey ?? readEnv('TIMESFM_LLM_API_KEY');
+  const fetchFn: FetchLike | undefined =
+    options.fetchFn ?? (globalThis.fetch as unknown as FetchLike | undefined);
+  if (typeof fetchFn !== 'function') {
+    throw new LlmAdvisorError('No fetch implementation available for the LLM advisor client.');
+  }
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new LlmAdvisorError(`timeoutMs must be a positive number, got ${String(timeoutMs)}.`);
+  }
+  const temperature = options.temperature ?? 0;
+  if (!Number.isFinite(temperature)) {
+    throw new LlmAdvisorError(`temperature must be finite, got ${String(temperature)}.`);
+  }
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const extraHeaders: Record<string, string> = { ...(options.headers ?? {}) };
+
+  return {
+    model,
+    async complete(messages, callOptions) {
+      const effectiveTimeout = callOptions?.timeoutMs ?? timeoutMs;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        ...extraHeaders,
+      };
+      if (apiKey && apiKey.length > 0) headers.authorization = `Bearer ${apiKey}`;
+      const body: Record<string, unknown> = {
+        model,
+        messages: messages.map((message) => ({ role: message.role, content: message.content })),
+        temperature,
+        stream: false,
+        response_format: { type: 'json_object' },
+      };
+      if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
+      try {
+        const response = await fetchFn(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        const text = await response.text();
+        if (!response.ok) {
+          throw new LlmAdvisorError(
+            `LLM request failed with HTTP ${response.status}.`,
+            response.status,
+          );
+        }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          throw new LlmAdvisorError('LLM response body is not valid JSON.');
+        }
+        const content = extractChatContent(payload);
+        if (content === null) {
+          throw new LlmAdvisorError('LLM response did not contain choices[0].message.content.');
+        }
+        return content;
+      } catch (error) {
+        if (error instanceof LlmAdvisorError) throw error;
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new LlmAdvisorError(`LLM request timed out after ${effectiveTimeout} ms.`);
+        }
+        throw new LlmAdvisorError(`LLM request failed: ${errorMessage(error)}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+
+function extractChatContent(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const choices = (payload as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return null;
+  const first = choices[0] as { message?: { content?: unknown } } | undefined;
+  const content = first?.message?.content;
+  return typeof content === 'string' ? content : null;
+}
+
+function sanitizeForPrompt(value: unknown): unknown {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Number(value.toFixed(6)) : null;
+  }
+  if (Array.isArray(value)) return value.map(sanitizeForPrompt);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = sanitizeForPrompt(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+const ADVISOR_SYSTEM_PROMPT = [
+  'You are a time-series forecasting model router.',
+  'You receive aggregate per-group validation metrics for several forecasting models',
+  'and a few label-free descriptive statistics of each series group.',
+  'Choose, for every group, the model expected to minimize the requested metric, or an',
+  'ensemble with non-negative weights summing to 1 over the listed models.',
+  'Never invent model names. Respond with a single JSON object and nothing else:',
+  '{"decisions":[{"groupId":"<group id>","mode":"select"|"ensemble"|"default",',
+  '"model":"<model name>","weights":{"<model>":<number>},"confidence":<0..1>,',
+  '"rationale":"<short reason>"}],"defaultModel":"<model name>","rationale":"<short summary>"}',
+  'Omit "weights" for select/default decisions and "model" for ensemble decisions.',
+].join('\n');
+
+/**
+ * Build the chat messages for an advisor request.  The user message is a
+ * compact JSON document containing only aggregate metrics and profiles (no
+ * raw observation arrays).
+ */
+export function buildAdvisorPrompt(
+  input: AdvisorInput,
+  metric: AdvisorMetric = input.metric,
+): readonly AdvisorChatMessage[] {
+  const payload = sanitizeForPrompt({
+    task: 'select-or-ensemble-forecast-models',
+    metric,
+    models: [...input.modelNames],
+    overall: input.overall,
+    groups: input.groups.map((group) => ({
+      id: group.id,
+      seriesCount: group.seriesCount,
+      profile: group.profile,
+      metrics: group.metrics,
+    })),
+  });
+  return [
+    { role: 'system', content: ADVISOR_SYSTEM_PROMPT },
+    { role: 'user', content: JSON.stringify(payload) },
+  ];
+}
+
+/** Context used to validate an advisor response. */
+export interface AdvisorParseContext {
+  readonly modelNames: readonly string[];
+  readonly groupIds: readonly string[];
+  readonly metric: AdvisorMetric;
+  readonly defaultModel: string;
+  /** Maximum stored rationale length (default 500). */
+  readonly maxRationaleLength?: number;
+}
+
+function parseMode(value: unknown): 'default' | 'select' | 'ensemble' {
+  if (value === 'default' || value === 'select' || value === 'ensemble') return value;
+  throw new LlmAdvisorError(
+    `Advisor decision mode must be "select", "ensemble" or "default", got ${JSON.stringify(value)}.`,
+  );
+}
+
+function parseWeights(value: unknown, context: AdvisorParseContext): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new LlmAdvisorError(
+      'Ensemble decision weights must be an object mapping model to weight.',
+    );
+  }
+  const out: Record<string, number> = {};
+  let sum = 0;
+  for (const [name, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!context.modelNames.includes(name)) {
+      throw new LlmAdvisorError(`Advisor weights reference unknown model "${name}".`);
+    }
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+      throw new LlmAdvisorError(`Advisor weight for "${name}" must be a finite number >= 0.`);
+    }
+    if (raw > 0) {
+      out[name] = raw;
+      sum += raw;
+    }
+  }
+  if (!(sum > 0)) {
+    throw new LlmAdvisorError('Advisor ensemble weights must sum to a positive value.');
+  }
+  for (const name of Object.keys(out)) out[name] = out[name]! / sum;
+  return out;
+}
+
+/**
+ * Parse and strictly validate an LLM advisor response.
+ *
+ * @throws {LlmAdvisorError} when the payload is malformed, references unknown
+ *         models or groups, has duplicate group decisions or invalid weights.
+ */
+export function parseAdvisorPlan(
+  content: string,
+  context: AdvisorParseContext,
+  model?: string,
+): AdvisorPlan {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(content);
+  } catch {
+    throw new LlmAdvisorError('Advisor response is not valid JSON.');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new LlmAdvisorError('Advisor response must be a JSON object.');
+  }
+  const record = raw as Record<string, unknown>;
+  const maxRationale = context.maxRationaleLength ?? 500;
+  const clampRationale = (value: unknown): string => {
+    if (typeof value !== 'string') return '';
+    return value.length > maxRationale ? value.slice(0, maxRationale) : value;
+  };
+  const decisionsRaw = record.decisions;
+  if (decisionsRaw !== undefined && !Array.isArray(decisionsRaw)) {
+    throw new LlmAdvisorError('Advisor response "decisions" must be an array.');
+  }
+  const decisions: AdvisorDecision[] = [];
+  const seenGroups = new Set<string | null>();
+  for (const entry of (decisionsRaw as unknown[] | undefined) ?? []) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new LlmAdvisorError('Each advisor decision must be an object.');
+    }
+    const item = entry as Record<string, unknown>;
+    let groupId: string | null;
+    if (item.groupId === null || item.groupId === undefined) {
+      groupId = null;
+    } else if (typeof item.groupId === 'string') {
+      if (!context.groupIds.includes(item.groupId)) {
+        throw new LlmAdvisorError(`Advisor decision references unknown group "${item.groupId}".`);
+      }
+      groupId = item.groupId;
+    } else {
+      throw new LlmAdvisorError('Advisor decision groupId must be a string or null.');
+    }
+    if (seenGroups.has(groupId)) {
+      throw new LlmAdvisorError(
+        `Duplicate advisor decision for group ${groupId === null ? 'null' : `"${groupId}"`}.`,
+      );
+    }
+    seenGroups.add(groupId);
+    const mode = parseMode(item.mode);
+    let modelName: string | undefined;
+    let weights: Record<string, number> | undefined;
+    if (mode === 'select') {
+      if (typeof item.model !== 'string' || !context.modelNames.includes(item.model)) {
+        throw new LlmAdvisorError(
+          `Select decision must reference a known model, got ${JSON.stringify(item.model)}.`,
+        );
+      }
+      modelName = item.model;
+    } else if (mode === 'ensemble') {
+      weights = parseWeights(item.weights, context);
+    }
+    let confidence = 0.5;
+    if (item.confidence !== undefined) {
+      if (typeof item.confidence !== 'number' || !Number.isFinite(item.confidence)) {
+        throw new LlmAdvisorError('Advisor decision confidence must be a finite number.');
+      }
+      confidence = Math.max(0, Math.min(1, item.confidence));
+    }
+    decisions.push({
+      groupId,
+      mode,
+      ...(modelName !== undefined ? { model: modelName } : {}),
+      ...(weights !== undefined ? { weights } : {}),
+      confidence,
+      rationale: clampRationale(item.rationale),
+    });
+  }
+  let defaultModel = context.defaultModel;
+  if (record.defaultModel !== undefined) {
+    if (
+      typeof record.defaultModel !== 'string' ||
+      !context.modelNames.includes(record.defaultModel)
+    ) {
+      throw new LlmAdvisorError(
+        `Advisor defaultModel must be one of the candidate models, got ${JSON.stringify(record.defaultModel)}.`,
+      );
+    }
+    defaultModel = record.defaultModel;
+  }
+  return {
+    source: 'llm',
+    metric: context.metric,
+    defaultModel,
+    decisions,
+    rationale: clampRationale(record.rationale),
+    ...(model !== undefined ? { model } : {}),
+  };
+}
+
+/** Options for {@link LlmForecastAdvisor}. */
+export interface LlmForecastAdvisorOptions {
+  /** Metric used when the input does not specify one (default: input metric). */
+  readonly metric?: AdvisorMetric;
+  /** Per-call timeout override forwarded to the client. */
+  readonly timeoutMs?: number;
+  /** Fall back to the deterministic heuristic on any LLM failure (default true). */
+  readonly allowFallback?: boolean;
+  /** Maximum rationale length stored in the plan (default 500). */
+  readonly maxRationaleLength?: number;
+}
+
+function defaultModelFor(input: AdvisorInput, metric: AdvisorMetric): string {
+  const best = finiteBestModel(input.overall, input.modelNames, metric);
+  return best ? best.model : input.modelNames[0]!;
+}
+
+/**
+ * Optional LLM-backed advisor: asks the model for per-group routing or
+ * ensemble decisions, validates the response strictly and optionally falls
+ * back to {@link heuristicAdvisorPlan} when the LLM is unavailable or returns
+ * an invalid plan.
+ */
+export class LlmForecastAdvisor {
+  private readonly client: AdvisorLlmClient;
+  private readonly options: LlmForecastAdvisorOptions;
+
+  constructor(client: AdvisorLlmClient, options: LlmForecastAdvisorOptions = {}) {
+    if (!client || typeof client.complete !== 'function') {
+      throw new ConfigValidationError('LlmForecastAdvisor requires a client with complete().');
+    }
+    this.client = client;
+    this.options = options;
+  }
+
+  /** Metric this advisor evaluates recommendations with. */
+  get metric(): AdvisorMetric {
+    return this.options.metric ?? 'wql';
+  }
+
+  /**
+   * Request a recommendation plan for the given evidence.
+   *
+   * @throws {LlmAdvisorError} when the LLM fails or returns an invalid plan and
+   *         `allowFallback === false`.
+   */
+  async recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan> {
+    const metric = metricOverride ?? this.options.metric ?? input.metric;
+    const fallback = (reason: string): AdvisorPlan => {
+      const plan = heuristicAdvisorPlan(input, metric);
+      return {
+        ...plan,
+        source: 'heuristic',
+        rationale: `${plan.rationale} (LLM unavailable: ${reason})`,
+      };
+    };
+    try {
+      const messages = buildAdvisorPrompt(input, metric);
+      const content =
+        this.options.timeoutMs !== undefined
+          ? await this.client.complete(messages, { timeoutMs: this.options.timeoutMs })
+          : await this.client.complete(messages);
+      const context: AdvisorParseContext = {
+        modelNames: input.modelNames,
+        groupIds: input.groups.map((group) => group.id),
+        metric,
+        defaultModel: defaultModelFor(input, metric),
+        ...(this.options.maxRationaleLength !== undefined
+          ? { maxRationaleLength: this.options.maxRationaleLength }
+          : {}),
+      };
+      return parseAdvisorPlan(content, context, this.client.model);
+    } catch (error) {
+      if (this.options.allowFallback === false) {
+        if (error instanceof LlmAdvisorError) throw error;
+        throw new LlmAdvisorError(`LLM advisor failed: ${errorMessage(error)}`);
+      }
+      return fallback(errorMessage(error));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// End-to-end pipeline
+// ---------------------------------------------------------------------------
+
+/** Options for {@link orchestrateForecasts}. */
+export interface OrchestrationPipelineOptions extends OrchestrationRunOptions {
+  /** Metric used to evaluate recommendations (default `wql`). */
+  readonly metric?: AdvisorMetric;
+  /** Optional LLM advisor; when omitted the deterministic heuristic is used. */
+  readonly advisor?: LlmForecastAdvisor;
+}
+
+/** Full orchestration outcome (run, evidence, plan and recommended forecasts). */
+export interface OrchestrationOutcome {
+  readonly run: OrchestrationRunResult;
+  readonly input: AdvisorInput;
+  readonly plan: AdvisorPlan;
+  readonly application: AdvisorApplication;
+  readonly recommendedMetrics: MetricSummary | null;
+  readonly recommendedNormalizedMase: number | null;
+}
+
+/**
+ * Run all models in parallel, build the evidence, obtain a recommendation
+ * (LLM when an advisor is supplied, deterministic heuristic otherwise) and
+ * apply it to produce recommended forecasts plus their scores.
+ */
+export async function orchestrateForecasts(
+  options: OrchestrationPipelineOptions,
+): Promise<OrchestrationOutcome> {
+  const metric = options.metric ?? options.advisor?.metric ?? 'wql';
+  const run = await runParallelOrchestration(options);
+  const input = buildAdvisorInput(run, options.series, metric);
+  const plan = options.advisor
+    ? await options.advisor.recommend(input, options.metric)
+    : heuristicAdvisorPlan(input, metric);
+  const application = applyAdvisorPlan({
+    plan,
+    forecastsByModel: run.forecasts,
+    series: options.series,
+  });
+  return {
+    run,
+    input,
+    plan,
+    application,
+    recommendedMetrics: scoreOrchestrationForecasts(options.series, application.forecasts),
+    recommendedNormalizedMase: normalizedMaseForForecasts(options.series, application.forecasts),
+  };
+}

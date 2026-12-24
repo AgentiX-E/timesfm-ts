@@ -845,6 +845,54 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 - Planning helpers in the same module encode the measured ablations: `profileSeries(history, frequency, horizon)`, `recommendForecastPlan(profile, capabilities, options)`, `memoryAwareBatchSize(contextLength, maxBatchSize, patchBudget, patchSize)` and `isDailyOrCoarserFrequency(freq)`; see `packages/timesfm-core/README.md`.
 - On the 940-window GIFT-Eval subset with Chronos-3's official `predict_df` pipeline (including trend differencing for daily or coarser data and cross-learning group attention) and the official per-config WQL / macro-over-config aggregation, Chronos-3 Tiny reaches MAE **146.70**, WQL **0.1798** and normalized MASE **0.6520** versus 0.1913 / 0.6765 (TimesFM 2.5) and 0.1799 / 0.6621 (Chronos-2); independent Tiny scores 151.26 / 0.1825 / 0.6603. Larger Apache-2.0 checkpoints improve the independent protocol to WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (Mini) and 0.1747 / 0.6422 / 151.51 (Small, MASE 3.051); with cross-learning Mini reaches 0.1756 / 0.6398 / 145.13 and Small **0.1725** / **0.6153** / **142.70** (MASE 2.933), the best CPU result, while Base (batch 16) reaches 0.1756 / 0.6492 / 164.80. Small with its native 32768 context reaches normMASE **0.6407** / MAE 149.38 independent and 0.6164 / 142.07 with cross-learning (2048 cross-learning remains canonical). Equal-weight blending of TimesFM 2.5 + Chronos-2 reaches WQL 0.1822 / normMASE 0.6580; Chronos-2 + Chronos-3 Tiny (cross) reaches normMASE **0.6484** (WQL 0.1776); Small + Mini (independent) reaches 0.6413 / WQL 0.1758; TimesFM 2.5 + Chronos-3 Mini gives the best independent macro MAE **147.42**. Chronos-3 Large (1.1B, float16 export + int8 CPU conversion) reaches normMASE **0.6237** / WQL 0.1749 / MAE 145.89 with 8-row cross-learning batches (Small with the same 8-row batches scores 0.6197); third-party TiRex-2 (Apache-2.0 ONNX) reaches 0.6672 raw and 0.6623 with its official post-processor, behind both Tiny and Small cross-learning. Causal Hedge (WQL 0.1737), per-config weight oracles (0.1705–0.1721) and leave-one-config-out feature gating (0.1746) do not beat Small cross-learning. Full sweeps, trend/cross-learning/native-context ablations, size scaling, quantization and paired bootstrap intervals are in `docs/benchmark/GIFT-EVAL.md` and `docs/benchmark/gift-eval-head-to-head.md`.
 
+### 3.13 Multi-Model Orchestration and Offline Adaptive Recommendation
+
+`@agentix-e/timesfm-core` (and the node/web/browser entries) exports an
+orchestration layer that runs several named backends over the same series,
+builds group-level evidence, chooses a routing or ensemble plan (deterministic
+heuristic or optional LLM) and applies it to produce one recommended forecast
+per series. Full design and security notes: `docs/ORCHESTRATION.md`.
+
+```typescript
+import {
+  orchestrateForecasts,
+  createOpenAiCompatibleAdvisorClient,
+  LlmForecastAdvisor,
+  type OrchestrationModel,
+  type OrchestrationSeries,
+} from '@agentix-e/timesfm-core';
+
+const models: OrchestrationModel[] = [
+  { name: 'timesfm-2.5', forecast: (s) => runTimesfm(s) },
+  { name: 'chronos-2', forecast: (s) => runChronos2(s) },
+  { name: 'chronos-3-small', forecast: (s) => runChronos3(s) },
+];
+const series: OrchestrationSeries[] = [
+  { id: 's1', group: 'retail_daily', frequency: 'D', history, horizon: 28, future },
+];
+
+// Offline heuristic policy (no network, deterministic)
+const outcome = await orchestrateForecasts({ models, series, concurrency: 2, metric: 'wql' });
+console.log(outcome.plan, outcome.recommendedMetrics, outcome.recommendedNormalizedMase);
+
+// Optional OpenAI-compatible LLM advisor (DeepSeek / Zhipu / local server)
+const advisor = new LlmForecastAdvisor(
+  createOpenAiCompatibleAdvisorClient({
+    baseUrl: process.env.TIMESFM_LLM_BASE_URL, // e.g. https://api.deepseek.com/v1
+    model: process.env.TIMESFM_LLM_MODEL, // e.g. deepseek-chat
+    // apiKey defaults to TIMESFM_LLM_API_KEY; never logged or serialized
+  }),
+  { metric: 'wql', allowFallback: true },
+);
+const advised = await orchestrateForecasts({ models, series, advisor });
+```
+
+- `runParallelOrchestration` runs all `(model, series)` jobs with a bounded worker pool, isolates failures per job, memoizes forecasts in a caller-supplied cache and reports per-model GIFT-Eval summaries.
+- `buildAdvisorInput` exposes aggregate per-group metrics and `SeriesProfile` statistics only; raw observations are never included in prompts.
+- `heuristicAdvisorPlan` selects the lowest-loss model per group with a runner-up-margin confidence; `applyAdvisorPlan` also supports weighted ensembles (`weights` normalized and blended with `combineQuantileForecasts`).
+- `LlmForecastAdvisor` validates responses strictly (`parseAdvisorPlan` rejects unknown groups/models, duplicate decisions, invalid modes and weights) and falls back to the heuristic when the endpoint fails unless `allowFallback: false`; failures raise `LlmAdvisorError` (`ERR_LLM_ADVISOR`).
+- Plans contain only group ids, model names and weights, so a plan built from a labeled rolling-origin backtest can be saved and applied later to new unlabeled series in the same group; groups without a decision use `plan.defaultModel`.
+
 ---
 
 ## 4. CLI Tools

@@ -1,0 +1,293 @@
+# Multi-Model Orchestration and Offline Adaptive Recommendation
+
+`@agentix-e/timesfm-core` ships an orchestration layer that runs several
+forecasting backends over the same series in one call, condenses the result
+into label-free evidence, optionally asks an LLM for per-group routing or
+ensemble decisions, and applies the resulting plan to produce a single
+recommended forecast per series. Everything works offline: the LLM advisor is
+optional and always has a deterministic heuristic fallback.
+
+The module lives in `packages/timesfm-core/src/orchestration.ts` and is
+re-exported from `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`,
+`@agentix-e/timesfm-web` and the `./browser` entry. It has no Node-only
+dependencies (the HTTP client takes an injectable `fetchFn`).
+
+## Why an orchestration layer
+
+No single public checkpoint dominates every GIFT-Eval configuration or domain:
+across the 97-configuration leaderboard the strongest overall systems are
+agentic or routed (`Acto-Agent-1`, `TSRouter`, `TIMEHEDGE`, `TSOrchestra`),
+while fixed-model checkpoints trade places by domain and frequency. The
+orchestration layer makes that routing explicit, reproducible and testable:
+
+- **Same-data parallelism** — every enabled model forecasts every series with a
+  bounded worker pool; failures are isolated per `(model, series)` job.
+- **Deterministic offline policy** — `heuristicAdvisorPlan` selects the
+  lowest-loss model per group under a chosen metric (`wql`, `mase`, `mae`) with
+  a margin-derived confidence.
+- **Optional LLM guidance** — `LlmForecastAdvisor` wraps any
+  OpenAI-compatible chat-completions endpoint (DeepSeek, a local server, etc.)
+  behind a provider-agnostic `AdvisorLlmClient` interface.
+- **Ensemble decisions** — an advisor can request a weighted blend per group;
+  weights are validated, normalized and applied with
+  `combineQuantileForecasts` (Vincentized quantile averaging).
+- **Validation evidence, then deployment** — evidence is computed from windows
+  that include future labels (a rolling-origin backtest). The resulting plan
+  only stores group ids, model names and weights, so it can be applied later to
+  new, unlabeled series in the same group. Groups without a decision fall back
+  to `plan.defaultModel`.
+
+## Pipeline
+
+```
+OrchestrationSeries[] ──► runParallelOrchestration() ──► OrchestrationRunResult
+                                                              │
+                          ┌───────────────────────────────────┘
+                          ▼
+                   buildAdvisorInput() ──► AdvisorInput (aggregate metrics + profiles only)
+                          │
+              ┌───────────┴────────────┐
+              ▼                        ▼
+   heuristicAdvisorPlan()     LlmForecastAdvisor.recommend()
+              │                        │
+              └───────────┬────────────┘
+                          ▼
+                    AdvisorPlan
+                          │
+                          ▼
+                  applyAdvisorPlan() ──► recommended forecasts per series
+                          │
+                          ▼
+             scoreOrchestrationForecasts() / normalizedMaseForForecasts()
+```
+
+`orchestrateForecasts()` wires all of these steps together and returns the full
+`OrchestrationOutcome` (`run`, `input`, `plan`, `application`,
+`recommendedMetrics`, `recommendedNormalizedMase`).
+
+## Quick start
+
+```ts
+import {
+  orchestrateForecasts,
+  type OrchestrationModel,
+  type OrchestrationSeries,
+} from '@agentix-e/timesfm-core';
+
+const series: OrchestrationSeries[] = [
+  {
+    id: 'store-1',
+    group: 'retail_daily',
+    frequency: 'D',
+    history: [
+      /* numbers; NaN marks missing */
+    ],
+    horizon: 28,
+    future: [
+      /* labels for validation windows, omit for deployment */
+    ],
+  },
+];
+
+const models: OrchestrationModel[] = [
+  { name: 'timesfm-2.5', forecast: (s) => runTimesfm(s) },
+  { name: 'chronos-2', forecast: (s) => runChronos2(s) },
+  { name: 'chronos-3-small', forecast: (s) => runChronos3(s) },
+];
+
+const outcome = await orchestrateForecasts({
+  models,
+  series,
+  concurrency: 2,
+  metric: 'wql', // 'wql' | 'mase' | 'mae'
+});
+
+console.log(outcome.plan);
+// {
+//   source: 'heuristic',
+//   metric: 'wql',
+//   defaultModel: 'chronos-3-small',
+//   decisions: [{ groupId: 'retail_daily', mode: 'select', model: 'chronos-3-small', ... }],
+//   rationale: 'heuristic selection by wql: ...'
+// }
+
+const recommended = outcome.application.forecasts; // GiftEvalForecast | undefined per series
+```
+
+Each model's `forecast()` returns a `GiftEvalForecast` (`point` plus nine
+quantile paths `q10..q90`). The runner does not assume a particular ONNX model
+or backend — adapters for TimesFM 2.5, Chronos-2 and Chronos-3 are thin wrappers
+around the existing forecasters.
+
+### Applying a saved plan to new data
+
+```ts
+import { applyAdvisorPlan } from '@agentix-e/timesfm-core';
+
+// The plan may be persisted as JSON: it contains no raw observations.
+const application = applyAdvisorPlan({
+  plan: outcome.plan,
+  forecastsByModel, // same shape as outcome.run.forecasts, aligned with new series
+  series: newSeries,
+});
+// application.forecasts, application.choices, application.errors
+```
+
+### Running models only
+
+```ts
+import { runParallelOrchestration, normalizedMaseForForecasts } from '@agentix-e/timesfm-core';
+
+const cache = new Map(); // keyed as "<model>\u0000<seriesId>"
+const run = await runParallelOrchestration({ models, series, concurrency: 4, cache });
+const ratio = normalizedMaseForForecasts(series, run.forecasts['chronos-3-small']!);
+```
+
+`run.summaries` reports per-model forecast counts, error counts and aggregated
+GIFT-Eval metrics (`mae`, `rmse`, `mase`, `wql`, `coverage80`) when future
+labels are present. `errors` is sorted by model and series id so outputs are
+deterministic regardless of completion order.
+
+## Offline recommendation semantics
+
+- **Metric** — `heuristicAdvisorPlan(input, metric)` picks the model with the
+  lowest average metric per group. Confidence is the relative margin to the
+  runner-up, `(runnerUp - best) / runnerUp`, clamped to `[0, 1]`; a group with
+  a single finite model gets confidence `1`.
+- **Ties** — the first listed model wins, so model order is a deterministic
+  tie-breaker.
+- **Groups** — `series.group` (default `'default'`) defines the routing unit;
+  the usual choice is a dataset configuration, domain, or frequency bucket.
+- **Normalized MASE** — `normalizedMaseForForecasts` computes per-group MASE
+  against the seasonal-naive baseline on the same windows and returns the
+  geometric mean of positive ratios, mirroring the GIFT-Eval leaderboard
+  statistic. A perfect forecast (ratio 0) yields 0; groups without a positive
+  baseline are skipped.
+- **Ensembles** — `mode: 'ensemble'` with `weights` over model names; weights
+  must be finite and non-negative, are normalized to sum to 1, and the blended
+  forecast is produced by `combineQuantileForecasts`. A single positive weight
+  returns that member's forecast unchanged.
+
+## LLM advisor
+
+### Provider-agnostic interface
+
+Implement `AdvisorLlmClient` for a custom transport:
+
+```ts
+interface AdvisorLlmClient {
+  readonly model?: string;
+  complete(
+    messages: readonly AdvisorChatMessage[],
+    options?: { timeoutMs?: number },
+  ): Promise<string>;
+}
+```
+
+### OpenAI-compatible client
+
+```ts
+import { createOpenAiCompatibleAdvisorClient, LlmForecastAdvisor } from '@agentix-e/timesfm-core';
+
+const client = createOpenAiCompatibleAdvisorClient({
+  // Defaults read TIMESFM_LLM_BASE_URL / TIMESFM_LLM_MODEL / TIMESFM_LLM_API_KEY
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  apiKey: process.env.TIMESFM_LLM_API_KEY,
+  timeoutMs: 30_000,
+  temperature: 0,
+});
+
+const advisor = new LlmForecastAdvisor(client, {
+  metric: 'wql',
+  allowFallback: true, // default: fall back to the heuristic on any failure
+});
+
+const outcome = await orchestrateForecasts({
+  models,
+  series,
+  advisor,
+  metric: 'wql',
+});
+```
+
+The client sends a single `POST {baseUrl}/chat/completions` with
+`response_format: { type: 'json_object' }` and `temperature: 0` by default.
+Credentials come from options or the `TIMESFM_LLM_*` environment variables and
+are only attached as an `Authorization: Bearer` header; they are never placed
+in request bodies, prompts, returned plans or error messages.
+
+### Evidence and prompt safety
+
+`buildAdvisorInput()` emits only aggregate numbers per group: the mean
+`SeriesProfile` (history length, horizon, frequency, missing fraction,
+seasonality, trend R², trend score, volatility, seasonal autocorrelation) and
+per-model metric summaries. Raw histories, futures and item ids are not part of
+`AdvisorInput`; `buildAdvisorPrompt()` additionally rounds numbers to six
+decimals and converts non-finite values to `null`.
+
+### Strict response validation
+
+`parseAdvisorPlan(content, context, model?)` rejects:
+
+- non-JSON or non-object payloads, non-array `decisions`;
+- unknown group ids (or non-string/non-null ids) and duplicate decisions;
+- unknown models in `select`, `defaultModel` or weights;
+- unknown modes (only `select`, `ensemble`, `default`);
+- negative, non-finite or non-numeric weights and all-zero weight maps;
+- non-numeric or non-finite confidence values.
+
+Valid weights are normalized to sum to 1; confidence is clamped to `[0, 1]`;
+rationale strings are truncated (500 characters by default,
+`maxRationaleLength` overrides). Every failure is a typed `LlmAdvisorError`
+(`ERROR_CODES.LLM_ADVISOR`).
+
+### Fallback behaviour
+
+`LlmForecastAdvisor.recommend(input, metricOverride?)` calls the client with the
+prompt and validates the response. When the client throws, times out, returns
+invalid JSON or an invalid plan:
+
+- with `allowFallback !== false` (default), it returns
+  `heuristicAdvisorPlan(input, metric)` with a rationale suffix
+  `(LLM unavailable: <reason>)`;
+- with `allowFallback: false`, it throws the `LlmAdvisorError` (generic client
+  errors are wrapped as `LLM advisor failed: <message>`).
+
+The optional `metricOverride` lets a pipeline pass its explicit metric so the
+plan and the evidence always use the same objective.
+
+## Relation to public systems
+
+- **TSRouter / TIMEHEDGE** route or hedge among model forecasts online. The
+  heuristic and LLM advisor implement offline group routing based on validation
+  evidence; `AdaptiveEnsemble` in `ensemble.ts` remains the online Hedge
+  (multiplicative weights) component.
+- **TSOrchestra** optimizes non-negative ensemble weights on cross-validation
+  with SLSQP. `applyAdvisorPlan` supports explicit per-group ensemble weights
+  (validated and normalized) while `combineQuantileForecasts` performs the
+  blending; an LLM or an external optimizer can supply the weights.
+- **Acto-Agent / agentic forecasters** call tools or models per request. The
+  orchestration layer provides the in-process tool surface (parallel run,
+  evidence, plans, ensembles) that such systems need, without requiring an
+  external agent runtime.
+
+## Limitations
+
+- Evidence needs future labels (rolling-origin windows). For deployment,
+  compute a plan once from a historical backtest and reuse it; new series are
+  routed by group id.
+- The advisor selects among the supplied models and metrics; it does not
+  invent new model weights or train parameters.
+- CPU concurrency defaults to 1; raise it only when models have enough memory
+  headroom (ONNX Runtime sessions can use gigabytes each).
+- The LLM advisor adds network latency and nondeterminism when enabled;
+  temperature 0 and JSON mode improve stability, but the deterministic heuristic
+  remains the reproducible baseline.
+
+## Tests
+
+`packages/timesfm-core/test/orchestration.test.ts` covers every exported
+function, validation path, HTTP error/timeout path, prompt sanitization,
+response parser branch and fallback mode with 100% statement, branch, function
+and line coverage for `orchestration.ts`.

@@ -28,6 +28,7 @@ export {
   InferenceError,
   HierarchyValidationError,
   CovariateError,
+  LlmAdvisorError,
 } from './errors.js';
 export type { TimesFMErrorCode } from './errors.js';
 
@@ -273,6 +274,48 @@ export type {
   ForecastPlan,
   SeriesProfile,
 } from './forecast-advisor.js';
+
+// ---- Multi-model orchestration and offline adaptive recommendation ----
+export {
+  applyAdvisorPlan,
+  buildAdvisorInput,
+  buildAdvisorPrompt,
+  createOpenAiCompatibleAdvisorClient,
+  heuristicAdvisorPlan,
+  LlmForecastAdvisor,
+  normalizedMaseForForecasts,
+  orchestrateForecasts,
+  parseAdvisorPlan,
+  resolveAdvisorDecision,
+  runParallelOrchestration,
+  scoreOrchestrationForecasts,
+} from './orchestration.js';
+export type {
+  AdvisorApplication,
+  AdvisorApplicationChoice,
+  AdvisorApplicationError,
+  AdvisorChatMessage,
+  AdvisorDecision,
+  AdvisorGroupEvidence,
+  AdvisorInput,
+  AdvisorLlmClient,
+  AdvisorMetric,
+  AdvisorParseContext,
+  AdvisorPlan,
+  ApplyAdvisorOptions,
+  FetchLike,
+  LlmForecastAdvisorOptions,
+  MetricSummary,
+  ModelRunSummary,
+  OpenAiCompatibleClientOptions,
+  OrchestrationModel,
+  OrchestrationOutcome,
+  OrchestrationPipelineOptions,
+  OrchestrationRunError,
+  OrchestrationRunOptions,
+  OrchestrationRunResult,
+  OrchestrationSeries,
+} from './orchestration.js';
 
 export * from './benchmarks/index.js';
 

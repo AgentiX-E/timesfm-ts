@@ -255,7 +255,7 @@ confidence intervals per metric.
 
 `accuracy.ts` adds a univariate rolling-origin suite for accuracy regression gating. It builds episodes from raw series with the same cutoff rules (`resolveCutoffs`), scores the model and classical baselines (`naive`, `seasonal-naive`, `mean`) with `giftEvalMetrics` on identical windows, and reports per-method means plus model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …) and empirical 80% interval coverage. Baseline quantile paths are the baseline point forecast plus empirical quantiles of its in-sample one-step residuals; no future values are used. `scripts/accuracy-benchmark.mts` runs the bundled monthly/daily/hourly suites and deterministic fixtures in CI with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, coverage `0.70..0.95`).
 
-`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5, Chronos-2 and Chronos-3 (Tiny canonical; Mini/Small selectable with `--chronos3-model`) on identical windows with per-window error isolation, incremental forecast caching, paired head-to-head blocks and label-free equal-weight ensemble combinations and writes the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`).
+`gift-eval.ts` implements the leaderboard metric surface on raw parquet windows: seasonality is resolved from the frequency via GluonTS rules when not overridden, MASE/WQL/MAE/RMSE/80%-coverage are computed per window with NaN labels masked, forecasts must be finite, and `compareGiftEvalScores` computes paired geometric-mean ratios and win/tie/loss counts. `scripts/prepare-gift-eval-subset.py` builds a deterministic SHA-1-ranked subset of `Salesforce/GiftEvalParquet` windows, and `scripts/gift-eval-benchmark.mts` (`pnpm benchmark:gift-eval`) runs TimesFM 2.5, Chronos-2 and Chronos-3 (Tiny canonical; Mini/Small selectable and repeatable with `--chronos3-model`) on identical windows across all 97 official configurations (horizons up to 900 steps) with per-window error isolation, incremental forecast caching per model, per-domain/per-term aggregation, paired head-to-head blocks and label-free ensemble combinations, writing the JSON/Markdown head-to-head report (`docs/benchmark/gift-eval-head-to-head.*`, methodology in `docs/benchmark/GIFT-EVAL.md`). `benchmarks/gift-eval-configs.ts` provides the frozen 97-configuration catalogue (domain, frequency, term, variates) and lookup helpers; `prepare-gift-eval-subset.py` supports local directory layouts and streamed remote extraction (`--remote-base-url`) so 13 GB of parquet files never need to fit on disk.
 
 ### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
@@ -343,11 +343,11 @@ TimesFM-3 is intentionally not integrated due to license restrictions.
 
 **Forecaster lifecycle**: `createTimesfmForecaster({ model, seed, deterministic, roundDigits, minContextLength, minContextPerHorizon, ownsModel, defaultForecastOptions })` wraps a loaded model without owning its ONNX session by default. `forecast()` merges default/per-call options, validates, calls the model and applies deterministic rounding; `forecastBatch()` validates all series up front and executes sequentially in input order; `forecastWithCovariates()` validates against the explicit horizon or only the minimum context gate; `forecastJoint()` injects the forecaster seed when omitted; `serialize()` applies forecaster rounding defaults with wall-clock exclusion; `dispose()` marks the wrapper disposed (subsequent calls throw `ForecasterDisposedError`) and disposes the model only when `ownsModel` is true.
 
-**Lazy-load contract**: `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node` only when no `options.engine` is supplied. A missing optional package is reported as `RuntimeUnavailableError` (`ERR_RUNTIME_UNAVAILABLE`), while engine construction/load errors propagate unchanged. `TimesFMNodeEngine.load()` rejects empty/missing files with `ModelNotFoundError` before creating an ONNX session. `ERROR_CODES` and the typed hierarchy (`ModelNotCompiledError`, `ModelNotFoundError`, `RuntimeUnavailableError`, `ConfigValidationError`, `InvalidHorizonError`, `HorizonExceededError`, `InvalidContextError`, `ForecasterDisposedError`, `DownloadError`, `ProxyAuthError`, `ChecksumMismatchError`, `InferenceError`, `HierarchyValidationError`, `CovariateError`) are exported from the package root; `isTimesFMError()` also recognises cross-realm errors carrying an `ERR_*` code.
+**Lazy-load contract**: `TimesFMModel.fromPretrained()` dynamically imports `@agentix-e/timesfm-node` only when no `options.engine` is supplied. A missing optional package is reported as `RuntimeUnavailableError` (`ERR_RUNTIME_UNAVAILABLE`), while engine construction/load errors propagate unchanged. `TimesFMNodeEngine.load()` rejects empty/missing files with `ModelNotFoundError` before creating an ONNX session. `ERROR_CODES` and the typed hierarchy (`ModelNotCompiledError`, `ModelNotFoundError`, `RuntimeUnavailableError`, `ConfigValidationError`, `InvalidHorizonError`, `HorizonExceededError`, `InvalidContextError`, `ForecasterDisposedError`, `DownloadError`, `ProxyAuthError`, `ChecksumMismatchError`, `InferenceError`, `HierarchyValidationError`, `CovariateError`, `LlmAdvisorError`) are exported from the package root; `isTimesFMError()` also recognises cross-realm errors carrying an `ERR_*` code.
 
 ### 14. Forecast Ensembling and Agentic Forecast Advisor
 
-**Files**: `packages/timesfm-core/src/{ensemble.ts,forecast-advisor.ts}`
+**Files**: `packages/timesfm-core/src/{ensemble.ts,forecast-advisor.ts,orchestration.ts}`
 
 Statistical layer for combining probabilistic forecasts from multiple backends
 (e.g. the shipped TimesFM 2.5 and Chronos-2 ONNX models):
@@ -388,11 +388,41 @@ requests; `isDailyOrCoarserFrequency` mirrors the official frequency rule.
 `w_k(x) = softmax(bias_k + Σ_f coefficients[k][f] · x_f)` over
 `combineQuantileForecasts` with strict shape/finiteness validation; the
 library ships no pre-fitted weights because leave-one-config-out validation on
-the 21-config subset degraded macro WQL from 0.1725 (Small) to 0.1746
-(in-sample 0.1706). The same study found that causal Hedge (best WQL 0.1737),
-per-config weight oracles (0.1705–0.1721) and the 0.1-step global grid oracle
-(0.1725, optimum at the Small vertex) do not beat Small cross-learning; see
+the subset degraded macro WQL from 0.1725 (Small) to 0.1746 (in-sample
+0.1706). The same study found that causal Hedge (best WQL 0.1737), per-config
+weight oracles (0.1705–0.1721) and the 0.1-step global grid oracle (0.1725,
+optimum at the Small vertex) do not beat Small cross-learning; see
 `docs/benchmark/GIFT-EVAL.md`.
+
+`orchestration.ts` turns that study into a configurable multi-model workflow
+(also exported from the browser-safe entry): `runParallelOrchestration` runs
+any named `OrchestrationModel` adapters over the same series with a bounded
+worker pool, per-job error isolation, deterministic ordering, forecast cache
+keyed by `model\0seriesId`, and per-model GIFT-Eval metric summaries;
+`buildAdvisorInput` condenses a run into aggregate per-group evidence (mean
+`SeriesProfile` plus per-model metric summaries, no raw observations);
+`heuristicAdvisorPlan` selects the lowest-loss model per group with a
+runner-up-margin confidence; `LlmForecastAdvisor` wraps a provider-agnostic
+`AdvisorLlmClient` (with an OpenAI-compatible `createOpenAiCompatibleAdvisorClient`
+that sends `{model, messages, temperature: 0, stream: false,
+response_format: {type: 'json_object'}}` to `${baseUrl}/chat/completions`,
+reads `TIMESFM_LLM_BASE_URL`/`TIMESFM_LLM_MODEL`/`TIMESFM_LLM_API_KEY`, keeps
+the API key in the `Authorization` header only and never in errors);
+`parseAdvisorPlan` strictly validates modes, group/model names, duplicate
+decisions, non-negative normalized weights and bounded confidence/rationale;
+`applyAdvisorPlan` selects models or blends weighted quantiles via
+`combineQuantileForecasts`, recording per-series choices and errors; and
+`scoreOrchestrationForecasts` / `normalizedMaseForForecasts` evaluate the
+recommended forecasts against the seasonal-naive baseline with the GIFT-Eval
+geometric normMASE. `orchestrateForecasts` chains run → evidence → plan →
+application. Every failure falls back to the deterministic heuristic unless
+`allowFallback: false`; `LlmAdvisorError` (`ERR_LLM_ADVISOR`) covers missing
+configuration, transport errors, timeouts, invalid JSON and schema
+violations. `docs/ORCHESTRATION.md` documents semantics, security and
+deployment (plans store only models/weights and can be applied to new series
+by group id); `scripts/benchmark-advisor.mts` evaluates best-fixed,
+heuristic and optional LLM plans on a validation/holdout window split using
+cached benchmark forecasts.
 
 ---
 

@@ -71,6 +71,16 @@ export type {
   WindowConfig,
 } from './types.js';
 export {
+  GIFT_EVAL_CONFIGS,
+  GIFT_EVAL_CONFIG_COUNT,
+  GIFT_EVAL_DOMAINS,
+  GIFT_EVAL_TERMS,
+  giftEvalConfigInfo,
+  giftEvalVariates,
+  normalizeGiftEvalConfigName,
+} from './gift-eval-configs.js';
+export type { GiftEvalConfigInfo, GiftEvalDomain, GiftEvalTerm } from './gift-eval-configs.js';
+export {
   averageGiftEvalSummaries,
   compareGiftEvalScores,
   geometricMean,

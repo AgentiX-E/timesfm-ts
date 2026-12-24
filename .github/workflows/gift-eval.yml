@@ -1,0 +1,157 @@
+name: GIFT-Eval 97-Config Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      per_config:
+        description: 'Windows selected per configuration before evaluation cap'
+        required: true
+        default: '50'
+      limit_per_config:
+        description: 'Windows per configuration scored (must match advisor split)'
+        required: true
+        default: '10'
+      max_context:
+        description: 'Shared context cap in steps'
+        required: true
+        default: '2048'
+      chronos3_sizes:
+        description: 'Comma-separated Chronos-3 sizes (tiny,mini,small)'
+        required: true
+        default: 'tiny,mini,small'
+      metric:
+        description: 'Advisor metric'
+        type: choice
+        options: [wql, mase, mae]
+        default: wql
+      llm_provider:
+        description: 'Optional LLM advisor provider (uses repository secrets)'
+        type: choice
+        options: [none, deepseek, zhipu]
+        default: none
+      llm_model:
+        description: 'LLM model identifier (override for zhipu, e.g. glm-4-flash)'
+        required: true
+        default: 'deepseek-chat'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gift-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gift-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: python3 -m pip install --disable-pip-version-check pyarrow
+
+      - name: Download TimesFM 2.5 model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p models /tmp/timesfm-release
+          gh release download timesfm-latest \
+            --pattern timesfm-onnx-2.5.zip \
+            --dir /tmp/timesfm-release
+          unzip -o /tmp/timesfm-release/timesfm-onnx-2.5.zip -d models
+
+      - name: Download Chronos-2 model
+        run: pnpm exec tsx scripts/download-chronos2-model.mts --output models/chronos-2.onnx
+
+      - name: Download Chronos-3 models
+        env:
+          SIZES: ${{ inputs.chronos3_sizes }}
+        run: |
+          IFS=',' read -ra ITEMS <<< "$SIZES"
+          for size in "${ITEMS[@]}"; do
+            size="$(echo "$size" | xargs)"
+            [ -z "$size" ] && continue
+            pnpm exec tsx scripts/download-chronos3-model.mts \
+              --size "$size" --output "models/chronos-3-${size}.onnx"
+          done
+          ls -lh models
+
+      - name: Build deterministic 97-configuration subset (streamed)
+        env:
+          PER_CONFIG: ${{ inputs.per_config }}
+        run: |
+          python3 scripts/prepare-gift-eval-subset.py \
+            --remote-base-url https://huggingface.co/datasets/Salesforce/GiftEvalParquet/resolve/main \
+            --per-config "$PER_CONFIG" \
+            --max-history 32768 \
+            --output gift-eval-subset.jsonl
+          wc -l gift-eval-subset.jsonl
+
+      - name: Run GIFT-Eval benchmark
+        env:
+          LIMIT: ${{ inputs.limit_per_config }}
+          MAX_CONTEXT: ${{ inputs.max_context }}
+          SIZES: ${{ inputs.chronos3_sizes }}
+        run: |
+          args=(
+            --data gift-eval-subset.jsonl
+            --limit-per-config "$LIMIT"
+            --max-context "$MAX_CONTEXT"
+            --models timesfm,chronos2,chronos3,baselines
+            --timesfm-model models/timesfm-2.5.onnx
+            --chronos-model models/chronos-2.onnx
+            --forecast-cache gift-eval-cache.json
+            --json gift-eval-report.json
+            --md gift-eval-report.md
+          )
+          IFS=',' read -ra ITEMS <<< "$SIZES"
+          for size in "${ITEMS[@]}"; do
+            size="$(echo "$size" | xargs)"
+            [ -z "$size" ] && continue
+            args+=(--chronos3-model "models/chronos-3-${size}.onnx")
+          done
+          pnpm exec tsx scripts/gift-eval-benchmark.mts "${args[@]}"
+
+      - name: Evaluate offline advisor on validation/holdout split
+        if: ${{ inputs.llm_provider != 'none' }}
+        env:
+          LIMIT: ${{ inputs.limit_per_config }}
+          METRIC: ${{ inputs.metric }}
+          LLM_MODEL: ${{ inputs.llm_model }}
+          TIMESFM_LLM_BASE_URL: ${{ inputs.llm_provider == 'zhipu' && 'https://open.bigmodel.cn/api/paas/v4' || 'https://api.deepseek.com/v1' }}
+          TIMESFM_LLM_MODEL: ${{ inputs.llm_model }}
+          TIMESFM_LLM_API_KEY: ${{ inputs.llm_provider == 'zhipu' && secrets.ZHIPU_API_KEY || secrets.DEEPSEEK_API_KEY }}
+        run: |
+          pnpm exec tsx scripts/benchmark-advisor.mts \
+            --data gift-eval-subset.jsonl \
+            --cache gift-eval-cache.json \
+            --limit-per-config "$LIMIT" \
+            --metric "$METRIC" \
+            --llm \
+            --llm-model "$LLM_MODEL" \
+            --json advisor-report.json \
+            --md advisor-report.md
+
+      - name: Upload reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: gift-eval-reports
+          path: |
+            gift-eval-report.json
+            gift-eval-report.md
+            advisor-report.json
+            advisor-report.md
+          if-no-files-found: warn
+          retention-days: 30

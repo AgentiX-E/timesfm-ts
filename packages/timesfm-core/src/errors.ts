@@ -52,6 +52,8 @@ export const ERROR_CODES = {
   COVARIATE: 'ERR_COVARIATE',
   /** A forecaster instance was used after disposal. */
   FORECASTER_DISPOSED: 'ERR_FORECASTER_DISPOSED',
+  /** LLM advisor request, response or configuration failed. */
+  LLM_ADVISOR: 'ERR_LLM_ADVISOR',
 } as const;
 
 /** Union of all stable error codes. */
@@ -231,5 +233,24 @@ export class CovariateError extends TimesFMError {
   constructor(message?: string) {
     super(message, ERROR_CODES.COVARIATE);
     this.name = 'CovariateError';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Orchestration / LLM advisor
+// ---------------------------------------------------------------------------
+
+/**
+ * LLM advisor failure (missing configuration, transport error, timeout or an
+ * invalid recommendation payload).  Secrets such as API keys are never
+ * included in the message.
+ */
+export class LlmAdvisorError extends TimesFMError {
+  constructor(
+    message: string,
+    public readonly status?: number,
+  ) {
+    super(message, ERROR_CODES.LLM_ADVISOR);
+    this.name = 'LlmAdvisorError';
   }
 }

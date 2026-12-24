@@ -1,0 +1,1442 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyAdvisorPlan,
+  buildAdvisorInput,
+  buildAdvisorPrompt,
+  createOpenAiCompatibleAdvisorClient,
+  heuristicAdvisorPlan,
+  LlmForecastAdvisor,
+  normalizedMaseForForecasts,
+  orchestrateForecasts,
+  parseAdvisorPlan,
+  resolveAdvisorDecision,
+  runParallelOrchestration,
+  scoreOrchestrationForecasts,
+  type AdvisorGroupEvidence,
+  type AdvisorInput,
+  type AdvisorLlmClient,
+  type AdvisorPlan,
+  type FetchLike,
+  type OrchestrationModel,
+  type OrchestrationSeries,
+} from '../src/orchestration.js';
+import { ConfigValidationError, LlmAdvisorError } from '../src/errors.js';
+import {
+  giftEvalBaselineForecast,
+  type GiftEvalForecast,
+  type GiftEvalWindow,
+} from '../src/benchmarks/gift-eval.js';
+
+const HISTORY = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const FUTURE = [13, 14, 15, 16];
+
+function forecastOf(horizon: number, value: number): GiftEvalForecast {
+  return {
+    point: Array.from({ length: horizon }, () => value),
+    quantiles: Array.from({ length: 9 }, () => Array.from({ length: horizon }, () => value)),
+  };
+}
+
+function baselineForecast(series: OrchestrationSeries): GiftEvalForecast {
+  const window: GiftEvalWindow = {
+    config: series.group ?? 'default',
+    itemId: series.id,
+    frequency: series.frequency,
+    history: series.history,
+    future: series.future ?? [],
+  };
+  return giftEvalBaselineForecast(window, 'seasonal-naive');
+}
+
+function seriesFixture(overrides: Partial<OrchestrationSeries> = {}): OrchestrationSeries {
+  return {
+    id: 's1',
+    group: 'g1',
+    frequency: 'D',
+    history: HISTORY,
+    horizon: FUTURE.length,
+    future: FUTURE,
+    ...overrides,
+  };
+}
+
+function modelFixture(
+  name: string,
+  impl: (series: OrchestrationSeries) => Promise<GiftEvalForecast>,
+  calls: string[] = [],
+): OrchestrationModel {
+  return {
+    name,
+    async forecast(series) {
+      calls.push(`${name}:${series.id}`);
+      return impl(series);
+    },
+  };
+}
+
+function metricSummary(value: number) {
+  return { windows: 1, mae: value, rmse: value, mase: value, wql: value, coverage80: value };
+}
+
+function evidenceFixture(overrides: Partial<AdvisorInput> = {}): AdvisorInput {
+  const group: AdvisorGroupEvidence = {
+    id: 'g1',
+    seriesCount: 1,
+    profile: {
+      historyLength: HISTORY.length,
+      horizon: FUTURE.length,
+      frequency: 'D',
+      missingFraction: 0,
+      seasonalityPeriod: 1,
+      trendR2: 0.9,
+      trendScore: 0.5,
+      volatility: 0.1,
+      seasonalAutocorrelation: 0.2,
+    },
+    metrics: { m1: metricSummary(0.2), m2: metricSummary(0.4) },
+  };
+  return {
+    metric: 'wql',
+    modelNames: ['m1', 'm2'],
+    overall: { m1: metricSummary(0.25), m2: metricSummary(0.5) },
+    groups: [group],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('runParallelOrchestration', () => {
+  it('rejects invalid models and series with ConfigValidationError', async () => {
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 1));
+    const base = { models: [model], series: [seriesFixture()] };
+    await expect(runParallelOrchestration({ ...base, models: [] })).rejects.toBeInstanceOf(
+      ConfigValidationError,
+    );
+    await expect(
+      runParallelOrchestration({
+        ...base,
+        models: undefined as unknown as OrchestrationModel[],
+      }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(
+      runParallelOrchestration({ ...base, models: [null as unknown as OrchestrationModel] }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(
+      runParallelOrchestration({ ...base, models: [{ ...model, name: '' }] }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(
+      runParallelOrchestration({ ...base, models: [{ ...model, name: 123 as unknown as string }] }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(runParallelOrchestration({ ...base, models: [model, model] })).rejects.toThrow(
+      /Duplicate orchestration model name/,
+    );
+    await expect(
+      runParallelOrchestration({
+        ...base,
+        models: [{ name: 'm1', forecast: 'nope' as unknown as OrchestrationModel['forecast'] }],
+      }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
+  });
+
+  it('validates series shape, ids, horizon, history and frequency', async () => {
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 1));
+    const invoke = (series: unknown) =>
+      runParallelOrchestration({
+        models: [model],
+        series: series as OrchestrationSeries[],
+      });
+    await expect(invoke(undefined)).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(invoke([null])).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(invoke([seriesFixture({ id: '' })])).rejects.toBeInstanceOf(ConfigValidationError);
+    await expect(invoke([seriesFixture(), seriesFixture()])).rejects.toThrow(/Duplicate series id/);
+    await expect(invoke([seriesFixture({ horizon: 0 })])).rejects.toThrow(/positive integer/);
+    await expect(invoke([seriesFixture({ horizon: 1.5 })])).rejects.toThrow(/positive integer/);
+    await expect(
+      invoke([seriesFixture({ history: 'bad' as unknown as readonly number[] })]),
+    ).rejects.toThrow(/history must be an array/);
+    await expect(invoke([seriesFixture({ frequency: '' })])).rejects.toThrow(/frequency/);
+    await expect(invoke([seriesFixture({ frequency: 3 as unknown as string })])).rejects.toThrow(
+      /frequency/,
+    );
+  });
+
+  it('validates concurrency', async () => {
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 1));
+    for (const concurrency of [0, -1, 1.5, Number.NaN]) {
+      await expect(
+        runParallelOrchestration({ models: [model], series: [seriesFixture()], concurrency }),
+      ).rejects.toThrow(/concurrency must be a positive integer/);
+    }
+  });
+
+  it('runs every model over every series and aggregates metrics deterministically', async () => {
+    const calls: string[] = [];
+    const models = [
+      modelFixture('m2', async (s) => forecastOf(s.horizon, 14), calls),
+      modelFixture('m1', async (s) => forecastOf(s.horizon, 13), calls),
+    ];
+    const series = [
+      seriesFixture({ id: 'b', group: 'g1' }),
+      seriesFixture({ id: 'a', group: 'g2' }),
+    ];
+    const run = await runParallelOrchestration({ models, series, concurrency: 2 });
+    expect(run.modelNames).toEqual(['m2', 'm1']);
+    expect(run.seriesIds).toEqual(['b', 'a']);
+    expect(run.errors).toEqual([]);
+    expect(calls.sort()).toEqual(['m1:a', 'm1:b', 'm2:a', 'm2:b']);
+    for (const name of ['m1', 'm2']) {
+      expect(run.forecasts[name]).toHaveLength(2);
+      expect(run.forecasts[name]![0]).toBeDefined();
+      expect(run.forecasts[name]![1]).toBeDefined();
+    }
+    const summaries = Object.fromEntries(run.summaries.map((s) => [s.name, s]));
+    expect(summaries.m2!.forecasts).toBe(2);
+    expect(summaries.m2!.errors).toBe(0);
+    expect(summaries.m2!.metrics!.windows).toBe(2);
+    // Closer constant forecast has lower MAE than the distant one.
+    expect(summaries.m1!.metrics!.mae).toBeGreaterThan(summaries.m2!.metrics!.mae);
+  });
+
+  it('honours the cache and skips repeated inference', async () => {
+    const calls: string[] = [];
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 13), calls);
+    const cache = new Map<string, GiftEvalForecast>();
+    const series = [seriesFixture()];
+    const first = await runParallelOrchestration({ models: [model], series, cache });
+    const second = await runParallelOrchestration({ models: [model], series, cache });
+    expect(calls).toEqual(['m1:s1']);
+    expect(second.forecasts.m1![0]).toBe(first.forecasts.m1![0]);
+    expect(cache.get('m1\u0000s1')).toBeDefined();
+  });
+
+  it('limits concurrent work to the configured worker count', async () => {
+    let active = 0;
+    let peak = 0;
+    const model: OrchestrationModel = {
+      name: 'slow',
+      async forecast(s) {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+        return forecastOf(s.horizon, 13);
+      },
+    };
+    const series = [
+      seriesFixture({ id: 'a' }),
+      seriesFixture({ id: 'b' }),
+      seriesFixture({ id: 'c' }),
+    ];
+    await runParallelOrchestration({ models: [model], series, concurrency: 2 });
+    expect(peak).toBe(2);
+  });
+
+  it('isolates per-job failures and reports deterministic error ordering', async () => {
+    const failing: OrchestrationModel = {
+      name: 'a-fail',
+      async forecast(s) {
+        if (s.id === 'b') throw new Error('boom');
+        return forecastOf(s.horizon, 13);
+      },
+    };
+    const throwString: OrchestrationModel = {
+      name: 'b-string',
+      async forecast(s) {
+        if (s.id === 'a') throw 'plain failure';
+        return forecastOf(s.horizon, 13);
+      },
+    };
+    const series = [seriesFixture({ id: 'b' }), seriesFixture({ id: 'a' })];
+    const run = await runParallelOrchestration({ models: [failing, throwString], series });
+    expect(run.errors).toEqual([
+      { model: 'a-fail', seriesId: 'b', message: 'boom' },
+      { model: 'b-string', seriesId: 'a', message: 'plain failure' },
+    ]);
+    const summaries = Object.fromEntries(run.summaries.map((s) => [s.name, s]));
+    expect(summaries['a-fail']!.forecasts).toBe(1);
+    expect(summaries['a-fail']!.errors).toBe(1);
+    expect(run.forecasts['b-string']![0]).toBeDefined();
+    expect(run.forecasts['b-string']![1]).toBeUndefined();
+  });
+
+  it('orders errors for the same model by series id', async () => {
+    const bad = modelFixture('bad', async () => ({ point: [1], quantiles: [] }));
+    const series = [
+      seriesFixture({ id: 'b', group: 'g1' }),
+      seriesFixture({ id: 'a', group: 'g2' }),
+    ];
+    const run = await runParallelOrchestration({ models: [bad], series });
+    expect(run.errors).toEqual([
+      { model: 'bad', seriesId: 'a', message: expect.any(String) },
+      { model: 'bad', seriesId: 'b', message: expect.any(String) },
+    ]);
+  });
+
+  it('records scoring failures separately and handles series without futures', async () => {
+    const bad = modelFixture('bad', async () => ({
+      point: [1],
+      quantiles: [],
+    }));
+    const good = modelFixture('good', async (s) => forecastOf(s.horizon, 13));
+    const series = [
+      seriesFixture({ id: 'valid' }),
+      seriesFixture({ id: 'no-future', future: undefined }),
+    ];
+    const run = await runParallelOrchestration({ models: [good, bad], series });
+    const summaries = Object.fromEntries(run.summaries.map((s) => [s.name, s]));
+    // The good model scored one series (the no-future series contributes no score).
+    expect(summaries.good!.forecasts).toBe(2);
+    expect(summaries.good!.errors).toBe(0);
+    expect(summaries.good!.metrics!.windows).toBe(1);
+    // The malformed forecast fails scoring on the valid series.
+    expect(summaries.bad!.forecasts).toBe(2);
+    expect(summaries.bad!.errors).toBe(1);
+    expect(run.errors.some((e) => e.model === 'bad' && e.seriesId === 'valid')).toBe(true);
+    expect(summaries.bad!.metrics).toBeNull();
+  });
+
+  it('returns null metrics when no series can be scored', async () => {
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 13));
+    const run = await runParallelOrchestration({
+      models: [model],
+      series: [seriesFixture({ future: [] })],
+    });
+    expect(run.summaries[0]!.metrics).toBeNull();
+    expect(run.errors).toEqual([]);
+  });
+
+  it('handles empty series arrays without spawning work', async () => {
+    const calls: string[] = [];
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 13), calls);
+    const run = await runParallelOrchestration({ models: [model], series: [] });
+    expect(run.seriesIds).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(run.summaries[0]!.forecasts).toBe(0);
+    expect(run.summaries[0]!.metrics).toBeNull();
+  });
+});
+
+describe('scoreOrchestrationForecasts', () => {
+  it('returns null when no forecast can be scored', () => {
+    const series = [seriesFixture({ future: undefined }), seriesFixture({ id: 's2' })];
+    expect(scoreOrchestrationForecasts(series, [forecastOf(4, 13), undefined])).toBeNull();
+  });
+
+  it('scores the provided forecasts', () => {
+    const series = [seriesFixture(), seriesFixture({ id: 's2' })];
+    const summary = scoreOrchestrationForecasts(series, [forecastOf(4, 13), forecastOf(4, 14)]);
+    expect(summary).not.toBeNull();
+    expect(summary!.windows).toBe(2);
+    expect(summary!.mae).toBeCloseTo(1.25, 10);
+  });
+});
+
+describe('normalizedMaseForForecasts', () => {
+  it('returns null when there are no scored forecasts', () => {
+    expect(
+      normalizedMaseForForecasts([seriesFixture({ future: undefined })], [undefined]),
+    ).toBeNull();
+    expect(normalizedMaseForForecasts([], [])).toBeNull();
+  });
+
+  it('returns 1 when a model reproduces the seasonal-naive baseline', () => {
+    const series = [seriesFixture()];
+    const baseline = baselineForecast(series[0]!);
+    const ratio = normalizedMaseForForecasts(series, [baseline]);
+    expect(ratio).toBeCloseTo(1, 10);
+  });
+
+  it('aggregates per group with a geometric mean and skips malformed forecasts', () => {
+    const a = seriesFixture({ id: 'a', group: 'g1' });
+    const b = seriesFixture({ id: 'b', group: 'g2' });
+    const c = seriesFixture({ id: 'c', group: 'g1' });
+    const malformed: GiftEvalForecast = { point: [1], quantiles: [] };
+    const ratio = normalizedMaseForForecasts(
+      [a, b, c],
+      [baselineForecast(a), baselineForecast(b), malformed],
+    );
+    // g1 only retains its valid window; both groups have ratio 1.
+    expect(ratio).toBeCloseTo(1, 10);
+  });
+
+  it('defaults the group to "default" when omitted', () => {
+    const series = [seriesFixture({ group: undefined })];
+    const ratio = normalizedMaseForForecasts(series, [baselineForecast(series[0]!)]);
+    expect(ratio).toBeCloseTo(1, 10);
+  });
+
+  it('returns 0 when a group has a perfect forecast', () => {
+    const series = [seriesFixture()];
+    const exact: GiftEvalForecast = {
+      point: FUTURE,
+      quantiles: Array.from({ length: 9 }, () => FUTURE),
+    };
+    expect(normalizedMaseForForecasts(series, [exact])).toBe(0);
+  });
+
+  it('returns null when all windows fail scoring', () => {
+    const series = [seriesFixture()];
+    const malformed: GiftEvalForecast = { point: [1], quantiles: [] };
+    expect(normalizedMaseForForecasts(series, [malformed])).toBeNull();
+  });
+
+  it('ignores non-finite MASE contributions inside a group', () => {
+    const valid = seriesFixture({ id: 'valid' });
+    const allMissing = seriesFixture({
+      id: 'missing',
+      future: [Number.NaN, Number.NaN, Number.NaN, Number.NaN],
+    });
+    const ratio = normalizedMaseForForecasts(
+      [allMissing, valid],
+      [forecastOf(4, 1), baselineForecast(valid)],
+    );
+    expect(ratio).toBeCloseTo(1, 10);
+  });
+});
+
+describe('buildAdvisorInput', () => {
+  it('rejects misaligned series arrays', async () => {
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 13));
+    const series = [seriesFixture()];
+    const run = await runParallelOrchestration({ models: [model], series });
+    expect(() => buildAdvisorInput(run, [])).toThrow(ConfigValidationError);
+    expect(() => buildAdvisorInput(run, undefined as unknown as OrchestrationSeries[])).toThrow(
+      ConfigValidationError,
+    );
+  });
+
+  it('condenses per-group profiles and metrics without exposing raw observations', async () => {
+    const models = [
+      modelFixture('m1', async (s) => forecastOf(s.horizon, 13)),
+      modelFixture('m2', async (s) => forecastOf(s.horizon, 20)),
+    ];
+    const series = [
+      seriesFixture({ id: 'a', group: 'g1' }),
+      seriesFixture({ id: 'b', group: 'g2', future: undefined }),
+      seriesFixture({ id: 'c', group: 'g1' }),
+    ];
+    const run = await runParallelOrchestration({ models, series });
+    const input = buildAdvisorInput(run, series, 'mase');
+    expect(input.metric).toBe('mase');
+    expect(input.modelNames).toEqual(['m1', 'm2']);
+    expect(Object.keys(input.overall).sort()).toEqual(['m1', 'm2']);
+    expect(input.groups.map((g) => g.id)).toEqual(['g1', 'g2']);
+    const g1 = input.groups[0]!;
+    expect(g1.seriesCount).toBe(2);
+    expect(g1.metrics.m1!.windows).toBe(2);
+    expect(g1.profile.historyLength).toBe(HISTORY.length);
+    expect(g1.profile.frequency).toBe('D');
+    const g2 = input.groups[1]!;
+    expect(g2.seriesCount).toBe(1);
+    expect(g2.metrics).toEqual({});
+    expect(JSON.stringify(input)).not.toContain('"future"');
+  });
+
+  it('defaults metric to wql and handles the default group plus scoring errors', async () => {
+    const model = modelFixture('m1', async () => ({ point: [1], quantiles: [] }));
+    const series = [seriesFixture({ group: undefined })];
+    const run = await runParallelOrchestration({ models: [model], series });
+    const input = buildAdvisorInput(run, series);
+    expect(input.metric).toBe('wql');
+    expect(input.groups[0]!.id).toBe('default');
+    expect(input.groups[0]!.metrics).toEqual({});
+    expect(input.overall).toEqual({});
+  });
+
+  it('skips summaries whose metrics are null', async () => {
+    const series = [seriesFixture({ future: undefined })];
+    const model = modelFixture('m1', async (s) => forecastOf(s.horizon, 13));
+    const run = await runParallelOrchestration({ models: [model], series });
+    const input = buildAdvisorInput(run, series);
+    expect(input.overall).toEqual({});
+    expect(input.groups[0]!.metrics).toEqual({});
+  });
+
+  it('handles missing forecasts for a model inside a group', async () => {
+    const modelA = modelFixture('m1', async (s) => forecastOf(s.horizon, 13));
+    const failing: OrchestrationModel = {
+      name: 'm2',
+      async forecast() {
+        throw new Error('offline');
+      },
+    };
+    const series = [seriesFixture()];
+    const run = await runParallelOrchestration({ models: [modelA, failing], series });
+    const input = buildAdvisorInput(run, series);
+    expect(Object.keys(input.groups[0]!.metrics)).toEqual(['m1']);
+    expect(Object.keys(input.overall)).toEqual(['m1']);
+  });
+});
+
+describe('heuristicAdvisorPlan', () => {
+  it('requires at least one model name', () => {
+    expect(() => heuristicAdvisorPlan(evidenceFixture({ modelNames: [] }))).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(evidenceFixture({ modelNames: null as never }))).toThrow(
+      ConfigValidationError,
+    );
+  });
+
+  it('selects the lowest-loss model per group with margin-based confidence', () => {
+    const plan = heuristicAdvisorPlan(evidenceFixture());
+    expect(plan.source).toBe('heuristic');
+    expect(plan.metric).toBe('wql');
+    expect(plan.defaultModel).toBe('m1');
+    expect(plan.decisions).toHaveLength(1);
+    expect(plan.decisions[0]).toMatchObject({
+      groupId: 'g1',
+      mode: 'select',
+      model: 'm1',
+    });
+    expect(plan.decisions[0]!.confidence).toBeCloseTo(0.5, 10);
+    expect(plan.decisions[0]!.rationale).toContain('m1');
+  });
+
+  it('assigns confidence 1 for single-model groups and falls back to the first model', () => {
+    const input = evidenceFixture({
+      modelNames: ['only'],
+      overall: {},
+      groups: [
+        {
+          ...evidenceFixture().groups[0]!,
+          metrics: { only: metricSummary(0.3) },
+        },
+      ],
+    });
+    const plan = heuristicAdvisorPlan(input, 'mae');
+    expect(plan.metric).toBe('mae');
+    expect(plan.defaultModel).toBe('only');
+    expect(plan.decisions[0]!.confidence).toBe(1);
+    expect(plan.decisions[0]!.model).toBe('only');
+  });
+
+  it('handles ties, extra metric models, non-finite metrics and empty groups', () => {
+    const input = evidenceFixture({
+      modelNames: ['m1', 'm2'],
+      overall: {
+        m1: { ...metricSummary(Number.NaN) },
+        m2: metricSummary(0.5),
+      },
+      groups: [
+        {
+          ...evidenceFixture().groups[0]!,
+          id: 'tie',
+          metrics: {
+            m1: metricSummary(0.4),
+            m2: metricSummary(0.4),
+            extra: metricSummary(0.1),
+          },
+        },
+        {
+          ...evidenceFixture().groups[0]!,
+          id: 'no-finite',
+          metrics: { m1: metricSummary(Number.POSITIVE_INFINITY) },
+        },
+      ],
+    });
+    const plan = heuristicAdvisorPlan(input);
+    // m1 has non-finite overall metric, so m2 is the default model.
+    expect(plan.defaultModel).toBe('m2');
+    // Extra metric keys are ignored; ties keep the first listed model with
+    // zero margin confidence.
+    expect(plan.decisions).toHaveLength(1);
+    expect(plan.decisions[0]!.groupId).toBe('tie');
+    expect(plan.decisions[0]!.model).toBe('m1');
+    expect(plan.decisions[0]!.confidence).toBe(0);
+    expect(plan.rationale).toContain('1/2 groups');
+  });
+
+  it('uses a runner-up from the ordered model list and handles a zero runner-up', () => {
+    const plan = heuristicAdvisorPlan(
+      evidenceFixture({
+        modelNames: ['m1', 'm2', 'm3'],
+        overall: { m1: metricSummary(0.2), m2: metricSummary(0.6), m3: metricSummary(0.4) },
+        groups: [
+          {
+            ...evidenceFixture().groups[0]!,
+            metrics: {
+              m1: metricSummary(0),
+              m2: metricSummary(0),
+            },
+          },
+        ],
+      }),
+    );
+    expect(plan.defaultModel).toBe('m1');
+    // Zero runner-up takes the single-model confidence branch.
+    expect(plan.decisions[0]!.confidence).toBe(1);
+    expect(plan.decisions[0]!.rationale).toContain('vs runner-up');
+  });
+
+  it('keeps the runner-up when later models are worse', () => {
+    const plan = heuristicAdvisorPlan(
+      evidenceFixture({
+        modelNames: ['m1', 'm2', 'm3'],
+        overall: { m1: metricSummary(0.2) },
+        groups: [
+          {
+            ...evidenceFixture().groups[0]!,
+            metrics: {
+              m1: metricSummary(0.2),
+              m2: metricSummary(0.4),
+              m3: metricSummary(0.6),
+            },
+          },
+        ],
+      }),
+    );
+    expect(plan.decisions[0]!.model).toBe('m1');
+    expect(plan.decisions[0]!.confidence).toBeCloseTo(0.5, 10);
+  });
+
+  it('handles a second-best that arrives before the best', () => {
+    const plan = heuristicAdvisorPlan(
+      evidenceFixture({
+        modelNames: ['m1', 'm2', 'm3'],
+        overall: { m1: metricSummary(0.2) },
+        groups: [
+          {
+            ...evidenceFixture().groups[0]!,
+            metrics: {
+              m1: metricSummary(0.5),
+              m2: metricSummary(0.3),
+              m3: metricSummary(0.1),
+            },
+          },
+        ],
+      }),
+    );
+    expect(plan.decisions[0]!.model).toBe('m3');
+    expect(plan.decisions[0]!.confidence).toBeCloseTo((0.3 - 0.1) / 0.3, 10);
+  });
+
+  it('handles duplicate metric keys and missing summaries safely', () => {
+    const plan = heuristicAdvisorPlan(
+      evidenceFixture({
+        modelNames: ['m1', 'm1', 'm2'],
+        overall: { m1: metricSummary(0.2) },
+        groups: [
+          {
+            ...evidenceFixture().groups[0]!,
+            metrics: { m2: metricSummary(0.8) },
+          },
+        ],
+      }),
+    );
+    expect(plan.decisions[0]!.model).toBe('m2');
+    expect(plan.decisions[0]!.confidence).toBe(1);
+    expect(plan.decisions[0]!.rationale).not.toContain('runner-up');
+  });
+});
+
+describe('resolveAdvisorDecision', () => {
+  const plan: AdvisorPlan = {
+    source: 'heuristic',
+    metric: 'wql',
+    defaultModel: 'm1',
+    rationale: 'r',
+    decisions: [
+      {
+        groupId: null,
+        mode: 'select',
+        model: 'm2',
+        confidence: 0.5,
+        rationale: 'global',
+      },
+      {
+        groupId: 'g1',
+        mode: 'select',
+        model: 'm1',
+        confidence: 0.9,
+        rationale: 'specific',
+      },
+    ],
+  };
+
+  it('prefers an explicit group decision, then a global decision', () => {
+    expect(resolveAdvisorDecision(plan, 'g1')?.model).toBe('m1');
+    expect(resolveAdvisorDecision(plan, 'g2')?.model).toBe('m2');
+    expect(resolveAdvisorDecision(plan, null)?.model).toBe('m2');
+  });
+
+  it('returns null when no decision applies', () => {
+    expect(resolveAdvisorDecision({ ...plan, decisions: [] }, 'g1')).toBeNull();
+  });
+});
+
+describe('applyAdvisorPlan', () => {
+  const series = [
+    seriesFixture({ id: 'a', group: 'g1' }),
+    seriesFixture({ id: 'b', group: 'g2' }),
+    seriesFixture({ id: 'c', group: undefined }),
+  ];
+  const forecastsByModel = {
+    m1: [forecastOf(4, 1), forecastOf(4, 2), forecastOf(4, 3)],
+    m2: [forecastOf(4, 10), forecastOf(4, 20), forecastOf(4, 30)],
+  };
+  const basePlan: AdvisorPlan = {
+    source: 'heuristic',
+    metric: 'wql',
+    defaultModel: 'm1',
+    rationale: 'base',
+    decisions: [],
+  };
+
+  it('falls back to the default model when no decision applies', () => {
+    const app = applyAdvisorPlan({ plan: basePlan, forecastsByModel, series });
+    expect(app.errors).toEqual([]);
+    expect(app.forecasts).toEqual(forecastsByModel.m1);
+    expect(app.choices.every((c) => c.mode === 'default')).toBe(true);
+    expect(app.choices[0]).toMatchObject({
+      seriesId: 'a',
+      groupId: 'g1',
+      decisionGroupId: null,
+      mode: 'default',
+      model: 'm1',
+      confidence: 1,
+    });
+    expect(app.choices[2]!.groupId).toBe('default');
+  });
+
+  it('applies group and global select decisions and records metadata', () => {
+    const plan: AdvisorPlan = {
+      ...basePlan,
+      decisions: [
+        { groupId: 'g1', mode: 'select', model: 'm2', confidence: 0.8, rationale: 'pick m2' },
+        { groupId: null, mode: 'select', model: 'm1', confidence: 0.6, rationale: 'global m1' },
+      ],
+    };
+    const app = applyAdvisorPlan({ plan, forecastsByModel, series });
+    expect(app.errors).toEqual([]);
+    expect(app.forecasts[0]).toBe(forecastsByModel.m2[0]);
+    expect(app.forecasts[1]).toBe(forecastsByModel.m1[1]);
+    expect(app.choices[0]).toMatchObject({
+      seriesId: 'a',
+      groupId: 'g1',
+      decisionGroupId: 'g1',
+      mode: 'select',
+      model: 'm2',
+      confidence: 0.8,
+      rationale: 'pick m2',
+    });
+    expect(app.choices[1]!.decisionGroupId).toBeNull();
+  });
+
+  it('falls back to the plan default model when a select decision has no model', () => {
+    const plan: AdvisorPlan = {
+      ...basePlan,
+      decisions: [{ groupId: 'g1', mode: 'select', confidence: 0.5, rationale: 'no model' }],
+    };
+    const app = applyAdvisorPlan({ plan, forecastsByModel, series });
+    expect(app.choices[0]!.model).toBe('m1');
+    expect(app.forecasts[0]).toBe(forecastsByModel.m1[0]);
+  });
+
+  it('combines ensemble members with normalized weights', () => {
+    const plan: AdvisorPlan = {
+      ...basePlan,
+      decisions: [
+        {
+          groupId: 'g1',
+          mode: 'ensemble',
+          weights: { m1: 1, m2: 3, unused: 0 },
+          confidence: 0.7,
+          rationale: 'blend',
+        },
+      ],
+    };
+    const app = applyAdvisorPlan({ plan, forecastsByModel, series });
+    expect(app.errors).toEqual([]);
+    expect(app.choices[0]!.mode).toBe('ensemble');
+    expect(app.choices[0]!.weights).toEqual({ m1: 0.25, m2: 0.75 });
+    expect(app.choices[0]!.model).toBeUndefined();
+    expect(app.forecasts[0]).toEqual({
+      point: Array.from({ length: 4 }, () => 0.25 * 1 + 0.75 * 10),
+      quantiles: Array.from({ length: 9 }, () =>
+        Array.from({ length: 4 }, () => 0.25 * 1 + 0.75 * 10),
+      ),
+    });
+    expect(app.forecasts[1]).toBe(forecastsByModel.m1[1]);
+  });
+
+  it('returns the member forecast directly for a single-member ensemble', () => {
+    const plan: AdvisorPlan = {
+      ...basePlan,
+      decisions: [
+        {
+          groupId: 'g1',
+          mode: 'ensemble',
+          weights: { m2: 5 },
+          confidence: 0.5,
+          rationale: 'single',
+        },
+      ],
+    };
+    const app = applyAdvisorPlan({ plan, forecastsByModel, series });
+    expect(app.errors).toEqual([]);
+    expect(app.forecasts[0]).toBe(forecastsByModel.m2[0]);
+    expect(app.choices[0]!.weights).toEqual({ m2: 1 });
+  });
+
+  it('records errors for invalid weights, missing weights and missing member forecasts', () => {
+    const make = (weights?: Record<string, number>) => {
+      const app = applyAdvisorPlan({
+        plan: {
+          ...basePlan,
+          decisions: [
+            {
+              groupId: 'g1',
+              mode: 'ensemble',
+              ...(weights !== undefined ? { weights } : {}),
+              confidence: 0.5,
+              rationale: 'bad',
+            },
+          ],
+        },
+        forecastsByModel,
+        series,
+      });
+      expect(app.forecasts[0]).toBeUndefined();
+      expect(app.errors).toHaveLength(1);
+      expect(app.errors[0]!.seriesId).toBe('a');
+      return app.errors[0]!.message;
+    };
+    expect(make(undefined)).toMatch(/must include weights/);
+    expect(make({ m1: -1 })).toMatch(/finite and >= 0/);
+    expect(make({ m1: Number.NaN })).toMatch(/finite and >= 0/);
+    expect(make({ m1: 0, m2: 0 })).toMatch(/positive weight/);
+    expect(make({ missing: 1 })).toMatch(/Missing forecast for ensemble member/);
+    // Non-group series still resolve through the default selection.
+  });
+
+  it('records errors for missing select forecasts', () => {
+    const app = applyAdvisorPlan({
+      plan: {
+        ...basePlan,
+        defaultModel: 'gone',
+      },
+      forecastsByModel,
+      series,
+    });
+    expect(app.forecasts).toEqual([undefined, undefined, undefined]);
+    expect(app.choices).toEqual([]);
+    expect(app.errors).toHaveLength(3);
+    expect(app.errors[0]!.message).toMatch(/Missing forecast for model "gone"/);
+  });
+});
+
+describe('createOpenAiCompatibleAdvisorClient', () => {
+  it('validates base URL, model, fetch, timeout and temperature', () => {
+    expect(() => createOpenAiCompatibleAdvisorClient({ model: 'm' })).toThrow(LlmAdvisorError);
+    expect(() => createOpenAiCompatibleAdvisorClient({ baseUrl: 'http://x' })).toThrow(
+      /model is required/,
+    );
+    expect(() => createOpenAiCompatibleAdvisorClient({ baseUrl: '  ' })).toThrow(
+      /base URL is required/,
+    );
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({ baseUrl: 'http://x', model: 'm', timeoutMs: 0 }),
+    ).toThrow(/timeoutMs/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'http://x',
+        model: 'm',
+        timeoutMs: Number.NaN,
+      }),
+    ).toThrow(/timeoutMs/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'http://x',
+        model: 'm',
+        temperature: Number.POSITIVE_INFINITY,
+      }),
+    ).toThrow(/temperature/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'http://x',
+        model: 'm',
+        fetchFn: 'nope' as unknown as FetchLike,
+      }),
+    ).toThrow(/fetch implementation/);
+  });
+
+  it('reads base URL, model and API key from TIMESFM_LLM_* environment variables', async () => {
+    vi.stubEnv('TIMESFM_LLM_BASE_URL', 'https://env.example/v1/');
+    vi.stubEnv('TIMESFM_LLM_MODEL', 'env-model');
+    vi.stubEnv('TIMESFM_LLM_API_KEY', 'env-key');
+    let capturedUrl = '';
+    let capturedInit: Parameters<FetchLike>[1];
+    const fetchFn: FetchLike = async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ choices: [{ message: { content: '{"decisions":[]}' } }] });
+        },
+      };
+    };
+    const client = createOpenAiCompatibleAdvisorClient({ fetchFn });
+    expect(client.model).toBe('env-model');
+    const content = await client.complete([{ role: 'user', content: 'hello' }]);
+    expect(content).toBe('{"decisions":[]}');
+    expect(capturedUrl).toBe('https://env.example/v1/chat/completions');
+    expect(capturedInit?.method).toBe('POST');
+    expect(capturedInit?.headers?.authorization).toBe('Bearer env-key');
+    expect(capturedInit?.headers?.['content-type']).toBe('application/json');
+    const body = JSON.parse(capturedInit?.body ?? '{}');
+    expect(body).toMatchObject({
+      model: 'env-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      temperature: 0,
+      stream: false,
+      response_format: { type: 'json_object' },
+    });
+    expect(body.max_tokens).toBeUndefined();
+  });
+
+  it('forwards explicit options, headers, max tokens, timeout and temperature', async () => {
+    let capturedInit: Parameters<FetchLike>[1];
+    const fetchFn: FetchLike = async (_url, init) => {
+      capturedInit = init;
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ choices: [{ message: { content: 'ok' } }] });
+        },
+      };
+    };
+    const client = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1///',
+      model: 'explicit',
+      apiKey: '',
+      timeoutMs: 1234,
+      temperature: 0.25,
+      maxTokens: 64,
+      headers: { 'x-trace': '1' },
+      fetchFn,
+    });
+    await client.complete([{ role: 'assistant', content: 'c' }], { timeoutMs: 50 });
+    const headers = capturedInit?.headers ?? {};
+    expect(headers['x-trace']).toBe('1');
+    expect(headers.authorization).toBeUndefined();
+    const body = JSON.parse(capturedInit?.body ?? '{}');
+    expect(body.model).toBe('explicit');
+    expect(body.temperature).toBe(0.25);
+    expect(body.max_tokens).toBe(64);
+  });
+
+  it('maps HTTP errors without leaking the API key', async () => {
+    const fetchFn: FetchLike = async () => ({
+      ok: false,
+      status: 429,
+      async text() {
+        return 'rate limited';
+      },
+    });
+    const client = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      apiKey: 'super-secret',
+      fetchFn,
+    });
+    await expect(client.complete([])).rejects.toMatchObject({
+      name: 'LlmAdvisorError',
+      status: 429,
+      message: 'LLM request failed with HTTP 429.',
+    });
+  });
+
+  it('rejects invalid JSON responses and missing content', async () => {
+    const make = (text: string) =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'https://x.example/v1',
+        model: 'm',
+        fetchFn: async () => ({
+          ok: true,
+          status: 200,
+          async text() {
+            return text;
+          },
+        }),
+      });
+    await expect(make('not json').complete([])).rejects.toThrow(/not valid JSON/);
+    await expect(make('null').complete([])).rejects.toThrow(/did not contain/);
+    await expect(make('{}').complete([])).rejects.toThrow(/did not contain/);
+    await expect(make('{"choices":[]}').complete([])).rejects.toThrow(/did not contain/);
+    await expect(make('{"choices":[{"message":{"content":42}}]}').complete([])).rejects.toThrow(
+      /did not contain/,
+    );
+  });
+
+  it('wraps transport failures and converts aborts into a timeout error', async () => {
+    const failure = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => {
+        throw new Error('connection reset');
+      },
+    });
+    await expect(failure.complete([])).rejects.toThrow(/LLM request failed: connection reset/);
+    const nonError = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => {
+        throw 'raw';
+      },
+    });
+    await expect(nonError.complete([])).rejects.toThrow(/LLM request failed: raw/);
+
+    const aborting = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      timeoutMs: 5,
+      fetchFn: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        }),
+    });
+    await expect(aborting.complete([])).rejects.toThrow(/timed out after 5 ms/);
+  });
+});
+
+describe('buildAdvisorPrompt', () => {
+  it('builds deterministic messages with rounded aggregate-only evidence', () => {
+    const input = evidenceFixture({
+      metric: 'mase',
+      overall: {
+        m1: { ...metricSummary(0.123456789), wql: Number.NaN },
+      },
+    });
+    const messages = buildAdvisorPrompt(input);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]!.role).toBe('system');
+    expect(messages[0]!.content).toContain('time-series forecasting model router');
+    const payload = JSON.parse(messages[1]!.content);
+    expect(payload.metric).toBe('mase');
+    expect(payload.models).toEqual(['m1', 'm2']);
+    expect(payload.overall.m1.mae).toBe(0.123457);
+    expect(payload.overall.m1.wql).toBeNull();
+    expect(payload.groups[0].seriesCount).toBe(1);
+    expect(payload.groups[0].profile.frequency).toBe('D');
+    expect(payload.groups[0].profile).not.toHaveProperty('history');
+    expect(payload.groups[0].profile).not.toHaveProperty('future');
+    expect(JSON.stringify(payload)).not.toContain('"future"');
+  });
+
+  it('supports an explicit metric override and serializes nested structures', () => {
+    const input = evidenceFixture();
+    const messages = buildAdvisorPrompt(input, 'mae');
+    expect(JSON.parse(messages[1]!.content).metric).toBe('mae');
+  });
+});
+
+describe('parseAdvisorPlan', () => {
+  const context = {
+    modelNames: ['m1', 'm2'],
+    groupIds: ['g1', 'g2'],
+    metric: 'wql' as const,
+    defaultModel: 'm1',
+  };
+
+  it('rejects malformed top-level payloads', () => {
+    expect(() => parseAdvisorPlan('not json', context)).toThrow(LlmAdvisorError);
+    expect(() => parseAdvisorPlan('null', context)).toThrow(/JSON object/);
+    expect(() => parseAdvisorPlan('[]', context)).toThrow(/JSON object/);
+    expect(() => parseAdvisorPlan('{"decisions":{}}', context)).toThrow(/must be an array/);
+    expect(() => parseAdvisorPlan('{"decisions":[null]}', context)).toThrow(/must be an object/);
+    expect(() => parseAdvisorPlan('{"decisions":[[]]}', context)).toThrow(/must be an object/);
+  });
+
+  it('rejects unknown groups, duplicates and non-string group ids', () => {
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"groupId":"nope","mode":"default"}]}', context),
+    ).toThrow(/unknown group/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"groupId":1,"mode":"default"}]}', context),
+    ).toThrow(/groupId must be/);
+    expect(() =>
+      parseAdvisorPlan(
+        '{"decisions":[{"groupId":"g1","mode":"default"},{"groupId":"g1","mode":"default"}]}',
+        context,
+      ),
+    ).toThrow(/Duplicate advisor decision/);
+    expect(() =>
+      parseAdvisorPlan(
+        '{"decisions":[{"groupId":null,"mode":"default"},{"mode":"default"}]}',
+        context,
+      ),
+    ).toThrow(/Duplicate advisor decision for group null/);
+  });
+
+  it('validates modes, models, weights and confidence', () => {
+    expect(() => parseAdvisorPlan('{"decisions":[{"mode":"other"}]}', context)).toThrow(
+      /mode must be/,
+    );
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"select","model":"nope"}]}', context),
+    ).toThrow(/known model/);
+    expect(() => parseAdvisorPlan('{"decisions":[{"mode":"select"}]}', context)).toThrow(
+      /known model/,
+    );
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"ensemble","weights":[]}]}', context),
+    ).toThrow(/weights must be an object/);
+    expect(() => parseAdvisorPlan('{"decisions":[{"mode":"ensemble"}]}', context)).toThrow(
+      /weights must be an object/,
+    );
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"ensemble","weights":{"x":1}}]}', context),
+    ).toThrow(/unknown model/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"ensemble","weights":{"m1":-1}}]}', context),
+    ).toThrow(/finite number >= 0/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"ensemble","weights":{"m1":"1"}}]}', context),
+    ).toThrow(/finite number >= 0/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"ensemble","weights":{"m1":0}}]}', context),
+    ).toThrow(/positive value/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"default","confidence":"high"}]}', context),
+    ).toThrow(/confidence must be a finite number/);
+    expect(() =>
+      parseAdvisorPlan('{"decisions":[{"mode":"default","confidence":null}]}', context),
+    ).toThrow(/confidence must be a finite number/);
+  });
+
+  it('normalizes valid decisions with weights, confidence and rationale', () => {
+    const plan = parseAdvisorPlan(
+      JSON.stringify({
+        defaultModel: 'm2',
+        rationale: 'overall best',
+        decisions: [
+          {
+            groupId: 'g1',
+            mode: 'select',
+            model: 'm2',
+            confidence: 2,
+            rationale: 'long'.repeat(200),
+          },
+          { groupId: null, mode: 'ensemble', weights: { m1: 1, m2: 3 } },
+          { groupId: 'g2', mode: 'default', confidence: -1 },
+        ],
+      }),
+      { ...context, maxRationaleLength: 100 },
+      'llm-model',
+    );
+    expect(plan.source).toBe('llm');
+    expect(plan.metric).toBe('wql');
+    expect(plan.defaultModel).toBe('m2');
+    expect(plan.model).toBe('llm-model');
+    expect(plan.rationale).toBe('overall best');
+    expect(plan.decisions).toHaveLength(3);
+    expect(plan.decisions[0]).toMatchObject({
+      groupId: 'g1',
+      mode: 'select',
+      model: 'm2',
+      confidence: 1,
+    });
+    expect(plan.decisions[0]!.rationale).toHaveLength(100);
+    expect(plan.decisions[1]).toMatchObject({
+      groupId: null,
+      mode: 'ensemble',
+      weights: { m1: 0.25, m2: 0.75 },
+      confidence: 0.5,
+    });
+    expect(plan.decisions[1]!.model).toBeUndefined();
+    expect(plan.decisions[2]).toMatchObject({
+      groupId: 'g2',
+      mode: 'default',
+      confidence: 0,
+      rationale: '',
+    });
+    expect(plan.decisions[2]!.model).toBeUndefined();
+  });
+
+  it('accepts omitted decisions and default rationale rules', () => {
+    const plan = parseAdvisorPlan('{}', context);
+    expect(plan.source).toBe('llm');
+    expect(plan.defaultModel).toBe('m1');
+    expect(plan.decisions).toEqual([]);
+    expect(plan.rationale).toBe('');
+    expect(plan.model).toBeUndefined();
+    const noRationale = parseAdvisorPlan(
+      '{"decisions":[{"groupId":"g1","mode":"select","model":"m1","rationale":null}]}',
+      context,
+    );
+    expect(noRationale.decisions[0]!.rationale).toBe('');
+  });
+
+  it('rejects invalid defaultModel values', () => {
+    expect(() => parseAdvisorPlan('{"defaultModel":"nope"}', context)).toThrow(
+      /defaultModel must be one of/,
+    );
+    expect(() => parseAdvisorPlan('{"defaultModel":3}', context)).toThrow(
+      /defaultModel must be one of/,
+    );
+  });
+});
+
+describe('LlmForecastAdvisor', () => {
+  it('validates the client in the constructor and exposes its metric', () => {
+    expect(() => new LlmForecastAdvisor(null as unknown as AdvisorLlmClient)).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => new LlmForecastAdvisor({} as unknown as AdvisorLlmClient)).toThrow(
+      ConfigValidationError,
+    );
+    const client: AdvisorLlmClient = {
+      async complete() {
+        return '{}';
+      },
+    };
+    expect(new LlmForecastAdvisor(client).metric).toBe('wql');
+    expect(new LlmForecastAdvisor(client, { metric: 'mae' }).metric).toBe('mae');
+  });
+
+  it('returns a validated LLM plan and forwards timeout options', async () => {
+    const calls: Array<{ messages: readonly unknown[]; options?: { timeoutMs?: number } }> = [];
+    const client: AdvisorLlmClient = {
+      model: 'fake-llm',
+      async complete(messages, options) {
+        calls.push({ messages, options });
+        return JSON.stringify({
+          defaultModel: 'm2',
+          decisions: [{ groupId: 'g1', mode: 'select', model: 'm2', confidence: 0.75 }],
+        });
+      },
+    };
+    const advisor = new LlmForecastAdvisor(client, {
+      metric: 'mae',
+      timeoutMs: 1500,
+      maxRationaleLength: 20,
+    });
+    const input = evidenceFixture();
+    const plan = await advisor.recommend(input);
+    expect(plan.source).toBe('llm');
+    expect(plan.model).toBe('fake-llm');
+    expect(plan.metric).toBe('mae');
+    expect(plan.defaultModel).toBe('m2');
+    expect(plan.decisions[0]).toMatchObject({ model: 'm2', confidence: 0.75 });
+    expect(calls[0]!.options).toEqual({ timeoutMs: 1500 });
+  });
+
+  it('falls back to the first model when no overall metrics are finite', async () => {
+    const client: AdvisorLlmClient = {
+      async complete() {
+        return '{}';
+      },
+    };
+    const plan = await new LlmForecastAdvisor(client).recommend(evidenceFixture({ overall: {} }));
+    expect(plan.source).toBe('llm');
+    expect(plan.defaultModel).toBe('m1');
+  });
+
+  it('uses the input metric when no metric is configured and omits timeout options', async () => {
+    let received: { timeoutMs?: number } | undefined = { timeoutMs: 1 };
+    const client: AdvisorLlmClient = {
+      async complete(messages, options) {
+        received = options;
+        const user = messages.find((m) => m.role === 'user');
+        const parsed = JSON.parse(user!.content);
+        expect(parsed.metric).toBe('mase');
+        return '{"decisions":[]}';
+      },
+    };
+    const advisor = new LlmForecastAdvisor(client);
+    const plan = await advisor.recommend(evidenceFixture({ metric: 'mase' }));
+    expect(plan.metric).toBe('mase');
+    expect(plan.defaultModel).toBe('m1');
+    expect(received).toBeUndefined();
+  });
+
+  it('falls back to the heuristic when the client fails or returns invalid JSON', async () => {
+    const failing: AdvisorLlmClient = {
+      async complete() {
+        throw new Error('service down');
+      },
+    };
+    const fallbackPlan = await new LlmForecastAdvisor(failing).recommend(evidenceFixture());
+    expect(fallbackPlan.source).toBe('heuristic');
+    expect(fallbackPlan.rationale).toContain('LLM unavailable: service down');
+    expect(fallbackPlan.defaultModel).toBe('m1');
+
+    const invalid: AdvisorLlmClient = {
+      async complete() {
+        return 'not json';
+      },
+    };
+    const invalidPlan = await new LlmForecastAdvisor(invalid).recommend(evidenceFixture());
+    expect(invalidPlan.source).toBe('heuristic');
+    expect(invalidPlan.rationale).toContain('LLM unavailable: Advisor response is not valid JSON.');
+  });
+
+  it('throws when fallback is disabled', async () => {
+    const failing: AdvisorLlmClient = {
+      async complete() {
+        throw new Error('service down');
+      },
+    };
+    await expect(
+      new LlmForecastAdvisor(failing, { allowFallback: false }).recommend(evidenceFixture()),
+    ).rejects.toThrow(/LLM advisor failed: service down/);
+
+    const invalid: AdvisorLlmClient = {
+      async complete() {
+        return '{"decisions":{}}';
+      },
+    };
+    await expect(
+      new LlmForecastAdvisor(invalid, { allowFallback: false }).recommend(evidenceFixture()),
+    ).rejects.toBeInstanceOf(LlmAdvisorError);
+  });
+});
+
+describe('orchestrateForecasts', () => {
+  function pipelineModels(calls: string[] = []): OrchestrationModel[] {
+    return [
+      modelFixture('m1', async (s) => forecastOf(s.horizon, 14), calls),
+      modelFixture(
+        'm2',
+        async (s) => {
+          const values = s.future ?? [];
+          const point = Array.from({ length: s.horizon }, (_, i) => values[i] ?? 13);
+          return {
+            point,
+            quantiles: Array.from({ length: 9 }, (_, q) => point.map((v) => v + (q - 4) * 0.1)),
+          };
+        },
+        calls,
+      ),
+    ];
+  }
+
+  it('runs the deterministic heuristic pipeline by default', async () => {
+    const series = [
+      seriesFixture({ id: 'a', group: 'g1' }),
+      seriesFixture({ id: 'b', group: 'g2' }),
+    ];
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series,
+      concurrency: 2,
+    });
+    expect(outcome.run.modelNames).toEqual(['m1', 'm2']);
+    expect(outcome.input.metric).toBe('wql');
+    expect(outcome.plan.source).toBe('heuristic');
+    expect(outcome.application.errors).toEqual([]);
+    // m2 is closer to the future values for both groups.
+    expect(outcome.application.choices.every((c) => c.model === 'm2')).toBe(true);
+    expect(outcome.recommendedMetrics).not.toBeNull();
+    expect(outcome.recommendedMetrics!.windows).toBe(2);
+    expect(outcome.recommendedNormalizedMase).toBe(0);
+  });
+
+  it('uses the advisor metric when no pipeline metric is given', async () => {
+    const advisor = new LlmForecastAdvisor(
+      {
+        async complete(messages) {
+          const user = messages.find((m) => m.role === 'user');
+          const payload = JSON.parse(user!.content);
+          expect(payload.metric).toBe('mae');
+          return '{"decisions":[]}';
+        },
+      },
+      { metric: 'mae' },
+    );
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      advisor,
+    });
+    expect(outcome.input.metric).toBe('mae');
+    expect(outcome.plan.metric).toBe('mae');
+    expect(outcome.plan.source).toBe('llm');
+  });
+
+  it('lets an explicit pipeline metric override the advisor metric', async () => {
+    const result = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      metric: 'mase',
+      advisor: new LlmForecastAdvisor(
+        {
+          async complete() {
+            return '{"decisions":[]}';
+          },
+        },
+        { metric: 'mae' },
+      ),
+    });
+    expect(result.input.metric).toBe('mase');
+    expect(result.plan.metric).toBe('mase');
+  });
+
+  it('continues when the advisor falls back after a failure', async () => {
+    const advisor = new LlmForecastAdvisor({
+      async complete() {
+        throw new Error('offline');
+      },
+    });
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      advisor,
+    });
+    expect(outcome.plan.source).toBe('heuristic');
+    expect(outcome.plan.rationale).toContain('LLM unavailable');
+    expect(outcome.application.errors).toEqual([]);
+  });
+
+  it('handles forecasts without future data and empty model output', async () => {
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture({ future: undefined })],
+    });
+    expect(outcome.recommendedMetrics).toBeNull();
+    expect(outcome.recommendedNormalizedMase).toBeNull();
+    expect(outcome.plan.decisions).toEqual([]);
+  });
+
+  it('applies LLM ensemble plans through the full pipeline', async () => {
+    const advisor = new LlmForecastAdvisor({
+      async complete() {
+        return JSON.stringify({
+          defaultModel: 'm1',
+          decisions: [
+            {
+              groupId: 'g1',
+              mode: 'ensemble',
+              weights: { m1: 0.5, m2: 0.5 },
+              confidence: 0.9,
+              rationale: 'blend both',
+            },
+          ],
+        });
+      },
+    });
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      advisor,
+    });
+    expect(outcome.plan.source).toBe('llm');
+    expect(outcome.application.choices[0]).toMatchObject({
+      mode: 'ensemble',
+      weights: { m1: 0.5, m2: 0.5 },
+    });
+    expect(outcome.application.errors).toEqual([]);
+    expect(outcome.recommendedMetrics).not.toBeNull();
+  });
+});

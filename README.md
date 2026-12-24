@@ -34,7 +34,8 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Covariate support** — dynamic/static numerical & categorical exogenous variables (XReg, Ridge + OneHot)
 - **Hierarchical reconciliation** — bottom-up, OLS, WLS and MinT coherent forecasts
 - **Joint multivariate forecasting** — residual copula/VAR dependence layer over TimesFM marginals (deterministic joint samples, aggregate quantiles, event probabilities) and a native Chronos-2 ONNX backend with joint attention and known-future covariates (with a verified model downloader and CI cache)
-- **Forecast ensembling and advisor** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization), `AdaptiveEnsemble` (online Hedge weights with optional floor) and `FeatureGatedCombiner` (softmax feature gate) for blending probabilistic backends, plus an agentic planning layer (`profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`) encoding the measured GIFT-Eval ablations; equal-weight TimesFM 2.5 + Chronos-2 blending reaches GIFT-Eval subset WQL **0.1822** (vs 0.1913 TimesFM / 0.1799 Chronos-2) and improves normalized MASE 0.6765 → **0.6580**, while Chronos-2 + Chronos-3 Tiny (cross-learning) reaches normMASE **0.6484**; Chronos-3 Small with cross-learning is the strongest CPU checkpoint (normMASE **0.6153**, WQL **0.1725**); no pre-fitted learned combiner is shipped because leave-one-config-out gating degraded WQL
+- **Forecast ensembling and advisor** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization), `AdaptiveEnsemble` (online Hedge weights with optional floor) and `FeatureGatedCombiner` (softmax feature gate) for blending probabilistic backends, plus an agentic planning layer (`profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`) encoding the measured GIFT-Eval ablations; equal-weight TimesFM 2.5 + Chronos-2 blending reaches 21-configuration GIFT-Eval subset WQL **0.1822** (vs 0.1913 TimesFM / 0.1799 Chronos-2) and improves normalized MASE 0.6765 → **0.6580**, while Chronos-2 + Chronos-3 Tiny (cross-learning) reaches normMASE **0.6484**; Chronos-3 Small with cross-learning is the strongest CPU checkpoint (normMASE **0.6153**, WQL **0.1725**); no pre-fitted learned combiner is shipped because leave-one-config-out gating degraded WQL
+- **Multi-model orchestration and offline adaptive recommendation** — `runParallelOrchestration`, `buildAdvisorInput`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `applyAdvisorPlan` and `orchestrateForecasts` run configurable named backends in parallel over the same series with per-job error isolation and caching, derive per-group routing or weighted-ensemble plans from aggregate validation evidence, optionally query a provider-agnostic OpenAI-compatible LLM advisor (DeepSeek / Zhipu / local server; credentials only from `TIMESFM_LLM_*` env vars, strict JSON validation, deterministic heuristic fallback) and score the recommendation with GIFT-Eval metrics and seasonal-naive-normalized geometric MASE; plans contain only group/model/weight choices and can be applied later to new unlabeled series by group id. See [`docs/ORCHESTRATION.md`](./docs/ORCHESTRATION.md)
 - **Benchmark protocol adapters** — fev-bench, GIFT-Eval and ProbTS loaders, metrics, joint scoring rules and bootstrap suite evaluation
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
@@ -414,54 +415,63 @@ Episodes count the evaluated windows for the `--max-series 10` default (10 serie
 
 `pnpm benchmark:accuracy` runs the bundled monthly/daily/hourly suites and deterministic fixtures and fails (`--check`) when a suite has `mae_vs_naive >= 1`, `wql_vs_naive >= 1`, `mase >= 1`, or 80% coverage outside `0.70..0.95`.
 
-#### GIFT-Eval head-to-head (TimesFM 2.5, Chronos-2, Chronos-3 Tiny)
+#### GIFT-Eval head-to-head (all 97 configurations)
 
-`pnpm benchmark:gift-eval` runs all three shipped ONNX backends on identical
-real `Salesforce/GiftEvalParquet` windows (21 short-term configs across all
-seven GIFT-Eval domains, 940 windows) with the leaderboard metric definitions
-(GluonTS seasonality, MASE, per-config GluonTS `MeanWeightedSumQuantileLoss`
-WQL macro-averaged over configs, 80% coverage) and paired comparisons. Full methodology and tables:
+`pnpm benchmark:gift-eval` runs TimesFM 2.5, Chronos-2 and Chronos-3
+(Tiny/Mini/Small) on identical real `Salesforce/GiftEvalParquet` windows with
+the leaderboard metric definitions (GluonTS seasonality, MASE, per-config
+GluonTS `MeanWeightedSumQuantileLoss` WQL macro-averaged over configs, 80%
+coverage) and paired comparisons. The primary study covers **all 97
+configurations** (short 55 / medium 21 / long 21, 939 evaluated windows at the
+10-per-configuration cap; 4145 windows are available in the deterministic
+50-per-configuration dataset).
+
+| Model                               | Windows |    MAE |  MASE |    WQL | 80% coverage | normMASE (geo) |
+| ----------------------------------- | ------: | -----: | ----: | -----: | -----------: | -------------: |
+| Chronos-3 Small (cross)             |     937 | 257.59 | 2.552 | 0.5733 |        0.822 |     **0.6838** |
+| Ensemble equal (TF + Small)         |     937 | 246.53 | 2.505 | 0.3902 |        0.815 |         0.6863 |
+| Ensemble equal (TF + Ch2 + Small)   |     936 | 242.22 | 2.502 | 0.4057 |        0.801 |         0.6868 |
+| Ensemble equal (TF + Ch2)           |     936 | 237.16 | 2.490 | 0.3244 |        0.785 |         0.6941 |
+| Ensemble adaptive (Hedge, TF + Ch2) |     936 | 238.97 | 2.484 | 0.2509 |        0.782 |         0.6954 |
+| TimesFM 2.5                         |     937 | 242.59 | 2.490 | 0.2160 |        0.791 |         0.6984 |
+| Chronos-3 Mini (cross)              |     937 | 232.96 | 2.745 | 0.9112 |        0.823 |         0.6996 |
+| Chronos-3 Tiny (cross)              |     937 | 230.27 | 2.582 | 0.5638 |        0.820 |         0.7042 |
+| Chronos-2                           |     936 | 245.41 | 2.530 | 0.4430 |        0.765 |         0.7079 |
+| Seasonal naive                      |     937 | 323.82 | 3.066 | 0.3525 |        0.092 |          1.000 |
+
+Full methodology and tables:
 [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md) and
 [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md).
+Macro-WQL on the 10-window sample is dominated by one configuration
+(`bitbrains_fast_storage_5T_short`) whose pooled `Σ|y|` denominator is small
+and where a single 16× scale-shift window makes Chronos-3 overshoot; a
+50-window recheck (45 finite-future windows) restores that configuration to
+TimesFM 2.5 normMASE 0.7332 / WQL 0.5087 vs Chronos-3 Small 3.3211 / 0.6501.
+Excluding it (96 configurations), the ordering matches the public
+leaderboard: Small 0.6626, Mini 0.6731, Tiny 0.6842, Chronos-2 0.6911,
+TimesFM 2.5 0.6959 (WQL 0.175–0.184 for all five). The per-configuration
+winner is spread across models (Small 44/97, TimesFM 2.5 16, Chronos-2 13,
+Mini 13, Tiny 11), giving an in-sample per-configuration oracle bound of
+0.6431. The offline advisor (`benchmark-advisor.mts`, validation/holdout
+split 471/468 windows) matches Chronos-3 Small's held-out normMASE with
+per-config selection (0.6556 vs 0.6557) and reaches the best holdout MAE
+(159.41).
 
-| Model                               | Windows |  MASE |    WQL | 80% coverage | normMASE (geo) |
-| ----------------------------------- | ------: | ----: | -----: | -----------: | -------------: |
-| TimesFM 2.5                         |     940 | 3.355 | 0.1913 |        0.803 |         0.6765 |
-| Chronos-2                           |     940 | 3.260 | 0.1799 |        0.770 |         0.6621 |
-| Chronos-3 Tiny (cross)              |     940 | 3.135 | 0.1798 |        0.834 |         0.6520 |
-| Chronos-3 Small (cross)             |     940 | 2.933 | 0.1725 |        0.834 |         0.6153 |
-| Chronos-3 Large (int8, 8-row cross) |     940 | 3.213 | 0.1749 |        0.833 |         0.6237 |
-| Ensemble equal (TF + Ch2)           |     940 | 3.252 | 0.1822 |        0.791 |         0.6580 |
-| Ensemble equal (TF + Ch3)           |     940 | 3.224 | 0.1835 |        0.820 |         0.6540 |
-| Ensemble equal (Ch2 + Ch3)          |     940 | 3.151 | 0.1776 |        0.801 |         0.6484 |
-| Ensemble equal (TF+Ch2+Ch3)         |     940 | 3.196 | 0.1802 |        0.802 |         0.6498 |
-| Seasonal naive                      |     940 | 4.428 | 0.3344 |        0.116 |          1.000 |
-
-Paired head-to-head: Chronos-3 Tiny with cross-learning beats TimesFM 2.5 on
-WQL (geometric-mean ratio 0.9206, 544 wins / 365 losses) and MAE (0.9217), and
-beats Chronos-2 on WQL (0.9478, 507W/402L) and MAE (0.9219). Equal-weight
-Vincentized ensembles are label-free: with cross-learning Tiny, Ch2+Ch3 gives
-the best config-averaged normMASE (**0.6484**) and macro WQL (**0.1776**),
-TF+Ch3 the best MAE (147.90). Chronos-3 cross-learning group attention
-(dynamic-batch `group_ids`, verified against the official PyTorch pipeline)
-improves independent Tiny from normMASE 0.6603 / WQL 0.1825 / MAE 151.26 to
-**0.6520** / **0.1798** / **146.70**, and independent Small from 0.6422 /
-0.1747 / 151.51 to **0.6153** / **0.1725** / **142.70**. On the public
-97-config leaderboard no shipped weight set is SOTA; the report lists the
-leaders, roadmap, and notes that TimesFM-3 is intentionally unsupported for
-license reasons. Trend differencing plus size scaling shows Mini independent
-at WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (cross-learning 0.6398) and
-Small (independent) WQL 0.1747 / MASE 3.051 / normMASE 0.6422; Small
-cross-learning is the best CPU result (normMASE 0.6153, WQL 0.1725), and
-native-context Small independent reaches normMASE 0.6407 / MAE 149.38
-(cross-learning at 32768: 0.6164). Base cross-learning reaches 0.6492. Small +
-Mini gives the best independent ensemble normMASE 0.6413 and TimesFM 2.5 +
-Mini the best independent macro MAE 147.42. Chronos-3 Large (1.1B) is
-evaluated on CPU through a float16 export + int8 quantization (0.6237,
-WQL 0.1749, MAE 145.89; Small with the same 8-row batches scores 0.6197), and
-the third-party survey (TiRex-2 Apache-2.0 ONNX reaches 0.6672 raw / 0.6623
+On the 21-configuration short-term ablation subset (940 windows) Chronos-3
+cross-learning group attention (dynamic-batch `group_ids`, verified against
+the official PyTorch pipeline) improves independent Tiny from normMASE 0.6603
+/ WQL 0.1825 / MAE 151.26 to **0.6520** / **0.1798** / **146.70** and
+independent Small from 0.6422 / 0.1747 / 151.51 to **0.6153** / **0.1725** /
+**142.70**; the best equal-weight subset ensemble is Ch2+Ch3 (0.6484 /
+0.1776), Small cross-learning remains the best CPU point (0.6153 / 0.1725),
+native-context Small reaches 0.6407 independent and 0.6164 cross-learning,
+Base cross-learning reaches 0.6492, and Chronos-3 Large (1.1B) via float16
+export + int8 quantization reaches 0.6237 / 0.1749 / 145.89 with 8-row
+batches. The third-party survey (TiRex-2 Apache-2.0 ONNX 0.6672 raw / 0.6623
 with its official post-processor) confirms that no portable Apache-2.0
-checkpoint beats Small cross-learning on this subset.
+checkpoint beats Small cross-learning. On the public leaderboard no shipped
+weight set is SOTA; the report lists the leaders, roadmap, and notes that
+TimesFM-3 is intentionally unsupported for license reasons.
 
 ## ForecastConfig Reference
 
@@ -633,6 +643,7 @@ timesfm-ts/
 │   │   │   ├── chronos2.ts         # Engine-agnostic Chronos-2 forecaster
 │   │   │   ├── chronos3.ts         # Engine-agnostic Chronos-3 forecaster
 │   │   │   ├── forecast-advisor.ts # Agentic plan advisor + feature-gated combiner
+│   │   │   ├── orchestration.ts    # Multi-model parallel run, LLM/heuristic routing, ensembles
 │   │   │   ├── preprocessor.ts     # Data preprocessing
 │   │   │   ├── postprocessor.ts    # Output postprocessing
 │   │   │   ├── downloader.ts       # Shared download engine (proxy, retries, hashing, zip)
@@ -642,7 +653,7 @@ timesfm-ts/
 │   │   │   ├── xreg/               # XReg engine + OneHotEncoder (subpath ./xreg)
 │   │   │   ├── hierarchical/       # Summing matrix, reconciliation, orchestration (subpath ./hierarchical)
 │   │   │   ├── multivariate/       # Copula/VAR dependence layer, joint sampling, scoring (subpath ./multivariate)
-│   │   │   └── benchmarks/         # fev-bench / GIFT-Eval / ProbTS adapters, metrics, runner (subpath ./benchmarks)
+│   │   │   └── benchmarks/         # fev-bench / GIFT-Eval (97-config catalogue) / ProbTS adapters, metrics, runner (subpath ./benchmarks)
 │   │   └── test/                   # Unit + integration test suites
 │   ├── timesfm-node/               # Node.js engine + Chronos-2/Chronos-3 backends
 │   │   ├── src/
@@ -743,15 +754,16 @@ pnpm run check:latest
 
 ## Documentation & Reports
 
-| Resource          | Description                                                                      | URL                                                                                                |
-| ----------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 📚 **API Docs**   | Full TypeDoc reference for all packages                                          | [agentix-e.github.io/timesfm-ts/api/](https://agentix-e.github.io/timesfm-ts/api/)                 |
-| 📊 **Benchmark**  | Inference latency, throughput & accuracy reports (Node.js + WASM)                | [agentix-e.github.io/timesfm-ts/benchmark/](https://agentix-e.github.io/timesfm-ts/benchmark/)     |
-| 📈 **Coverage**   | Line, branch, function & statement coverage (≥95% on all covered source modules) | [agentix-e.github.io/timesfm-ts/coverage/](https://agentix-e.github.io/timesfm-ts/coverage/)       |
-| 📦 **npm (core)** | `@agentix-e/timesfm-core`                                                        | [npmjs.com/package/@agentix-e/timesfm-core](https://www.npmjs.com/package/@agentix-e/timesfm-core) |
-| 📦 **npm (node)** | `@agentix-e/timesfm-node`                                                        | [npmjs.com/package/@agentix-e/timesfm-node](https://www.npmjs.com/package/@agentix-e/timesfm-node) |
-| 📦 **npm (web)**  | `@agentix-e/timesfm-web`                                                         | [npmjs.com/package/@agentix-e/timesfm-web](https://www.npmjs.com/package/@agentix-e/timesfm-web)   |
-| 📦 **npm (cli)**  | `@agentix-e/timesfm-cli`                                                         | [npmjs.com/package/@agentix-e/timesfm-cli](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   |
+| Resource             | Description                                                                       | URL                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 📚 **API Docs**      | Full TypeDoc reference for all packages                                           | [agentix-e.github.io/timesfm-ts/api/](https://agentix-e.github.io/timesfm-ts/api/)                 |
+| 📊 **Benchmark**     | Inference latency, throughput & accuracy reports (Node.js + WASM)                 | [agentix-e.github.io/timesfm-ts/benchmark/](https://agentix-e.github.io/timesfm-ts/benchmark/)     |
+| 📈 **Coverage**      | Line, branch, function & statement coverage (≥95% on all covered source modules)  | [agentix-e.github.io/timesfm-ts/coverage/](https://agentix-e.github.io/timesfm-ts/coverage/)       |
+| 📦 **npm (core)**    | `@agentix-e/timesfm-core`                                                         | [npmjs.com/package/@agentix-e/timesfm-core](https://www.npmjs.com/package/@agentix-e/timesfm-core) |
+| 📦 **npm (node)**    | `@agentix-e/timesfm-node`                                                         | [npmjs.com/package/@agentix-e/timesfm-node](https://www.npmjs.com/package/@agentix-e/timesfm-node) |
+| 📦 **npm (web)**     | `@agentix-e/timesfm-web`                                                          | [npmjs.com/package/@agentix-e/timesfm-web](https://www.npmjs.com/package/@agentix-e/timesfm-web)   |
+| 📦 **npm (cli)**     | `@agentix-e/timesfm-cli`                                                          | [npmjs.com/package/@agentix-e/timesfm-cli](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   |
+| 🧭 **Orchestration** | Multi-model parallel runs, offline/LLM routing, ensembles, GIFT-Eval advisor flow | [`docs/ORCHESTRATION.md`](./docs/ORCHESTRATION.md)                                                 |
 
 ## System Requirements
 
