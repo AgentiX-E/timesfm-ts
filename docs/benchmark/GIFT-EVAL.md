@@ -774,6 +774,39 @@ checkpoints; the library exposes `ForecastAdvisor` /
 such experts or a learned router can plug them in without changing the
 pipeline.
 
+### TW3Cast-style specialists and frozen routing on CPU
+
+TW3Cast (Thierry & Rochet, 2026) reaches third place on the public board with
+no agent and no LLM: a frozen table over lightly fine-tuned Chronos-2 / TiRex /
+Toto experts (LoRA or full fine-tunes trained on the training split), one of
+four modes per configuration (specialist, quantile blend containing a
+specialist, base-model blend, or a backtest tournament), guarded by a dual
+accuracy + calibration criterion, an asymmetric margin and conservative
+per-window gating. Its own ablation shows why naive per-config routing is not
+enough: the best single base model ranks 33.8, serving the tournament
+everywhere ranks 38.0, and the full frozen router ranks 19.4 — routing helps
+only when the table is built conservatively from a proper training split.
+
+A CPU-only reproduction of the fine-tuning leg is not feasible in this sandbox
+(Chronos-2/TiRex/Toto full or LoRA fine-tuning needs GPU hours and the upstream
+`chronos-forecasting` training stack), so the cheapest CPU proxy — a
+per-(configuration, model) "calibration specialist" that shifts the point
+median and each quantile by the empirical residual quantile fitted on the 25
+validation windows — was tested on the same 97-configuration holdout (2068
+windows). It degrades normalized MASE substantially: Chronos-3 Small moves
+from 0.6815 to 0.7183 (delta +0.0739, paired config-cluster bootstrap 95 % CI
+[0.0189, 0.1488]), while WQL stays at 0.0683 and MAE only improves from 764.63
+to 758.73; selecting calibrated models reaches 0.7305. Conservative gated
+selection over raw forecasts (switch away from the global winner only when the
+validation gain exceeds a 0.02–0.2 relative margin and calibration is within
+0.1 of 0.8 coverage) lands at 0.6847–0.6907 normalized MASE, never beating
+best-fixed Small (0.6815). Shift calibration is therefore not shipped as a
+substitute for fine-tuned experts; TW3Cast's gain comes from the specialists
+themselves, and reproducing it needs GPU fine-tuning plus a training-split
+routing table. The library already provides the integration surface
+(`ForecastAdvisor`, `LearnedRouterAdvisor`, serializable plans and per-series
+decisions) for such experts when they are trained outside the CPU sandbox.
+
 ### Third-party ONNX checkpoints: licence survey and TiRex-2
 
 Stronger public models on the full leaderboard were surveyed for licence and
