@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-cli",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "type": "module",
   "description": "Command-line interface for TimesFM, Chronos-2 and Chronos-3 — verified model downloads, CSV forecasting and multi-model orchestration",
   "main": "./dist/cli.js",

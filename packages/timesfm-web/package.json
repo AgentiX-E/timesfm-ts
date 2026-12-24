@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/timesfm-web",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "description": "Browser inference engine for TimesFM 2.5, Chronos-2 and Chronos-3 — WebAssembly, WebGPU and WebGL forecasting with the complete backend-agnostic API surface",
   "type": "module",
   "main": "./dist/index.js",

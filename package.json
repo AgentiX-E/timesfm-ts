@@ -1,6 +1,6 @@
 {
   "name": "timesfm-ts",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "private": true,
   "description": "TypeScript/Node.js forecasting runtime for TimesFM 2.5, Chronos-2 and Chronos-3 — zero-shot time-series forecasting on ONNX Runtime with ensembling and agentic model orchestration",
   "scripts": {
