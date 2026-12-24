@@ -415,48 +415,52 @@ Episodes count the evaluated windows for the `--max-series 10` default (10 serie
 
 `pnpm benchmark:accuracy` runs the bundled monthly/daily/hourly suites and deterministic fixtures and fails (`--check`) when a suite has `mae_vs_naive >= 1`, `wql_vs_naive >= 1`, `mase >= 1`, or 80% coverage outside `0.70..0.95`.
 
-#### GIFT-Eval head-to-head (all 97 configurations)
+#### GIFT-Eval head-to-head (all 97 configurations, 50 windows each)
 
 `pnpm benchmark:gift-eval` runs TimesFM 2.5, Chronos-2 and Chronos-3
 (Tiny/Mini/Small) on identical real `Salesforce/GiftEvalParquet` windows with
 the leaderboard metric definitions (GluonTS seasonality, MASE, per-config
 GluonTS `MeanWeightedSumQuantileLoss` WQL macro-averaged over configs, 80%
-coverage) and paired comparisons. The primary study covers **all 97
-configurations** (short 55 / medium 21 / long 21, 939 evaluated windows at the
-10-per-configuration cap; 4145 windows are available in the deterministic
-50-per-configuration dataset).
+coverage) and paired comparisons. The primary study scores **all 97
+configurations** (short 55 / medium 21 / long 21) across **all 4145
+deterministic windows** (50 per configuration; 4128–4129 scored after masking
+all-NaN futures) with context capped at 2048.
 
-| Model                               | Windows |    MAE |  MASE |    WQL | 80% coverage | normMASE (geo) |
-| ----------------------------------- | ------: | -----: | ----: | -----: | -----------: | -------------: |
-| Chronos-3 Small (cross)             |     937 | 257.59 | 2.552 | 0.5733 |        0.822 |     **0.6838** |
-| Ensemble equal (TF + Small)         |     937 | 246.53 | 2.505 | 0.3902 |        0.815 |         0.6863 |
-| Ensemble equal (TF + Ch2 + Small)   |     936 | 242.22 | 2.502 | 0.4057 |        0.801 |         0.6868 |
-| Ensemble equal (TF + Ch2)           |     936 | 237.16 | 2.490 | 0.3244 |        0.785 |         0.6941 |
-| Ensemble adaptive (Hedge, TF + Ch2) |     936 | 238.97 | 2.484 | 0.2509 |        0.782 |         0.6954 |
-| TimesFM 2.5                         |     937 | 242.59 | 2.490 | 0.2160 |        0.791 |         0.6984 |
-| Chronos-3 Mini (cross)              |     937 | 232.96 | 2.745 | 0.9112 |        0.823 |         0.6996 |
-| Chronos-3 Tiny (cross)              |     937 | 230.27 | 2.582 | 0.5638 |        0.820 |         0.7042 |
-| Chronos-2                           |     936 | 245.41 | 2.530 | 0.4430 |        0.765 |         0.7079 |
-| Seasonal naive                      |     937 | 323.82 | 3.066 | 0.3525 |        0.092 |          1.000 |
+| Model                                   | Windows |        MAE |  MASE |        WQL | 80% coverage | normMASE (geo) |
+| --------------------------------------- | ------: | ---------: | ----: | ---------: | -----------: | -------------: |
+| Chronos-3 Small (cross)                 |    4129 |     560.98 | 1.397 |     0.2002 |        0.814 |     **0.6855** |
+| Ensemble equal (Ch3 Tiny + Small)       |    4129 |     551.23 | 1.414 | **0.1997** |        0.814 |         0.6897 |
+| Ensemble equal (Ch2 + Ch3 Mini + Small) |    4128 |     556.28 | 1.421 |     0.2000 |        0.792 |         0.6900 |
+| Ensemble equal (all five)               |    4128 |     553.06 | 1.427 |     0.2012 |        0.795 |         0.6903 |
+| Ensemble adaptive (Hedge, TF + Ch2)     |    4128 |     578.81 | 1.486 |     0.2103 |        0.781 |         0.7106 |
+| Chronos-3 Mini (cross)                  |    4129 | **542.20** | 1.440 |     0.2013 |        0.816 |         0.6990 |
+| Chronos-3 Tiny (cross)                  |    4129 |     559.52 | 1.447 |     0.2016 |        0.817 |         0.7029 |
+| Chronos-2                               |    4128 |     604.78 | 1.475 |     0.2056 |        0.758 |         0.7091 |
+| TimesFM 2.5                             |    4129 |     578.76 | 1.496 |     0.2162 |        0.798 |         0.7135 |
+| Seasonal naive                          |    4129 |     752.11 | 2.001 |     0.3716 |        0.107 |          1.000 |
 
 Full methodology and tables:
 [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md) and
 [`docs/benchmark/gift-eval-head-to-head.md`](./docs/benchmark/gift-eval-head-to-head.md).
-Macro-WQL on the 10-window sample is dominated by one configuration
-(`bitbrains_fast_storage_5T_short`) whose pooled `Σ|y|` denominator is small
-and where a single 16× scale-shift window makes Chronos-3 overshoot; a
-50-window recheck (45 finite-future windows) restores that configuration to
-TimesFM 2.5 normMASE 0.7332 / WQL 0.5087 vs Chronos-3 Small 3.3211 / 0.6501.
-Excluding it (96 configurations), the ordering matches the public
-leaderboard: Small 0.6626, Mini 0.6731, Tiny 0.6842, Chronos-2 0.6911,
-TimesFM 2.5 0.6959 (WQL 0.175–0.184 for all five). The per-configuration
-winner is spread across models (Small 44/97, TimesFM 2.5 16, Chronos-2 13,
-Mini 13, Tiny 11), giving an in-sample per-configuration oracle bound of
-0.6431. The offline advisor (`benchmark-advisor.mts`, validation/holdout
-split 471/468 windows) is within 0.0002 of Chronos-3 Small's held-out normMASE
-with per-config selection (0.6562 vs 0.6560) and reaches a 159.41 holdout MAE;
-its deterministic softmax blend policy (`policy: 'blend'`, evidence metric
-MASE) improves all three metrics to 0.6537 normMASE / 0.0506 WQL / 157.42 MAE.
+Chronos-3 Small is the best single checkpoint on normalized MASE and macro-WQL;
+excluding the `bitbrains_fast_storage_5T_short` scale-shift outlier (96
+configurations) the ordering matches the public leaderboard: Small 0.6744,
+Mini 0.6861, Tiny 0.6951, Chronos-2 0.7017, TimesFM 2.5 0.7133, while absolute
+values stay 0.004–0.023 above the published full test split under the shared
+2048-step context cap and deterministic 50-window subsample (per-config ratios
+recomputed from the official results CSV correlate at 0.76–0.89 in log space,
+50–51/97 configs within 5%). The earlier 10-window pass (939 windows) reported
+Small 0.6838, TimesFM 2.5 0.6984, Mini 0.6996, Tiny 0.7042, Chronos-2 0.7079
+and is superseded by the 4145-window report. No equal-weight ensemble beats
+Small on normalized MASE (best 0.6897–0.6900; best WQL 0.1997 vs 0.2002) and
+causal Hedge does not improve WQL. The offline advisor
+(`benchmark-advisor.mts`, 25/25 validation/holdout split: 2077/2068 windows)
+keeps best-fixed Small as the best plan on holdout normalized MASE/MAE
+(0.6815 / 764.63); per-config selection reaches 0.6819, and the softmax blend
+trades 0.0014 normalized MASE / 27 MAE for a 0.0005 WQL reduction (0.0678).
+Held-out per-config and per-window oracles are 0.6634 and 0.6206; on the
+earlier 10-window split the blend reached 0.6537 vs 0.6560 for Small, showing
+how much selection noise per-config routing carries at 5 validation windows.
 
 On the 21-configuration short-term ablation subset (940 windows) Chronos-3
 cross-learning group attention (dynamic-batch `group_ids`, verified against

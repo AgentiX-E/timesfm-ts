@@ -403,8 +403,11 @@ keyed by `model\0seriesId`, and per-model GIFT-Eval metric summaries;
 `SeriesProfile` plus per-model metric summaries, no raw observations);
 `heuristicAdvisorPlan` selects the lowest-loss model per group with a
 runner-up-margin confidence or emits top-K scale-free softmax ensemble weights
-when `policy: 'blend'` is requested (measured holdout normMASE 0.6537 vs 0.6562
-for selection and 0.6560 for the best single model); `createRollingOriginSeries`
+when `policy: 'blend'` is requested (on the 97-configuration 50-window
+validation/holdout split the best fixed model holds out at 0.6815 normMASE /
+0.0683 WQL / 764.63 MAE, selection reaches 0.6819, and the softmax blend
+0.6821 with lower WQL 0.0678 at higher MAE 791.33; the earlier 10-window split
+had 0.6537 vs 0.6560 for Small); `createRollingOriginSeries`
 cuts causal rolling-origin windows from each history tail and
 `orchestrateForecasts({ backtest })` uses them as evidence for unlabeled
 series; `orchestrateForecasts` accepts any

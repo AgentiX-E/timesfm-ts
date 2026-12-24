@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Full 97-configuration × 50-window GIFT-Eval replication**: the primary
+  benchmark now scores all 4145 deterministic windows (4128–4129 after
+  NaN-future masking): Chronos-3 Small normMASE 0.6855 / WQL 0.2002,
+  Chronos-3 Mini 0.6990 (lowest MAE 542.20), Tiny 0.7029, Chronos-2 0.7091,
+  TimesFM 2.5 0.7135; no equal-weight ensemble beats Small on normalized MASE
+  (best 0.6897–0.6900) and adaptive Hedge does not improve WQL. Excluding
+  `bitbrains_fast_storage_5T_short` (96 configs) the ordering matches the
+  public leaderboard (Small 0.6744, Mini 0.6861, Tiny 0.6951, Chronos-2
+  0.7017, TimesFM 0.7133); per-config ratios recomputed from the official
+  `all_results.csv` files correlate at 0.76–0.89 in log space (50–51/97 within
+  5%), with the remaining offset attributable to the deterministic subsample
+  and shared 2048-step context cap. On the 25/25 validation/holdout split
+  (2077/2068 windows) the best fixed Small model leads holdout normalized
+  MASE/MAE (0.6815 / 764.63), per-config selection reaches 0.6819, and the
+  softmax blend improves WQL by 0.0005–0.0006 at higher MAE/normMASE; the
+  earlier 10-window pass's blend win (0.6537 vs 0.6560) did not replicate and
+  validation/holdout winners agree on only 45/97 configurations. Holdout
+  per-config oracle 0.6634, per-window oracle 0.6206. CI LLM advisor runs
+  were exercised end-to-end but both providers failed to complete (DeepSeek
+  HTTP 401, Zhipu 60 s timeout) and fell back to the heuristic plan.
+- **Streaming forecast cache** (`scripts/lib/forecast-cache.mts`,
+  `scripts/gift-eval-benchmark.mts`, `scripts/benchmark-advisor.mts`): the
+  `--forecast-cache` file is now schema 4 NDJSON (one header line + one line
+  per `{model, windowIndex, forecast}`) written through an atomic temp-file
+  rename and read line by line. The previous single-document `JSON.stringify`
+  crashed with `RangeError: Invalid string length` once a 97-config × 50-window
+  run held three long-horizon checkpoints (~1 GB of forecasts). Legacy schema
+  1–3 caches remain readable and are upgraded on the next write; 9 new tests
+  cover round-trips, legacy compatibility, malformed caches and write-failure
+  atomicity.
 - **Self-backtesting for unlabeled orchestration** (`createRollingOriginSeries`
   and `orchestrateForecasts({ backtest })` in
   `packages/timesfm-core/src/orchestration.ts`): causal, sequential,

@@ -4,7 +4,7 @@
 
 ## Protocol
 
-- **Data**: `Salesforce/GiftEvalParquet` — 97 configs, 939 windows total (deterministic per-config subsample).
+- **Data**: `Salesforce/GiftEvalParquet` — 97 configs, 4145 windows total (deterministic per-config subsample).
 - **Context**: last 2048 observations for every model; horizon = window future length.
 - **Chronos-3 enhancements**: official pipeline (symmetric averaging, 4× context upsampling, non-negative clipping, integer snapping), trend differencing mode `auto` (`auto` = daily or coarser, matching `predict_df`), cross-learning group attention `on (batch 128, grouped by rolling-window index)`.
 - **Metrics**: GIFT-Eval / fev definitions — MASE (GluonTS seasonality), WQL (q10..q90; per config total pinball loss / total `|y|`, matching GluonTS `MeanWeightedSumQuantileLoss`), MAE, RMSE, 80% coverage; NaN future labels masked.
@@ -14,233 +14,233 @@
 
 | Config                           | Domain       | Term   | Freq  | Seasonality | Horizon | Windows |
 | -------------------------------- | ------------ | ------ | ----- | ----------: | ------: | ------: |
-| bitbrains_fast_storage_5T_long   | Web/CloudOps | long   | 5T    |         288 |     720 |      10 |
-| bitbrains_fast_storage_5T_medium | Web/CloudOps | medium | 5T    |         288 |     480 |      10 |
-| bitbrains_fast_storage_5T_short  | Web/CloudOps | short  | 5T    |         288 |      48 |      10 |
-| bitbrains_fast_storage_H_short   | Web/CloudOps | short  | H     |          24 |      48 |      10 |
-| bitbrains_rnd_5T_long            | Web/CloudOps | long   | 5T    |         288 |     720 |      10 |
-| bitbrains_rnd_5T_medium          | Web/CloudOps | medium | 5T    |         288 |     480 |      10 |
-| bitbrains_rnd_5T_short           | Web/CloudOps | short  | 5T    |         288 |      48 |      10 |
-| bitbrains_rnd_H_short            | Web/CloudOps | short  | H     |          24 |      48 |      10 |
+| bitbrains_fast_storage_5T_long   | Web/CloudOps | long   | 5T    |         288 |     720 |      50 |
+| bitbrains_fast_storage_5T_medium | Web/CloudOps | medium | 5T    |         288 |     480 |      50 |
+| bitbrains_fast_storage_5T_short  | Web/CloudOps | short  | 5T    |         288 |      48 |      50 |
+| bitbrains_fast_storage_H_short   | Web/CloudOps | short  | H     |          24 |      48 |      50 |
+| bitbrains_rnd_5T_long            | Web/CloudOps | long   | 5T    |         288 |     720 |      50 |
+| bitbrains_rnd_5T_medium          | Web/CloudOps | medium | 5T    |         288 |     480 |      50 |
+| bitbrains_rnd_5T_short           | Web/CloudOps | short  | 5T    |         288 |      48 |      50 |
+| bitbrains_rnd_H_short            | Web/CloudOps | short  | H     |          24 |      48 |      50 |
 | bizitobs_application_10S_long    | Web/CloudOps | long   | 10S   |         360 |     900 |       2 |
 | bizitobs_application_10S_medium  | Web/CloudOps | medium | 10S   |         360 |     600 |       4 |
-| bizitobs_application_10S_short   | Web/CloudOps | short  | 10S   |         360 |      60 |      10 |
-| bizitobs_l2c_5T_long             | Web/CloudOps | long   | 5T    |         288 |     720 |      10 |
-| bizitobs_l2c_5T_medium           | Web/CloudOps | medium | 5T    |         288 |     480 |      10 |
-| bizitobs_l2c_5T_short            | Web/CloudOps | short  | 5T    |         288 |      48 |      10 |
+| bizitobs_application_10S_short   | Web/CloudOps | short  | 10S   |         360 |      60 |      30 |
+| bizitobs_l2c_5T_long             | Web/CloudOps | long   | 5T    |         288 |     720 |      35 |
+| bizitobs_l2c_5T_medium           | Web/CloudOps | medium | 5T    |         288 |     480 |      49 |
+| bizitobs_l2c_5T_short            | Web/CloudOps | short  | 5T    |         288 |      48 |      50 |
 | bizitobs_l2c_H_long              | Web/CloudOps | long   | H     |          24 |     720 |       7 |
 | bizitobs_l2c_H_medium            | Web/CloudOps | medium | H     |          24 |     480 |       7 |
-| bizitobs_l2c_H_short             | Web/CloudOps | short  | H     |          24 |      48 |      10 |
-| bizitobs_service_10S_long        | Web/CloudOps | long   | 10S   |         360 |     900 |      10 |
-| bizitobs_service_10S_medium      | Web/CloudOps | medium | 10S   |         360 |     600 |      10 |
-| bizitobs_service_10S_short       | Web/CloudOps | short  | 10S   |         360 |      60 |      10 |
-| car_parts_M_short                | Sales        | short  | M     |          12 |      12 |      10 |
-| covid_deaths_D_short             | Healthcare   | short  | D     |           1 |      30 |      10 |
-| electricity_15T_long             | Energy       | long   | 15T   |          96 |     720 |      10 |
-| electricity_15T_medium           | Energy       | medium | 15T   |          96 |     480 |      10 |
-| electricity_15T_short            | Energy       | short  | 15T   |          96 |      48 |      10 |
-| electricity_D_short              | Energy       | short  | D     |           1 |      30 |      10 |
-| electricity_H_long               | Energy       | long   | H     |          24 |     720 |      10 |
-| electricity_H_medium             | Energy       | medium | H     |          24 |     480 |      10 |
-| electricity_H_short              | Energy       | short  | H     |          24 |      48 |      10 |
-| electricity_W_short              | Energy       | short  | W-FRI |           1 |       8 |      10 |
-| ett1_15T_long                    | Energy       | long   | 15T   |          96 |     720 |      10 |
-| ett1_15T_medium                  | Energy       | medium | 15T   |          96 |     480 |      10 |
-| ett1_15T_short                   | Energy       | short  | 15T   |          96 |      48 |      10 |
-| ett1_D_short                     | Energy       | short  | D     |           1 |      30 |      10 |
-| ett1_H_long                      | Energy       | long   | H     |          24 |     720 |      10 |
-| ett1_H_medium                    | Energy       | medium | H     |          24 |     480 |      10 |
-| ett1_H_short                     | Energy       | short  | H     |          24 |      48 |      10 |
-| ett1_W_short                     | Energy       | short  | W-THU |           1 |       8 |      10 |
-| ett2_15T_long                    | Energy       | long   | 15T   |          96 |     720 |      10 |
-| ett2_15T_medium                  | Energy       | medium | 15T   |          96 |     480 |      10 |
-| ett2_15T_short                   | Energy       | short  | 15T   |          96 |      48 |      10 |
-| ett2_D_short                     | Energy       | short  | D     |           1 |      30 |      10 |
-| ett2_H_long                      | Energy       | long   | H     |          24 |     720 |      10 |
-| ett2_H_medium                    | Energy       | medium | H     |          24 |     480 |      10 |
-| ett2_H_short                     | Energy       | short  | H     |          24 |      48 |      10 |
-| ett2_W_short                     | Energy       | short  | W-THU |           1 |       8 |      10 |
-| hierarchical_sales_D_short       | Sales        | short  | D     |           1 |      30 |      10 |
-| hierarchical_sales_W_short       | Sales        | short  | W-WED |           1 |       8 |      10 |
-| hospital_M_short                 | Healthcare   | short  | M     |          12 |      12 |      10 |
-| jena_weather_10T_long            | Nature       | long   | 10T   |         144 |     720 |      10 |
-| jena_weather_10T_medium          | Nature       | medium | 10T   |         144 |     480 |      10 |
-| jena_weather_10T_short           | Nature       | short  | 10T   |         144 |      48 |      10 |
-| jena_weather_D_short             | Nature       | short  | D     |           1 |      30 |      10 |
-| jena_weather_H_long              | Nature       | long   | H     |          24 |     720 |      10 |
-| jena_weather_H_medium            | Nature       | medium | H     |          24 |     480 |      10 |
-| jena_weather_H_short             | Nature       | short  | H     |          24 |      48 |      10 |
-| kdd_cup_2018_D_short             | Nature       | short  | D     |           1 |      30 |      10 |
-| kdd_cup_2018_H_long              | Nature       | long   | H     |          24 |     720 |      10 |
-| kdd_cup_2018_H_medium            | Nature       | medium | H     |          24 |     480 |      10 |
-| kdd_cup_2018_H_short             | Nature       | short  | H     |          24 |      48 |      10 |
-| loop_seattle_5T_long             | Transport    | long   | 5T    |         288 |     720 |      10 |
-| loop_seattle_5T_medium           | Transport    | medium | 5T    |         288 |     480 |      10 |
-| loop_seattle_5T_short            | Transport    | short  | 5T    |         288 |      48 |      10 |
-| loop_seattle_D_short             | Transport    | short  | D     |           1 |      30 |      10 |
-| loop_seattle_H_long              | Transport    | long   | H     |          24 |     720 |      10 |
-| loop_seattle_H_medium            | Transport    | medium | H     |          24 |     480 |      10 |
-| loop_seattle_H_short             | Transport    | short  | H     |          24 |      48 |      10 |
-| m4_daily_D_short                 | Econ/Fin     | short  | D     |           1 |      14 |      10 |
-| m4_hourly_H_short                | Econ/Fin     | short  | H     |          24 |      48 |      10 |
-| m4_monthly_M_short               | Econ/Fin     | short  | M     |          12 |      18 |      10 |
-| m4_quarterly_Q_short             | Econ/Fin     | short  | Q-DEC |           4 |       8 |      10 |
-| m4_weekly_W_short                | Econ/Fin     | short  | W-SUN |           1 |      13 |      10 |
-| m4_yearly_A_short                | Econ/Fin     | short  | A-DEC |           1 |       6 |      10 |
-| m_dense_D_short                  | Transport    | short  | D     |           1 |      30 |      10 |
-| m_dense_H_long                   | Transport    | long   | H     |          24 |     720 |      10 |
-| m_dense_H_medium                 | Transport    | medium | H     |          24 |     480 |      10 |
-| m_dense_H_short                  | Transport    | short  | H     |          24 |      48 |      10 |
-| restaurant_D_short               | Sales        | short  | D     |           1 |      30 |      10 |
-| saugeen_D_short                  | Nature       | short  | D     |           1 |      30 |      10 |
+| bizitobs_l2c_H_short             | Web/CloudOps | short  | H     |          24 |      48 |      42 |
+| bizitobs_service_10S_long        | Web/CloudOps | long   | 10S   |         360 |     900 |      42 |
+| bizitobs_service_10S_medium      | Web/CloudOps | medium | 10S   |         360 |     600 |      50 |
+| bizitobs_service_10S_short       | Web/CloudOps | short  | 10S   |         360 |      60 |      50 |
+| car_parts_M_short                | Sales        | short  | M     |          12 |      12 |      50 |
+| covid_deaths_D_short             | Healthcare   | short  | D     |           1 |      30 |      50 |
+| electricity_15T_long             | Energy       | long   | 15T   |          96 |     720 |      50 |
+| electricity_15T_medium           | Energy       | medium | 15T   |          96 |     480 |      50 |
+| electricity_15T_short            | Energy       | short  | 15T   |          96 |      48 |      50 |
+| electricity_D_short              | Energy       | short  | D     |           1 |      30 |      50 |
+| electricity_H_long               | Energy       | long   | H     |          24 |     720 |      50 |
+| electricity_H_medium             | Energy       | medium | H     |          24 |     480 |      50 |
+| electricity_H_short              | Energy       | short  | H     |          24 |      48 |      50 |
+| electricity_W_short              | Energy       | short  | W-FRI |           1 |       8 |      50 |
+| ett1_15T_long                    | Energy       | long   | 15T   |          96 |     720 |      50 |
+| ett1_15T_medium                  | Energy       | medium | 15T   |          96 |     480 |      50 |
+| ett1_15T_short                   | Energy       | short  | 15T   |          96 |      48 |      50 |
+| ett1_D_short                     | Energy       | short  | D     |           1 |      30 |      21 |
+| ett1_H_long                      | Energy       | long   | H     |          24 |     720 |      21 |
+| ett1_H_medium                    | Energy       | medium | H     |          24 |     480 |      28 |
+| ett1_H_short                     | Energy       | short  | H     |          24 |      48 |      50 |
+| ett1_W_short                     | Energy       | short  | W-THU |           1 |       8 |      14 |
+| ett2_15T_long                    | Energy       | long   | 15T   |          96 |     720 |      50 |
+| ett2_15T_medium                  | Energy       | medium | 15T   |          96 |     480 |      50 |
+| ett2_15T_short                   | Energy       | short  | 15T   |          96 |      48 |      50 |
+| ett2_D_short                     | Energy       | short  | D     |           1 |      30 |      21 |
+| ett2_H_long                      | Energy       | long   | H     |          24 |     720 |      21 |
+| ett2_H_medium                    | Energy       | medium | H     |          24 |     480 |      28 |
+| ett2_H_short                     | Energy       | short  | H     |          24 |      48 |      50 |
+| ett2_W_short                     | Energy       | short  | W-THU |           1 |       8 |      14 |
+| hierarchical_sales_D_short       | Sales        | short  | D     |           1 |      30 |      50 |
+| hierarchical_sales_W_short       | Sales        | short  | W-WED |           1 |       8 |      50 |
+| hospital_M_short                 | Healthcare   | short  | M     |          12 |      12 |      50 |
+| jena_weather_10T_long            | Nature       | long   | 10T   |         144 |     720 |      50 |
+| jena_weather_10T_medium          | Nature       | medium | 10T   |         144 |     480 |      50 |
+| jena_weather_10T_short           | Nature       | short  | 10T   |         144 |      48 |      50 |
+| jena_weather_D_short             | Nature       | short  | D     |           1 |      30 |      42 |
+| jena_weather_H_long              | Nature       | long   | H     |          24 |     720 |      42 |
+| jena_weather_H_medium            | Nature       | medium | H     |          24 |     480 |      42 |
+| jena_weather_H_short             | Nature       | short  | H     |          24 |      48 |      50 |
+| kdd_cup_2018_D_short             | Nature       | short  | D     |           1 |      30 |      50 |
+| kdd_cup_2018_H_long              | Nature       | long   | H     |          24 |     720 |      50 |
+| kdd_cup_2018_H_medium            | Nature       | medium | H     |          24 |     480 |      50 |
+| kdd_cup_2018_H_short             | Nature       | short  | H     |          24 |      48 |      50 |
+| loop_seattle_5T_long             | Transport    | long   | 5T    |         288 |     720 |      50 |
+| loop_seattle_5T_medium           | Transport    | medium | 5T    |         288 |     480 |      50 |
+| loop_seattle_5T_short            | Transport    | short  | 5T    |         288 |      48 |      50 |
+| loop_seattle_D_short             | Transport    | short  | D     |           1 |      30 |      50 |
+| loop_seattle_H_long              | Transport    | long   | H     |          24 |     720 |      50 |
+| loop_seattle_H_medium            | Transport    | medium | H     |          24 |     480 |      50 |
+| loop_seattle_H_short             | Transport    | short  | H     |          24 |      48 |      50 |
+| m4_daily_D_short                 | Econ/Fin     | short  | D     |           1 |      14 |      50 |
+| m4_hourly_H_short                | Econ/Fin     | short  | H     |          24 |      48 |      50 |
+| m4_monthly_M_short               | Econ/Fin     | short  | M     |          12 |      18 |      50 |
+| m4_quarterly_Q_short             | Econ/Fin     | short  | Q-DEC |           4 |       8 |      50 |
+| m4_weekly_W_short                | Econ/Fin     | short  | W-SUN |           1 |      13 |      50 |
+| m4_yearly_A_short                | Econ/Fin     | short  | A-DEC |           1 |       6 |      50 |
+| m_dense_D_short                  | Transport    | short  | D     |           1 |      30 |      50 |
+| m_dense_H_long                   | Transport    | long   | H     |          24 |     720 |      50 |
+| m_dense_H_medium                 | Transport    | medium | H     |          24 |     480 |      50 |
+| m_dense_H_short                  | Transport    | short  | H     |          24 |      48 |      50 |
+| restaurant_D_short               | Sales        | short  | D     |           1 |      30 |      50 |
+| saugeen_D_short                  | Nature       | short  | D     |           1 |      30 |      20 |
 | saugeen_M_short                  | Nature       | short  | M     |          12 |      12 |       7 |
-| saugeen_W_short                  | Nature       | short  | W-THU |           1 |       8 |      10 |
-| solar_10T_long                   | Energy       | long   | 10T   |         144 |     720 |      10 |
-| solar_10T_medium                 | Energy       | medium | 10T   |         144 |     480 |      10 |
-| solar_10T_short                  | Energy       | short  | 10T   |         144 |      48 |      10 |
-| solar_D_short                    | Energy       | short  | D     |           1 |      30 |      10 |
-| solar_H_long                     | Energy       | long   | H     |          24 |     720 |      10 |
-| solar_H_medium                   | Energy       | medium | H     |          24 |     480 |      10 |
-| solar_H_short                    | Energy       | short  | H     |          24 |      48 |      10 |
-| solar_W_short                    | Energy       | short  | W-FRI |           1 |       8 |      10 |
-| sz_taxi_15T_long                 | Transport    | long   | 15T   |          96 |     720 |      10 |
-| sz_taxi_15T_medium               | Transport    | medium | 15T   |          96 |     480 |      10 |
-| sz_taxi_15T_short                | Transport    | short  | 15T   |          96 |      48 |      10 |
-| sz_taxi_H_short                  | Transport    | short  | H     |          24 |      48 |      10 |
-| temperature_rain_D_short         | Nature       | short  | D     |           1 |      30 |      10 |
-| us_births_D_short                | Healthcare   | short  | D     |           1 |      30 |      10 |
+| saugeen_W_short                  | Nature       | short  | W-THU |           1 |       8 |      20 |
+| solar_10T_long                   | Energy       | long   | 10T   |         144 |     720 |      50 |
+| solar_10T_medium                 | Energy       | medium | 10T   |         144 |     480 |      50 |
+| solar_10T_short                  | Energy       | short  | 10T   |         144 |      48 |      50 |
+| solar_D_short                    | Energy       | short  | D     |           1 |      30 |      50 |
+| solar_H_long                     | Energy       | long   | H     |          24 |     720 |      50 |
+| solar_H_medium                   | Energy       | medium | H     |          24 |     480 |      50 |
+| solar_H_short                    | Energy       | short  | H     |          24 |      48 |      50 |
+| solar_W_short                    | Energy       | short  | W-FRI |           1 |       8 |      50 |
+| sz_taxi_15T_long                 | Transport    | long   | 15T   |          96 |     720 |      50 |
+| sz_taxi_15T_medium               | Transport    | medium | 15T   |          96 |     480 |      50 |
+| sz_taxi_15T_short                | Transport    | short  | 15T   |          96 |      48 |      50 |
+| sz_taxi_H_short                  | Transport    | short  | H     |          24 |      48 |      50 |
+| temperature_rain_D_short         | Nature       | short  | D     |           1 |      30 |      50 |
+| us_births_D_short                | Healthcare   | short  | D     |           1 |      30 |      20 |
 | us_births_M_short                | Healthcare   | short  | M     |          12 |      12 |       2 |
-| us_births_W_short                | Healthcare   | short  | W-TUE |           1 |       8 |      10 |
+| us_births_W_short                | Healthcare   | short  | W-TUE |           1 |       8 |      14 |
 
 ## Overall results
 
-| Model                                                               | Windows |      MAE |     RMSE |   MASE |    WQL | 80% coverage |     normMASE (geo) |
-| ------------------------------------------------------------------- | ------: | -------: | -------: | -----: | -----: | -----------: | -----------------: |
-| timesfm-2.5                                                         |     937 | 242.5932 | 293.4055 | 2.4899 | 0.2160 |        0.791 |             0.6984 |
-| chronos-2                                                           |     936 | 245.4091 | 294.3009 | 2.5297 | 0.4430 |        0.765 |             0.7079 |
-| chronos-3-tiny                                                      |     937 | 230.2700 | 281.8288 | 2.5816 | 0.5638 |        0.820 |             0.7042 |
-| chronos-3-mini                                                      |     937 | 232.9616 | 285.2077 | 2.7451 | 0.9112 |        0.823 |             0.6996 |
-| chronos-3-small                                                     |     937 | 257.5859 | 310.9515 | 2.5517 | 0.5733 |        0.822 |             0.6838 |
-| timesfm-2.5+chronos-2                                               |     936 | 237.1645 | 286.2264 | 2.4897 | 0.3244 |        0.785 |             0.6941 |
-| timesfm-2.5+chronos-2+chronos-3-tiny                                |     936 | 232.3521 | 282.2173 | 2.5118 | 0.4026 |        0.800 |             0.6929 |
-| timesfm-2.5+chronos-2+chronos-3-mini                                |     936 | 232.6643 | 282.7262 | 2.5667 | 0.5181 |        0.801 |             0.6938 |
-| timesfm-2.5+chronos-2+chronos-3-small                               |     936 | 242.2236 | 291.3942 | 2.5017 | 0.4057 |        0.801 |             0.6868 |
-| timesfm-2.5+chronos-3-tiny                                          |     937 | 234.3039 | 284.2212 | 2.5215 | 0.3858 |        0.813 |             0.6963 |
-| timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     937 | 232.6451 | 283.1077 | 2.5906 | 0.5594 |        0.816 |             0.6956 |
-| timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     937 | 239.8518 | 289.6257 | 2.5240 | 0.4469 |        0.818 |             0.6883 |
-| timesfm-2.5+chronos-3-mini                                          |     937 | 235.1544 | 285.4168 | 2.6032 | 0.5591 |        0.815 |             0.6968 |
-| timesfm-2.5+chronos-3-mini+chronos-3-small                          |     937 | 240.4942 | 290.8393 | 2.5797 | 0.5625 |        0.818 |             0.6887 |
-| timesfm-2.5+chronos-3-small                                         |     937 | 246.5255 | 296.7464 | 2.5046 | 0.3902 |        0.815 |             0.6863 |
-| chronos-2+chronos-3-tiny                                            |     936 | 232.1679 | 281.9240 | 2.5407 | 0.5011 |        0.798 |             0.6975 |
-| chronos-2+chronos-3-tiny+chronos-3-mini                             |     936 | 229.9454 | 280.5902 | 2.6036 | 0.6366 |        0.805 |             0.6959 |
-| chronos-2+chronos-3-tiny+chronos-3-small                            |     936 | 239.0590 | 288.5998 | 2.5379 | 0.5242 |        0.807 |             0.6892 |
-| chronos-2+chronos-3-mini                                            |     936 | 232.1824 | 282.4348 | 2.6231 | 0.6746 |        0.801 |             0.6968 |
-| chronos-2+chronos-3-mini+chronos-3-small                            |     936 | 239.2696 | 289.5495 | 2.5939 | 0.6399 |        0.806 |             0.6892 |
-| chronos-2+chronos-3-small                                           |     936 | 247.2993 | 296.9921 | 2.5276 | 0.5060 |        0.798 |             0.6887 |
-| chronos-3-tiny+chronos-3-mini                                       |     937 | 230.8107 | 282.4083 | 2.6588 | 0.7365 |        0.820 |             0.6997 |
-| chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     937 | 238.0523 | 288.8256 | 2.6185 | 0.6812 |        0.819 |             0.6919 |
-| chronos-3-tiny+chronos-3-small                                      |     937 | 241.3992 | 292.4105 | 2.5593 | 0.5674 |        0.822 |             0.6900 |
-| chronos-3-mini+chronos-3-small                                      |     937 | 243.2126 | 294.8205 | 2.6431 | 0.7413 |        0.820 |             0.6889 |
-| timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     936 | 235.5326 | 285.4850 | 2.5592 | 0.5368 |        0.807 |             0.6893 |
-| ensemble-adaptive                                                   |     936 | 238.9713 | 289.2059 | 2.4844 | 0.2509 |        0.782 |             0.6954 |
-| ensemble-equal                                                      |     936 | 237.1645 | 286.2264 | 2.4897 | 0.3244 |        0.785 |             0.6941 |
-| seasonal-naive                                                      |     937 | 323.8158 | 392.5370 | 3.0661 | 0.3525 |        0.092 | 1.0000 (reference) |
-| naive                                                               |     937 | 485.2953 | 602.2269 | 3.5806 | 0.5088 |        0.088 | 1.0000 (reference) |
+| Model                                                               | Windows |      MAE |      RMSE |   MASE |    WQL | 80% coverage |     normMASE (geo) |
+| ------------------------------------------------------------------- | ------: | -------: | --------: | -----: | -----: | -----------: | -----------------: |
+| timesfm-2.5                                                         |    4129 | 578.7583 |  696.2616 | 1.4956 | 0.2162 |        0.798 |             0.7135 |
+| chronos-2                                                           |    4128 | 604.7831 |  732.8110 | 1.4749 | 0.2056 |        0.758 |             0.7091 |
+| chronos-3-tiny                                                      |    4129 | 559.5192 |  659.1776 | 1.4474 | 0.2016 |        0.817 |             0.7029 |
+| chronos-3-mini                                                      |    4129 | 542.1981 |  640.6520 | 1.4404 | 0.2013 |        0.816 |             0.6990 |
+| chronos-3-small                                                     |    4129 | 560.9751 |  655.1329 | 1.3973 | 0.2002 |        0.814 |             0.6855 |
+| timesfm-2.5+chronos-2                                               |    4128 | 585.3969 |  706.4060 | 1.4597 | 0.2069 |        0.782 |             0.6997 |
+| timesfm-2.5+chronos-2+chronos-3-tiny                                |    4128 | 563.8343 |  673.4242 | 1.4454 | 0.2035 |        0.791 |             0.6950 |
+| timesfm-2.5+chronos-2+chronos-3-mini                                |    4128 | 558.2160 |  667.3609 | 1.4432 | 0.2034 |        0.790 |             0.6949 |
+| timesfm-2.5+chronos-2+chronos-3-small                               |    4128 | 572.0842 |  683.6592 | 1.4286 | 0.2030 |        0.791 |             0.6903 |
+| timesfm-2.5+chronos-3-tiny                                          |    4129 | 553.2877 |  658.5883 | 1.4561 | 0.2059 |        0.809 |             0.6989 |
+| timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |    4129 | 543.6965 |  646.6638 | 1.4449 | 0.2033 |        0.809 |             0.6962 |
+| timesfm-2.5+chronos-3-tiny+chronos-3-small                          |    4129 | 553.2385 |  652.6933 | 1.4285 | 0.2027 |        0.809 |             0.6904 |
+| timesfm-2.5+chronos-3-mini                                          |    4129 | 544.2405 |  648.8332 | 1.4514 | 0.2057 |        0.809 |             0.6984 |
+| timesfm-2.5+chronos-3-mini+chronos-3-small                          |    4129 | 547.4809 |  646.8450 | 1.4268 | 0.2028 |        0.809 |             0.6904 |
+| timesfm-2.5+chronos-3-small                                         |    4129 | 562.9124 |  667.1813 | 1.4290 | 0.2051 |        0.809 |             0.6909 |
+| chronos-2+chronos-3-tiny                                            |    4128 | 564.4923 |  670.4498 | 1.4411 | 0.2012 |        0.787 |             0.6973 |
+| chronos-2+chronos-3-tiny+chronos-3-mini                             |    4128 | 548.7393 |  652.5970 | 1.4357 | 0.2004 |        0.793 |             0.6953 |
+| chronos-2+chronos-3-tiny+chronos-3-small                            |    4128 | 561.9134 |  661.7260 | 1.4199 | 0.1998 |        0.793 |             0.6900 |
+| chronos-2+chronos-3-mini                                            |    4128 | 555.7360 |  661.4628 | 1.4420 | 0.2012 |        0.786 |             0.6965 |
+| chronos-2+chronos-3-mini+chronos-3-small                            |    4128 | 556.2778 |  656.2727 | 1.4214 | 0.2000 |        0.792 |             0.6900 |
+| chronos-2+chronos-3-small                                           |    4128 | 576.7242 |  685.3115 | 1.4209 | 0.2006 |        0.785 |             0.6902 |
+| chronos-3-tiny+chronos-3-mini                                       |    4129 | 548.6217 |  647.9359 | 1.4389 | 0.2008 |        0.814 |             0.6986 |
+| chronos-3-tiny+chronos-3-mini+chronos-3-small                       |    4129 | 547.3157 |  641.6408 | 1.4201 | 0.1999 |        0.810 |             0.6915 |
+| chronos-3-tiny+chronos-3-small                                      |    4129 | 551.2339 |  646.2265 | 1.4139 | 0.1997 |        0.814 |             0.6897 |
+| chronos-3-mini+chronos-3-small                                      |    4129 | 543.7815 |  638.2619 | 1.4142 | 0.2000 |        0.813 |             0.6894 |
+| timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |    4128 | 553.0627 |  654.3882 | 1.4267 | 0.2012 |        0.795 |             0.6903 |
+| ensemble-adaptive                                                   |    4128 | 578.8142 |  696.9598 | 1.4857 | 0.2103 |        0.781 |             0.7106 |
+| ensemble-equal                                                      |    4128 | 585.3969 |  706.4060 | 1.4597 | 0.2069 |        0.782 |             0.6997 |
+| seasonal-naive                                                      |    4129 | 752.1127 |  883.2755 | 2.0014 | 0.3716 |        0.107 | 1.0000 (reference) |
+| naive                                                               |    4129 | 862.3088 | 1032.1329 | 2.5770 | 0.4329 |        0.103 | 1.0000 (reference) |
 
 ### By horizon term
 
-| Term   | Configs | Model                                                               | Windows |      MAE |   MASE |    WQL | normMASE (geo) |
-| ------ | ------: | ------------------------------------------------------------------- | ------: | -------: | -----: | -----: | -------------: |
-| long   |      21 | timesfm-2.5                                                         |     199 |  92.0615 | 1.1813 | 0.1892 |         0.7974 |
-| long   |      21 | chronos-2                                                           |     199 |  91.6691 | 1.1380 | 0.1785 |         0.7737 |
-| long   |      21 | chronos-3-tiny                                                      |     199 |  88.6811 | 1.1220 | 0.1741 |         0.7586 |
-| long   |      21 | chronos-3-mini                                                      |     199 |  90.8910 | 1.1100 | 0.1730 |         0.7502 |
-| long   |      21 | chronos-3-small                                                     |     199 |  89.8576 | 1.1038 | 0.1710 |         0.7422 |
-| long   |      21 | timesfm-2.5+chronos-2                                               |     199 |  91.4227 | 1.1338 | 0.1781 |         0.7686 |
-| long   |      21 | timesfm-2.5+chronos-2+chronos-3-tiny                                |     199 |  90.2554 | 1.1189 | 0.1748 |         0.7575 |
-| long   |      21 | timesfm-2.5+chronos-2+chronos-3-mini                                |     199 |  91.0440 | 1.1160 | 0.1746 |         0.7553 |
-| long   |      21 | timesfm-2.5+chronos-2+chronos-3-small                               |     199 |  90.7352 | 1.1138 | 0.1738 |         0.7531 |
-| long   |      21 | timesfm-2.5+chronos-3-tiny                                          |     199 |  89.9515 | 1.1314 | 0.1768 |         0.7642 |
-| long   |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     199 |  90.0915 | 1.1160 | 0.1742 |         0.7533 |
-| long   |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     199 |  89.7506 | 1.1122 | 0.1733 |         0.7503 |
-| long   |      21 | timesfm-2.5+chronos-3-mini                                          |     199 |  91.1093 | 1.1257 | 0.1767 |         0.7598 |
-| long   |      21 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |     199 |  90.5594 | 1.1106 | 0.1733 |         0.7488 |
-| long   |      21 | timesfm-2.5+chronos-3-small                                         |     199 |  90.6152 | 1.1207 | 0.1754 |         0.7555 |
-| long   |      21 | chronos-2+chronos-3-tiny                                            |     199 |  89.8129 | 1.1148 | 0.1738 |         0.7553 |
-| long   |      21 | chronos-2+chronos-3-tiny+chronos-3-mini                             |     199 |  90.0119 | 1.1066 | 0.1725 |         0.7488 |
-| long   |      21 | chronos-2+chronos-3-tiny+chronos-3-small                            |     199 |  89.6797 | 1.1051 | 0.1719 |         0.7467 |
-| long   |      21 | chronos-2+chronos-3-mini                                            |     199 |  90.9935 | 1.1095 | 0.1733 |         0.7518 |
-| long   |      21 | chronos-2+chronos-3-mini+chronos-3-small                            |     199 |  90.5219 | 1.1035 | 0.1717 |         0.7456 |
-| long   |      21 | chronos-2+chronos-3-small                                           |     199 |  90.5239 | 1.1097 | 0.1724 |         0.7501 |
-| long   |      21 | chronos-3-tiny+chronos-3-mini                                       |     199 |  89.5577 | 1.1082 | 0.1726 |         0.7484 |
-| long   |      21 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     199 |  89.5351 | 1.1020 | 0.1714 |         0.7430 |
-| long   |      21 | chronos-3-tiny+chronos-3-small                                      |     199 |  89.0223 | 1.1041 | 0.1714 |         0.7443 |
-| long   |      21 | chronos-3-mini+chronos-3-small                                      |     199 |  90.2746 | 1.1019 | 0.1713 |         0.7428 |
-| long   |      21 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     199 |  90.1264 | 1.1058 | 0.1723 |         0.7469 |
-| long   |      21 | ensemble-adaptive                                                   |     199 |  91.7654 | 1.1583 | 0.1843 |         0.7822 |
-| long   |      21 | ensemble-equal                                                      |     199 |  91.4227 | 1.1338 | 0.1781 |         0.7686 |
-| long   |      21 | seasonal-naive                                                      |     199 |  95.8705 | 1.4135 | 0.3107 |            n/a |
-| long   |      21 | naive                                                               |     199 | 158.6273 | 2.1694 | 0.4028 |            n/a |
-| medium |      21 | timesfm-2.5                                                         |     201 |  67.4411 | 0.9166 | 0.1858 |         0.7270 |
-| medium |      21 | chronos-2                                                           |     201 |  68.7120 | 0.9473 | 0.1875 |         0.7454 |
-| medium |      21 | chronos-3-tiny                                                      |     201 |  72.9387 | 0.9077 | 0.1769 |         0.7102 |
-| medium |      21 | chronos-3-mini                                                      |     201 |  72.5521 | 0.9020 | 0.1749 |         0.7048 |
-| medium |      21 | chronos-3-small                                                     |     201 |  71.7618 | 0.8975 | 0.1757 |         0.7018 |
-| medium |      21 | timesfm-2.5+chronos-2                                               |     201 |  67.7680 | 0.9128 | 0.1820 |         0.7211 |
-| medium |      21 | timesfm-2.5+chronos-2+chronos-3-tiny                                |     201 |  69.2397 | 0.9014 | 0.1783 |         0.7101 |
-| medium |      21 | timesfm-2.5+chronos-2+chronos-3-mini                                |     201 |  69.1366 | 0.9007 | 0.1776 |         0.7092 |
-| medium |      21 | timesfm-2.5+chronos-2+chronos-3-small                               |     201 |  68.9496 | 0.8997 | 0.1781 |         0.7079 |
-| medium |      21 | timesfm-2.5+chronos-3-tiny                                          |     201 |  69.8643 | 0.8959 | 0.1772 |         0.7056 |
-| medium |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     201 |  70.6122 | 0.8922 | 0.1751 |         0.7003 |
-| medium |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     201 |  70.3601 | 0.8890 | 0.1753 |         0.6981 |
-| medium |      21 | timesfm-2.5+chronos-3-mini                                          |     201 |  69.7060 | 0.8937 | 0.1761 |         0.7032 |
-| medium |      21 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |     201 |  70.2823 | 0.8886 | 0.1747 |         0.6974 |
-| medium |      21 | timesfm-2.5+chronos-3-small                                         |     201 |  69.3809 | 0.8916 | 0.1767 |         0.7014 |
-| medium |      21 | chronos-2+chronos-3-tiny                                            |     201 |  70.4354 | 0.9137 | 0.1796 |         0.7180 |
-| medium |      21 | chronos-2+chronos-3-tiny+chronos-3-mini                             |     201 |  70.9772 | 0.9053 | 0.1771 |         0.7102 |
-| medium |      21 | chronos-2+chronos-3-tiny+chronos-3-small                            |     201 |  70.7389 | 0.9026 | 0.1774 |         0.7080 |
-| medium |      21 | chronos-2+chronos-3-mini                                            |     201 |  70.2613 | 0.9124 | 0.1786 |         0.7165 |
-| medium |      21 | chronos-2+chronos-3-mini+chronos-3-small                            |     201 |  70.6517 | 0.9027 | 0.1768 |         0.7079 |
-| medium |      21 | chronos-2+chronos-3-small                                           |     201 |  69.9808 | 0.9119 | 0.1793 |         0.7155 |
-| medium |      21 | chronos-3-tiny+chronos-3-mini                                       |     201 |  72.5561 | 0.9004 | 0.1751 |         0.7036 |
-| medium |      21 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     201 |  72.1522 | 0.8942 | 0.1747 |         0.6990 |
-| medium |      21 | chronos-3-tiny+chronos-3-small                                      |     201 |  72.1118 | 0.8946 | 0.1753 |         0.6998 |
-| medium |      21 | chronos-3-mini+chronos-3-small                                      |     201 |  71.9911 | 0.8939 | 0.1744 |         0.6988 |
-| medium |      21 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     201 |  70.2280 | 0.8939 | 0.1757 |         0.7018 |
-| medium |      21 | ensemble-adaptive                                                   |     201 |  67.4820 | 0.9113 | 0.1835 |         0.7219 |
-| medium |      21 | ensemble-equal                                                      |     201 |  67.7680 | 0.9128 | 0.1820 |         0.7211 |
-| medium |      21 | seasonal-naive                                                      |     201 |  92.3193 | 1.2584 | 0.2951 |            n/a |
-| medium |      21 | naive                                                               |     201 | 137.8714 | 2.1034 | 0.4250 |            n/a |
-| short  |      55 | timesfm-2.5                                                         |     537 | 366.9452 | 3.5902 | 0.2378 |         0.6538 |
-| short  |      55 | chronos-2                                                           |     536 | 371.5759 | 3.6653 | 0.6415 |         0.6708 |
-| short  |      55 | chronos-3-tiny                                                      |     537 | 344.4032 | 3.7779 | 0.8603 |         0.6823 |
-| short  |      55 | chronos-3-mini                                                      |     537 | 348.4541 | 4.0731 | 1.4743 |         0.6793 |
-| short  |      55 | chronos-3-small                                                     |     537 | 392.5787 | 3.7362 | 0.8787 |         0.6562 |
-| short  |      55 | timesfm-2.5+chronos-2                                               |     536 | 357.4900 | 3.6094 | 0.4347 |         0.6579 |
-| short  |      55 | timesfm-2.5+chronos-2+chronos-3-tiny                                |     536 | 348.8864 | 3.6585 | 0.5753 |         0.6634 |
-| short  |      55 | timesfm-2.5+chronos-2+chronos-3-mini                                |     536 | 349.1752 | 3.7567 | 0.7792 |         0.6661 |
-| short  |      55 | timesfm-2.5+chronos-2+chronos-3-small                               |     536 | 366.2237 | 3.6432 | 0.5812 |         0.6555 |
-| short  |      55 | timesfm-2.5+chronos-3-tiny                                          |     537 | 352.2063 | 3.6729 | 0.5452 |         0.6686 |
-| short  |      55 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     537 | 348.9418 | 3.8021 | 0.8533 |         0.6731 |
-| short  |      55 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     537 | 361.8782 | 3.6873 | 0.6551 |         0.6625 |
-| short  |      55 | timesfm-2.5+chronos-3-mini                                          |     537 | 353.3247 | 3.8200 | 0.8513 |         0.6718 |
-| short  |      55 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |     537 | 362.7321 | 3.7863 | 0.8591 |         0.6638 |
-| short  |      55 | timesfm-2.5+chronos-3-small                                         |     537 | 373.6919 | 3.6488 | 0.5537 |         0.6562 |
-| short  |      55 | chronos-2+chronos-3-tiny                                            |     536 | 348.2741 | 3.7064 | 0.7489 |         0.6692 |
-| short  |      55 | chronos-2+chronos-3-tiny+chronos-3-mini                             |     536 | 344.0715 | 3.8236 | 0.9892 |         0.6715 |
-| short  |      55 | chronos-2+chronos-3-tiny+chronos-3-small                            |     536 | 360.3624 | 3.7093 | 0.7911 |         0.6616 |
-| short  |      55 | chronos-2+chronos-3-mini                                            |     536 | 347.9153 | 3.8542 | 1.0554 |         0.6697 |
-| short  |      55 | chronos-2+chronos-3-mini+chronos-3-small                            |     536 | 360.4456 | 3.8086 | 0.9955 |         0.6621 |
-| short  |      55 | chronos-2+chronos-3-small                                           |     536 | 374.8624 | 3.6858 | 0.7581 |         0.6569 |
-| short  |      55 | chronos-3-tiny+chronos-3-mini                                       |     537 | 345.1682 | 3.9223 | 1.1661 |         0.6805 |
-| short  |      55 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     537 | 358.1025 | 3.8558 | 1.0693 |         0.6707 |
-| short  |      55 | chronos-3-tiny+chronos-3-small                                      |     537 | 364.2165 | 3.7504 | 0.8682 |         0.6668 |
-| short  |      55 | chronos-3-mini+chronos-3-small                                      |     537 | 366.9825 | 3.8994 | 1.1754 |         0.6658 |
-| short  |      55 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     536 | 354.1676 | 3.7500 | 0.8139 |         0.6639 |
-| short  |      55 | ensemble-adaptive                                                   |     536 | 360.6549 | 3.5915 | 0.3022 |         0.6555 |
-| short  |      55 | ensemble-equal                                                      |     536 | 357.4900 | 3.6094 | 0.4347 |         0.6579 |
-| short  |      55 | seasonal-naive                                                      |     537 | 499.2389 | 4.3873 | 0.3904 |            n/a |
-| short  |      55 | naive                                                               |     537 | 742.6759 | 4.6835 | 0.5813 |            n/a |
+| Term   | Configs | Model                                                               | Windows |       MAE |   MASE |    WQL | normMASE (geo) |
+| ------ | ------: | ------------------------------------------------------------------- | ------: | --------: | -----: | -----: | -------------: |
+| long   |      21 | timesfm-2.5                                                         |     864 |  101.6685 | 1.0658 | 0.2223 |         0.7758 |
+| long   |      21 | chronos-2                                                           |     864 |  101.3302 | 1.0308 | 0.2094 |         0.7549 |
+| long   |      21 | chronos-3-tiny                                                      |     864 |   98.0996 | 1.0310 | 0.2026 |         0.7489 |
+| long   |      21 | chronos-3-mini                                                      |     864 |  100.9199 | 1.0195 | 0.2045 |         0.7402 |
+| long   |      21 | chronos-3-small                                                     |     864 |   99.5485 | 0.9995 | 0.1978 |         0.7245 |
+| long   |      21 | timesfm-2.5+chronos-2                                               |     864 |  100.8521 | 1.0284 | 0.2101 |         0.7503 |
+| long   |      21 | timesfm-2.5+chronos-2+chronos-3-tiny                                |     864 |   99.6115 | 1.0193 | 0.2055 |         0.7425 |
+| long   |      21 | timesfm-2.5+chronos-2+chronos-3-mini                                |     864 |  100.5843 | 1.0164 | 0.2063 |         0.7397 |
+| long   |      21 | timesfm-2.5+chronos-2+chronos-3-small                               |     864 |  100.1941 | 1.0094 | 0.2038 |         0.7343 |
+| long   |      21 | timesfm-2.5+chronos-3-tiny                                          |     864 |   99.2837 | 1.0316 | 0.2081 |         0.7496 |
+| long   |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     864 |   99.5772 | 1.0215 | 0.2055 |         0.7415 |
+| long   |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     864 |   99.1180 | 1.0124 | 0.2028 |         0.7346 |
+| long   |      21 | timesfm-2.5+chronos-3-mini                                          |     864 |  100.6770 | 1.0263 | 0.2092 |         0.7449 |
+| long   |      21 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |     864 |  100.1237 | 1.0108 | 0.2037 |         0.7330 |
+| long   |      21 | timesfm-2.5+chronos-3-small                                         |     864 |  100.0312 | 1.0150 | 0.2056 |         0.7362 |
+| long   |      21 | chronos-2+chronos-3-tiny                                            |     864 |   99.2527 | 1.0161 | 0.2030 |         0.7412 |
+| long   |      21 | chronos-2+chronos-3-tiny+chronos-3-mini                             |     864 |   99.6204 | 1.0121 | 0.2024 |         0.7367 |
+| long   |      21 | chronos-2+chronos-3-tiny+chronos-3-small                            |     864 |   99.1813 | 1.0039 | 0.1998 |         0.7305 |
+| long   |      21 | chronos-2+chronos-3-mini                                            |     864 |  100.7723 | 1.0116 | 0.2041 |         0.7372 |
+| long   |      21 | chronos-2+chronos-3-mini+chronos-3-small                            |     864 |  100.2561 | 1.0024 | 0.2006 |         0.7291 |
+| long   |      21 | chronos-2+chronos-3-small                                           |     864 |  100.1698 | 1.0023 | 0.2005 |         0.7300 |
+| long   |      21 | chronos-3-tiny+chronos-3-mini                                       |     864 |   99.2411 | 1.0201 | 0.2027 |         0.7406 |
+| long   |      21 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     864 |   99.1871 | 1.0080 | 0.2000 |         0.7314 |
+| long   |      21 | chronos-3-tiny+chronos-3-small                                      |     864 |   98.5193 | 1.0062 | 0.1986 |         0.7300 |
+| long   |      21 | chronos-3-mini+chronos-3-small                                      |     864 |  100.0968 | 1.0042 | 0.1999 |         0.7285 |
+| long   |      21 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     864 |   99.6287 | 1.0079 | 0.2021 |         0.7324 |
+| long   |      21 | ensemble-adaptive                                                   |     864 |  101.2109 | 1.0477 | 0.2166 |         0.7626 |
+| long   |      21 | ensemble-equal                                                      |     864 |  100.8521 | 1.0284 | 0.2101 |         0.7503 |
+| long   |      21 | seasonal-naive                                                      |     864 |  112.2452 | 1.3240 | 0.3661 |            n/a |
+| long   |      21 | naive                                                               |     864 |  174.9825 | 2.1390 | 0.4334 |            n/a |
+| medium |      21 | timesfm-2.5                                                         |     905 |   89.8455 | 0.9183 | 0.2504 |         0.7375 |
+| medium |      21 | chronos-2                                                           |     905 |   84.0795 | 0.9318 | 0.2333 |         0.7452 |
+| medium |      21 | chronos-3-tiny                                                      |     905 |   91.7178 | 0.9114 | 0.2275 |         0.7248 |
+| medium |      21 | chronos-3-mini                                                      |     905 |   91.4922 | 0.9032 | 0.2264 |         0.7176 |
+| medium |      21 | chronos-3-small                                                     |     905 |   91.2905 | 0.8843 | 0.2277 |         0.7015 |
+| medium |      21 | timesfm-2.5+chronos-2                                               |     905 |   86.4037 | 0.9073 | 0.2364 |         0.7270 |
+| medium |      21 | timesfm-2.5+chronos-2+chronos-3-tiny                                |     905 |   87.8629 | 0.8997 | 0.2314 |         0.7194 |
+| medium |      21 | timesfm-2.5+chronos-2+chronos-3-mini                                |     905 |   87.7863 | 0.8982 | 0.2312 |         0.7177 |
+| medium |      21 | timesfm-2.5+chronos-2+chronos-3-small                               |     905 |   87.8142 | 0.8924 | 0.2318 |         0.7123 |
+| medium |      21 | timesfm-2.5+chronos-3-tiny                                          |     905 |   90.3239 | 0.8995 | 0.2350 |         0.7189 |
+| medium |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |     905 |   90.5000 | 0.8958 | 0.2309 |         0.7143 |
+| medium |      21 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |     905 |   90.4319 | 0.8880 | 0.2313 |         0.7074 |
+| medium |      21 | timesfm-2.5+chronos-3-mini                                          |     905 |   90.2163 | 0.8969 | 0.2348 |         0.7161 |
+| medium |      21 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |     905 |   90.4079 | 0.8872 | 0.2313 |         0.7064 |
+| medium |      21 | timesfm-2.5+chronos-3-small                                         |     905 |   90.1777 | 0.8871 | 0.2356 |         0.7072 |
+| medium |      21 | chronos-2+chronos-3-tiny                                            |     905 |   87.3907 | 0.9088 | 0.2273 |         0.7258 |
+| medium |      21 | chronos-2+chronos-3-tiny+chronos-3-mini                             |     905 |   88.5388 | 0.9027 | 0.2259 |         0.7198 |
+| medium |      21 | chronos-2+chronos-3-tiny+chronos-3-small                            |     905 |   88.5119 | 0.8956 | 0.2264 |         0.7136 |
+| medium |      21 | chronos-2+chronos-3-mini                                            |     905 |   87.2800 | 0.9058 | 0.2269 |         0.7229 |
+| medium |      21 | chronos-2+chronos-3-mini+chronos-3-small                            |     905 |   88.4845 | 0.8947 | 0.2262 |         0.7125 |
+| medium |      21 | chronos-2+chronos-3-small                                           |     905 |   87.3373 | 0.8978 | 0.2278 |         0.7156 |
+| medium |      21 | chronos-3-tiny+chronos-3-mini                                       |     905 |   91.3840 | 0.9033 | 0.2262 |         0.7181 |
+| medium |      21 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |     905 |   91.1871 | 0.8927 | 0.2260 |         0.7092 |
+| medium |      21 | chronos-3-tiny+chronos-3-small                                      |     905 |   91.2119 | 0.8907 | 0.2265 |         0.7076 |
+| medium |      21 | chronos-3-mini+chronos-3-small                                      |     905 |   91.2076 | 0.8894 | 0.2264 |         0.7061 |
+| medium |      21 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |     905 |   89.0315 | 0.8914 | 0.2284 |         0.7106 |
+| medium |      21 | ensemble-adaptive                                                   |     905 |   84.6012 | 0.9098 | 0.2341 |         0.7296 |
+| medium |      21 | ensemble-equal                                                      |     905 |   86.4037 | 0.9073 | 0.2364 |         0.7270 |
+| medium |      21 | seasonal-naive                                                      |     905 |  113.7007 | 1.2405 | 0.3985 |            n/a |
+| medium |      21 | naive                                                               |     905 |  170.8684 | 2.0845 | 0.4985 |            n/a |
+| short  |      55 | timesfm-2.5                                                         |    2360 |  947.5956 | 1.8800 | 0.2008 |         0.6823 |
+| short  |      55 | chronos-2                                                           |    2359 |  995.8247 | 1.8518 | 0.1937 |         0.6793 |
+| short  |      55 | chronos-3-tiny                                                      |    2360 |  914.3127 | 1.8111 | 0.1913 |         0.6781 |
+| short  |      55 | chronos-3-mini                                                      |    2360 |  882.7739 | 1.8062 | 0.1904 |         0.6770 |
+| short  |      55 | chronos-3-small                                                     |    2360 |  916.4903 | 1.7450 | 0.1906 |         0.6653 |
+| short  |      55 | timesfm-2.5+chronos-2                                               |    2359 |  960.9296 | 1.8352 | 0.1944 |         0.6715 |
+| short  |      55 | timesfm-2.5+chronos-2+chronos-3-tiny                                |    2359 |  922.8175 | 1.8165 | 0.1921 |         0.6687 |
+| short  |      55 | timesfm-2.5+chronos-2+chronos-3-mini                                |    2359 |  912.5667 | 1.8142 | 0.1918 |         0.6703 |
+| short  |      55 | timesfm-2.5+chronos-2+chronos-3-small                               |    2359 |  937.1635 | 1.7934 | 0.1918 |         0.6662 |
+| short  |      55 | timesfm-2.5+chronos-3-tiny                                          |    2360 |  903.4027 | 1.8307 | 0.1940 |         0.6732 |
+| short  |      55 | timesfm-2.5+chronos-3-tiny+chronos-3-mini                           |    2360 |  886.3080 | 1.8161 | 0.1920 |         0.6730 |
+| short  |      55 | timesfm-2.5+chronos-3-tiny+chronos-3-small                          |    2360 |  903.3379 | 1.7938 | 0.1918 |         0.6679 |
+| short  |      55 | timesfm-2.5+chronos-3-mini                                          |    2360 |  886.9557 | 1.8254 | 0.1933 |         0.6749 |
+| short  |      55 | timesfm-2.5+chronos-3-mini+chronos-3-small                          |    2360 |  892.8088 | 1.7916 | 0.1915 |         0.6688 |
+| short  |      55 | timesfm-2.5+chronos-3-small                                         |    2360 |  920.1476 | 1.7939 | 0.1932 |         0.6683 |
+| short  |      55 | chronos-2+chronos-3-tiny                                            |    2359 |  924.2954 | 1.8066 | 0.1905 |         0.6709 |
+| short  |      55 | chronos-2+chronos-3-tiny+chronos-3-mini                             |    2359 |  895.9340 | 1.8010 | 0.1898 |         0.6712 |
+| short  |      55 | chronos-2+chronos-3-tiny+chronos-3-small                            |    2359 |  919.3462 | 1.7789 | 0.1897 |         0.6666 |
+| short  |      55 | chronos-2+chronos-3-mini                                            |    2359 |  908.3145 | 1.8110 | 0.1902 |         0.6720 |
+| short  |      55 | chronos-2+chronos-3-mini+chronos-3-small                            |    2359 |  909.0072 | 1.7825 | 0.1897 |         0.6674 |
+| short  |      55 | chronos-2+chronos-3-small                                           |    2359 |  945.5381 | 1.7805 | 0.1903 |         0.6664 |
+| short  |      55 | chronos-3-tiny+chronos-3-mini                                       |    2360 |  894.7850 | 1.8032 | 0.1903 |         0.6760 |
+| short  |      55 | chronos-3-tiny+chronos-3-mini+chronos-3-small                       |    2360 |  892.5775 | 1.7789 | 0.1898 |         0.6703 |
+| short  |      55 | chronos-3-tiny+chronos-3-small                                      |    2360 |  899.7334 | 1.7693 | 0.1900 |         0.6684 |
+| short  |      55 | chronos-3-mini+chronos-3-small                                      |    2360 |  885.9893 | 1.7710 | 0.1899 |         0.6689 |
+| short  |      55 | timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small |    2359 |  903.3676 | 1.7911 | 0.1905 |         0.6674 |
+| short  |      55 | ensemble-adaptive                                                   |    2359 |  949.8713 | 1.8729 | 0.1988 |         0.6848 |
+| short  |      55 | ensemble-equal                                                      |    2359 |  960.9296 | 1.8352 | 0.1944 |         0.6715 |
+| short  |      55 | seasonal-naive                                                      |    2360 | 1240.1830 | 2.5506 | 0.3635 |            n/a |
+| short  |      55 | naive                                                               |    2360 | 1388.7469 | 2.9322 | 0.4077 |            n/a |
 
 ## Paired head-to-head comparisons
 
@@ -248,136 +248,136 @@ Each pair is compared on identical windows. Ratio < 1 means the first model has 
 
 | Pair (A vs B)                     | Windows | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) | MAE win rate A |
 | --------------------------------- | ------: | --------------: | -------------: | --------------: | -------------: |
-| timesfm-2.5 vs chronos-2          |     936 |          1.0266 |          0.436 |          1.0011 |          0.485 |
-| timesfm-2.5 vs chronos-3-tiny     |     937 |          1.0318 |          0.422 |          1.0282 |          0.417 |
-| timesfm-2.5 vs chronos-3-mini     |     937 |          1.0499 |          0.382 |          1.0432 |          0.388 |
-| timesfm-2.5 vs chronos-3-small    |     937 |          1.0766 |          0.347 |          1.0664 |          0.363 |
-| chronos-2 vs chronos-3-tiny       |     936 |          1.0052 |          0.518 |          1.0251 |          0.465 |
-| chronos-2 vs chronos-3-mini       |     936 |          1.0228 |          0.466 |          1.0401 |          0.433 |
-| chronos-2 vs chronos-3-small      |     936 |          1.0488 |          0.396 |          1.0614 |          0.380 |
-| chronos-3-tiny vs chronos-3-mini  |     937 |          1.0176 |          0.391 |          1.0146 |          0.419 |
-| chronos-3-tiny vs chronos-3-small |     937 |          1.0434 |          0.353 |          1.0405 |          0.388 |
-| chronos-3-mini vs chronos-3-small |     937 |          1.0254 |          0.405 |          1.0238 |          0.411 |
+| timesfm-2.5 vs chronos-2          |    4128 |          1.0432 |          0.442 |          1.0048 |          0.472 |
+| timesfm-2.5 vs chronos-3-tiny     |    4129 |          1.0472 |          0.407 |          1.0451 |          0.422 |
+| timesfm-2.5 vs chronos-3-mini     |    4129 |          1.0614 |          0.379 |          1.0581 |          0.396 |
+| timesfm-2.5 vs chronos-3-small    |    4129 |          1.0904 |          0.335 |          1.0925 |          0.358 |
+| chronos-2 vs chronos-3-tiny       |    4128 |          1.0188 |          0.498 |          1.0359 |          0.476 |
+| chronos-2 vs chronos-3-mini       |    4128 |          1.0326 |          0.448 |          1.0473 |          0.440 |
+| chronos-2 vs chronos-3-small      |    4128 |          1.0609 |          0.391 |          1.0829 |          0.383 |
+| chronos-3-tiny vs chronos-3-mini  |    4129 |          1.0136 |          0.413 |          1.0121 |          0.428 |
+| chronos-3-tiny vs chronos-3-small |    4129 |          1.0413 |          0.359 |          1.0458 |          0.361 |
+| chronos-3-mini vs chronos-3-small |    4129 |          1.0273 |          0.409 |          1.0328 |          0.397 |
 
 ### timesfm-2.5 vs chronos-2 by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0742 | 0.0660 |          1.0773 |          0.400 |          1.0290 |
-| Energy       |     320 | 0.1966 | 0.1860 |          1.0553 |          0.395 |          1.0275 |
-| Healthcare   |      42 | 0.0284 | 0.0280 |          1.0487 |          0.366 |          1.0426 |
-| Nature       |     147 | 0.2164 | 0.2129 |          1.0138 |          0.449 |          1.0162 |
-| Sales        |      40 | 0.5926 | 0.6200 |          0.9716 |          0.595 |          0.9435 |
-| Transport    |     150 | 0.1277 | 0.1287 |          0.9853 |          0.513 |          0.9546 |
-| Web/CloudOps |     178 | 0.3272 | 1.4439 |          1.0109 |          0.428 |          0.9760 |
+| Econ/Fin     |     300 | 0.0620 | 0.0605 |          1.0126 |          0.477 |          0.9962 |
+| Energy       |    1368 | 0.1843 | 0.1731 |          1.0663 |          0.385 |          1.0386 |
+| Healthcare   |     136 | 0.0240 | 0.0264 |          0.9722 |          0.462 |          0.8677 |
+| Nature       |     617 | 0.2383 | 0.2348 |          1.0085 |          0.505 |          1.0044 |
+| Sales        |     200 | 0.5164 | 0.5143 |          1.0118 |          0.552 |          1.0122 |
+| Transport    |     750 | 0.1074 | 0.1076 |          0.9961 |          0.485 |          0.9836 |
+| Web/CloudOps |     758 | 0.3663 | 0.3359 |          1.1185 |          0.403 |          0.9928 |
 
 ### timesfm-2.5 vs chronos-3-tiny by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0742 | 0.0657 |          1.1432 |          0.350 |          1.1123 |
-| Energy       |     320 | 0.1966 | 0.1818 |          1.0590 |          0.392 |          1.0446 |
-| Healthcare   |      42 | 0.0284 | 0.0285 |          1.0336 |          0.366 |          1.0045 |
-| Nature       |     147 | 0.2164 | 0.2138 |          1.0195 |          0.422 |          1.0344 |
-| Sales        |      40 | 0.5926 | 0.5933 |          0.9956 |          0.595 |          1.0294 |
-| Transport    |     150 | 0.1277 | 0.1281 |          0.9828 |          0.467 |          0.9631 |
-| Web/CloudOps |     178 | 0.3272 | 2.0415 |          1.0066 |          0.443 |          1.0288 |
+| Econ/Fin     |     300 | 0.0620 | 0.0566 |          1.0851 |          0.417 |          1.0762 |
+| Energy       |    1368 | 0.1843 | 0.1704 |          1.0635 |          0.365 |          1.0607 |
+| Healthcare   |     136 | 0.0240 | 0.0228 |          1.1133 |          0.331 |          0.9847 |
+| Nature       |     617 | 0.2383 | 0.2337 |          1.0256 |          0.462 |          1.0590 |
+| Sales        |     200 | 0.5164 | 0.5036 |          1.0251 |          0.453 |          1.0430 |
+| Transport    |     750 | 0.1074 | 0.1080 |          0.9947 |          0.484 |          0.9847 |
+| Web/CloudOps |     758 | 0.3663 | 0.3253 |          1.0711 |          0.357 |          1.0668 |
 
 ### timesfm-2.5 vs chronos-3-mini by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0742 | 0.0651 |          1.1182 |          0.333 |          1.0805 |
-| Energy       |     320 | 0.1966 | 0.1778 |          1.0822 |          0.370 |          1.0688 |
-| Healthcare   |      42 | 0.0284 | 0.0275 |          1.0916 |          0.244 |          1.0656 |
-| Nature       |     147 | 0.2164 | 0.2114 |          1.0320 |          0.374 |          1.0492 |
-| Sales        |      40 | 0.5926 | 0.5926 |          1.0121 |          0.432 |          1.0365 |
-| Transport    |     150 | 0.1277 | 0.1267 |          1.0011 |          0.447 |          0.9851 |
-| Web/CloudOps |     178 | 0.3272 | 3.7365 |          1.0251 |          0.395 |          1.0269 |
+| Econ/Fin     |     300 | 0.0620 | 0.0563 |          1.0851 |          0.420 |          1.0741 |
+| Energy       |    1368 | 0.1843 | 0.1655 |          1.0849 |          0.338 |          1.0730 |
+| Healthcare   |     136 | 0.0240 | 0.0214 |          1.1572 |          0.292 |          1.0189 |
+| Nature       |     617 | 0.2383 | 0.2324 |          1.0373 |          0.427 |          1.0644 |
+| Sales        |     200 | 0.5164 | 0.5016 |          1.0286 |          0.370 |          1.0499 |
+| Transport    |     750 | 0.1074 | 0.1076 |          0.9992 |          0.468 |          0.9870 |
+| Web/CloudOps |     758 | 0.3663 | 0.3338 |          1.0889 |          0.323 |          1.1049 |
 
 ### timesfm-2.5 vs chronos-3-small by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0742 | 0.0624 |          1.2078 |          0.300 |          1.1919 |
-| Energy       |     320 | 0.1966 | 0.1757 |          1.0963 |          0.354 |          1.0762 |
-| Healthcare   |      42 | 0.0284 | 0.0304 |          1.0856 |          0.317 |          1.0686 |
-| Nature       |     147 | 0.2164 | 0.2088 |          1.0394 |          0.381 |          1.0454 |
-| Sales        |      40 | 0.5926 | 0.6125 |          0.9914 |          0.459 |          1.0177 |
-| Transport    |     150 | 0.1277 | 0.1239 |          1.0373 |          0.340 |          1.0185 |
-| Web/CloudOps |     178 | 0.3272 | 2.1010 |          1.0816 |          0.311 |          1.0780 |
+| Econ/Fin     |     300 | 0.0620 | 0.0547 |          1.1360 |          0.357 |          1.1314 |
+| Energy       |    1368 | 0.1843 | 0.1625 |          1.1016 |          0.326 |          1.0995 |
+| Healthcare   |     136 | 0.0240 | 0.0229 |          1.1474 |          0.315 |          1.0321 |
+| Nature       |     617 | 0.2383 | 0.2313 |          1.0529 |          0.391 |          1.0926 |
+| Sales        |     200 | 0.5164 | 0.5087 |          1.0267 |          0.406 |          1.0570 |
+| Transport    |     750 | 0.1074 | 0.1041 |          1.0399 |          0.363 |          1.0290 |
+| Web/CloudOps |     758 | 0.3663 | 0.3353 |          1.1472 |          0.253 |          1.1528 |
 
 ### chronos-2 vs chronos-3-tiny by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0660 | 0.0657 |          1.0612 |          0.350 |          1.0809 |
-| Energy       |     320 | 0.1860 | 0.1818 |          1.0035 |          0.552 |          1.0166 |
-| Healthcare   |      42 | 0.0280 | 0.0285 |          0.9856 |          0.610 |          0.9634 |
-| Nature       |     147 | 0.2129 | 0.2138 |          1.0056 |          0.510 |          1.0180 |
-| Sales        |      40 | 0.6200 | 0.5933 |          1.0248 |          0.324 |          1.0437 |
-| Transport    |     150 | 0.1287 | 0.1281 |          0.9975 |          0.513 |          1.0089 |
-| Web/CloudOps |     177 | 1.4439 | 2.0415 |          0.9958 |          0.548 |          1.0542 |
+| Econ/Fin     |     300 | 0.0605 | 0.0566 |          1.0716 |          0.400 |          1.0804 |
+| Energy       |    1368 | 0.1731 | 0.1704 |          0.9974 |          0.545 |          1.0207 |
+| Healthcare   |     136 | 0.0264 | 0.0228 |          1.1657 |          0.415 |          1.0639 |
+| Nature       |     617 | 0.2348 | 0.2337 |          1.0170 |          0.500 |          1.0502 |
+| Sales        |     200 | 0.5143 | 0.5036 |          1.0132 |          0.359 |          1.0170 |
+| Transport    |     750 | 0.1076 | 0.1080 |          0.9986 |          0.515 |          1.0012 |
+| Web/CloudOps |     757 | 0.3359 | 0.3253 |          1.0393 |          0.485 |          1.0724 |
 
 ### chronos-2 vs chronos-3-mini by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0660 | 0.0651 |          1.0380 |          0.467 |          1.0501 |
-| Energy       |     320 | 0.1860 | 0.1778 |          1.0255 |          0.514 |          1.0402 |
-| Healthcare   |      42 | 0.0280 | 0.0275 |          1.0409 |          0.488 |          1.0220 |
-| Nature       |     147 | 0.2129 | 0.2114 |          1.0179 |          0.469 |          1.0325 |
-| Sales        |      40 | 0.6200 | 0.5926 |          1.0417 |          0.297 |          1.0509 |
-| Transport    |     150 | 0.1287 | 0.1267 |          1.0160 |          0.420 |          1.0320 |
-| Web/CloudOps |     177 | 1.4439 | 3.7365 |          1.0142 |          0.446 |          1.0522 |
+| Econ/Fin     |     300 | 0.0605 | 0.0563 |          1.0717 |          0.413 |          1.0782 |
+| Energy       |    1368 | 0.1731 | 0.1655 |          1.0174 |          0.476 |          1.0317 |
+| Healthcare   |     136 | 0.0264 | 0.0214 |          1.2117 |          0.362 |          1.1009 |
+| Nature       |     617 | 0.2348 | 0.2324 |          1.0286 |          0.444 |          1.0556 |
+| Sales        |     200 | 0.5143 | 0.5016 |          1.0166 |          0.328 |          1.0237 |
+| Transport    |     750 | 0.1076 | 0.1076 |          1.0032 |          0.472 |          1.0035 |
+| Web/CloudOps |     757 | 0.3359 | 0.3338 |          1.0566 |          0.434 |          1.1030 |
 
 ### chronos-2 vs chronos-3-small by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0660 | 0.0624 |          1.1211 |          0.333 |          1.1583 |
-| Energy       |     320 | 0.1860 | 0.1757 |          1.0389 |          0.470 |          1.0474 |
-| Healthcare   |      42 | 0.0280 | 0.0304 |          1.0352 |          0.439 |          1.0249 |
-| Nature       |     147 | 0.2129 | 0.2088 |          1.0252 |          0.429 |          1.0287 |
-| Sales        |      40 | 0.6200 | 0.6125 |          1.0204 |          0.324 |          1.0319 |
-| Transport    |     150 | 0.1287 | 0.1239 |          1.0527 |          0.333 |          1.0669 |
-| Web/CloudOps |     177 | 1.4439 | 2.1010 |          1.0704 |          0.307 |          1.0954 |
+| Econ/Fin     |     300 | 0.0605 | 0.0547 |          1.1220 |          0.367 |          1.1358 |
+| Energy       |    1368 | 0.1731 | 0.1625 |          1.0331 |          0.451 |          1.0587 |
+| Healthcare   |     136 | 0.0264 | 0.0229 |          1.2015 |          0.331 |          1.1152 |
+| Nature       |     617 | 0.2348 | 0.2313 |          1.0440 |          0.421 |          1.0868 |
+| Sales        |     200 | 0.5143 | 0.5087 |          1.0147 |          0.333 |          1.0307 |
+| Transport    |     750 | 0.1076 | 0.1041 |          1.0440 |          0.367 |          1.0462 |
+| Web/CloudOps |     757 | 0.3359 | 0.3353 |          1.1132 |          0.315 |          1.1550 |
 
 ### chronos-3-tiny vs chronos-3-mini by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0657 | 0.0651 |          0.9781 |          0.483 |          0.9714 |
-| Energy       |     320 | 0.1818 | 0.1778 |          1.0219 |          0.367 |          1.0232 |
-| Healthcare   |      42 | 0.0285 | 0.0275 |          1.0561 |          0.366 |          1.0609 |
-| Nature       |     147 | 0.2138 | 0.2114 |          1.0122 |          0.456 |          1.0142 |
-| Sales        |      40 | 0.5933 | 0.5926 |          1.0165 |          0.270 |          1.0069 |
-| Transport    |     150 | 0.1281 | 0.1267 |          1.0186 |          0.367 |          1.0228 |
-| Web/CloudOps |     178 | 2.0415 | 3.7365 |          1.0184 |          0.401 |          0.9981 |
+| Econ/Fin     |     300 | 0.0566 | 0.0563 |          1.0001 |          0.540 |          0.9980 |
+| Energy       |    1368 | 0.1704 | 0.1655 |          1.0201 |          0.376 |          1.0123 |
+| Healthcare   |     136 | 0.0228 | 0.0214 |          1.0395 |          0.369 |          1.0347 |
+| Nature       |     617 | 0.2337 | 0.2324 |          1.0114 |          0.411 |          1.0051 |
+| Sales        |     200 | 0.5036 | 0.5016 |          1.0034 |          0.417 |          1.0066 |
+| Transport    |     750 | 0.1080 | 0.1076 |          1.0046 |          0.437 |          1.0023 |
+| Web/CloudOps |     758 | 0.3253 | 0.3338 |          1.0166 |          0.414 |          1.0317 |
 
 ### chronos-3-tiny vs chronos-3-small by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0657 | 0.0624 |          1.0565 |          0.383 |          1.0716 |
-| Energy       |     320 | 0.1818 | 0.1757 |          1.0352 |          0.382 |          1.0303 |
-| Healthcare   |      42 | 0.0285 | 0.0304 |          1.0503 |          0.341 |          1.0638 |
-| Nature       |     147 | 0.2138 | 0.2088 |          1.0195 |          0.429 |          1.0106 |
-| Sales        |      40 | 0.5933 | 0.6125 |          0.9958 |          0.405 |          0.9887 |
-| Transport    |     150 | 0.1281 | 0.1239 |          1.0554 |          0.293 |          1.0575 |
-| Web/CloudOps |     178 | 2.0415 | 2.1010 |          1.0745 |          0.263 |          1.0667 |
+| Econ/Fin     |     300 | 0.0566 | 0.0547 |          1.0470 |          0.403 |          1.0513 |
+| Energy       |    1368 | 0.1704 | 0.1625 |          1.0358 |          0.377 |          1.0344 |
+| Healthcare   |     136 | 0.0228 | 0.0229 |          1.0307 |          0.346 |          1.0481 |
+| Nature       |     617 | 0.2337 | 0.2313 |          1.0265 |          0.387 |          1.0363 |
+| Sales        |     200 | 0.5036 | 0.5087 |          1.0015 |          0.453 |          1.0135 |
+| Transport    |     750 | 0.1080 | 0.1041 |          1.0455 |          0.315 |          1.0450 |
+| Web/CloudOps |     758 | 0.3253 | 0.3353 |          1.0710 |          0.309 |          1.0832 |
 
 ### chronos-3-mini vs chronos-3-small by domain
 
 | Domain       | Windows |  A WQL |  B WQL | WQL ratio (A/B) | WQL win rate A | MAE ratio (A/B) |
 | ------------ | ------: | -----: | -----: | --------------: | -------------: | --------------: |
-| Econ/Fin     |      60 | 0.0651 | 0.0624 |          1.0801 |          0.283 |          1.1031 |
-| Energy       |     320 | 0.1778 | 0.1757 |          1.0130 |          0.445 |          1.0070 |
-| Healthcare   |      42 | 0.0275 | 0.0304 |          0.9945 |          0.512 |          1.0028 |
-| Nature       |     147 | 0.2114 | 0.2088 |          1.0072 |          0.469 |          0.9964 |
-| Sales        |      40 | 0.5926 | 0.6125 |          0.9796 |          0.541 |          0.9819 |
-| Transport    |     150 | 0.1267 | 0.1239 |          1.0362 |          0.307 |          1.0339 |
-| Web/CloudOps |     178 | 3.7365 | 2.1010 |          1.0551 |          0.347 |          1.0591 |
+| Econ/Fin     |     300 | 0.0563 | 0.0547 |          1.0469 |          0.377 |          1.0533 |
+| Energy       |    1368 | 0.1655 | 0.1625 |          1.0154 |          0.450 |          1.0239 |
+| Healthcare   |     136 | 0.0214 | 0.0229 |          0.9915 |          0.408 |          1.0130 |
+| Nature       |     617 | 0.2324 | 0.2313 |          1.0150 |          0.454 |          1.0297 |
+| Sales        |     200 | 0.5016 | 0.5087 |          0.9981 |          0.526 |          1.0068 |
+| Transport    |     750 | 0.1076 | 0.1041 |          1.0407 |          0.333 |          1.0426 |
+| Web/CloudOps |     758 | 0.3338 | 0.3353 |          1.0535 |          0.355 |          1.0441 |
 
 ## Ensemble: TimesFM 2.5 + Chronos-2
 
@@ -385,49 +385,49 @@ TimesFM 2.5 and Chronos-2 are combined by weighted quantile averaging (`combineQ
 
 > **Protocol caveat**: GIFT-Eval test windows are independent and have no temporal order. The adaptive Hedge variant updates weights from realised WQL in the deterministic sorted window order, so it is an online-production demonstration rather than a label-free benchmark result. The label-free methods are `ensemble-equal` and the fixed-weight sweep.
 
-- **Adaptive vs TimesFM 2.5**: WQL ratio 0.9861 (wins 636 / ties 0 / losses 284); MAE ratio 0.9957.
-- **Adaptive vs Chronos-2**: WQL ratio 1.0123 (wins 428 / ties 0 / losses 492); MAE ratio 0.9817.
-- **Equal weights vs TimesFM 2.5**: WQL ratio 0.9679 (wins 610 / losses 310); normalized MASE 0.6941.
+- **Adaptive vs TimesFM 2.5**: WQL ratio 0.9852 (wins 2813 / ties 0 / losses 1234); MAE ratio 0.9940.
+- **Adaptive vs Chronos-2**: WQL ratio 1.0280 (wins 1925 / ties 0 / losses 2122); MAE ratio 0.9881.
+- **Equal weights vs TimesFM 2.5**: WQL ratio 0.9668 (wins 2624 / losses 1423); normalized MASE 0.6997.
 - **Final adaptive weights**: TimesFM 2.5 0.833, Chronos-2 0.167 (eta 0.50, minWeight 0.20).
-- **Effect**: adaptive ensembling does not lower overall WQL (0.2509 vs best single model 0.2160) and lowers normalized MASE (0.6954 vs 0.6984).
-- **Paired bootstrap (WQL vs TimesFM 2.5, equal weights minus single model)**: mean difference 0.01743 [-0.01049, 0.06849] (2000 resamples, 95% CI, 920 paired windows, includes 0 — not significant at this confidence).
-- **Paired bootstrap (WQL vs Chronos-2, equal weights minus single model)**: mean difference -0.03007 [-0.08216, -0.00178] (2000 resamples, 95% CI, 920 paired windows, excludes 0 — significant).
-- **Paired bootstrap (MASE vs TimesFM 2.5, equal weights minus single model)**: mean difference -0.00534 [-0.05669, 0.06229] (2000 resamples, 95% CI, 931 paired windows, includes 0 — not significant at this confidence).
-- **Paired bootstrap (MASE vs Chronos-2, equal weights minus single model)**: mean difference -0.03519 [-0.10728, 0.01643] (2000 resamples, 95% CI, 931 paired windows, includes 0 — not significant at this confidence).
-- **Paired bootstrap geometric-mean ratio (equal weights / TimesFM 2.5)**: WQL 0.9679 [0.9584, 0.9776] (significant); MASE 0.9875 [0.9736, 1.0033] (includes 1).
-- **Paired bootstrap geometric-mean ratio (equal weights / Chronos-2)**: WQL 0.9936 [0.9851, 1.0022] (includes 1); MASE 0.9860 [0.9757, 0.9967] (significant).
+- **Effect**: adaptive ensembling does not lower overall WQL (0.2103 vs best single model 0.2056) and does not lower normalized MASE (0.7106 vs 0.7091).
+- **Paired bootstrap (WQL vs TimesFM 2.5, equal weights minus single model)**: mean difference 0.02843 [-0.00072, 0.06421] (2000 resamples, 95% CI, 4047 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap (WQL vs Chronos-2, equal weights minus single model)**: mean difference -0.04007 [-0.07647, -0.01076] (2000 resamples, 95% CI, 4047 paired windows, excludes 0 — significant).
+- **Paired bootstrap (MASE vs TimesFM 2.5, equal weights minus single model)**: mean difference -0.03606 [-0.07231, -0.00601] (2000 resamples, 95% CI, 4111 paired windows, excludes 0 — significant).
+- **Paired bootstrap (MASE vs Chronos-2, equal weights minus single model)**: mean difference -0.01574 [-0.04054, 0.01422] (2000 resamples, 95% CI, 4111 paired windows, includes 0 — not significant at this confidence).
+- **Paired bootstrap geometric-mean ratio (equal weights / TimesFM 2.5)**: WQL 0.9668 [0.9622, 0.9713] (significant); MASE 0.9862 [0.9793, 0.9930] (significant).
+- **Paired bootstrap geometric-mean ratio (equal weights / Chronos-2)**: WQL 1.0095 [0.9972, 1.0258] (includes 1); MASE 0.9882 [0.9825, 0.9943] (significant).
 
 ### Fixed weight sweep (TimesFM 2.5 weight w, Chronos-2 weight 1-w)
 
 | w (TimesFM) |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) |
 | ----------: | -----: | -------: | ----: | -----------: | -------------: |
-|        0.00 | 0.4430 | 245.4091 | 2.530 |        0.765 |         0.7079 |
-|        0.25 | 0.3827 | 239.5486 | 2.504 |        0.781 |         0.6979 |
-|        0.40 | 0.3475 | 237.7994 | 2.494 |        0.785 |         0.6950 |
-|        0.50 | 0.3244 | 237.1645 | 2.490 |        0.785 |         0.6941 |
-|        0.60 | 0.3017 | 237.0356 | 2.486 |        0.786 |         0.6938 |
-|        0.75 | 0.2682 | 237.7369 | 2.484 |        0.784 |         0.6947 |
-|        1.00 | 0.2159 | 242.5834 | 2.490 |        0.791 |         0.6984 |
+|        0.00 | 0.2056 | 604.7831 | 1.475 |        0.758 |         0.7091 |
+|        0.25 | 0.2051 | 593.6427 | 1.459 |        0.774 |         0.7012 |
+|        0.40 | 0.2059 | 588.3469 | 1.458 |        0.780 |         0.6996 |
+|        0.50 | 0.2069 | 585.3969 | 1.460 |        0.782 |         0.6997 |
+|        0.60 | 0.2081 | 583.0686 | 1.463 |        0.783 |         0.7007 |
+|        0.75 | 0.2105 | 580.2717 | 1.472 |        0.782 |         0.7037 |
+|        1.00 | 0.2162 | 578.7958 | 1.496 |        0.798 |         0.7135 |
 
 ### Adaptive Hedge sweep
 
 |   eta | minWeight |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) | final weights (TF, Ch) |
 | ----: | --------: | -----: | -------: | ----: | -----------: | -------------: | ---------------------- |
-|  0.50 |      0.00 | 0.2530 | 242.9226 | 2.499 |        0.779 |         0.7026 | (1.000, 0.000)         |
-|  0.50 |      0.10 | 0.2518 | 240.5091 | 2.491 |        0.781 |         0.6983 | (0.909, 0.091)         |
-|  0.50 |      0.20 | 0.2509 | 238.9713 | 2.484 |        0.782 |         0.6954 | (0.833, 0.167)         |
-|  1.00 |      0.00 | 0.2238 | 242.6284 | 2.491 |        0.779 |         0.6987 | (1.000, 0.000)         |
-|  1.00 |      0.10 | 0.2337 | 240.3282 | 2.485 |        0.781 |         0.6962 | (0.909, 0.091)         |
-|  1.00 |      0.20 | 0.2500 | 238.9616 | 2.484 |        0.782 |         0.6953 | (0.833, 0.167)         |
-|  2.00 |      0.00 | 0.2161 | 242.5802 | 2.489 |        0.779 |         0.6978 | (1.000, 0.000)         |
-|  2.00 |      0.10 | 0.2337 | 240.3282 | 2.485 |        0.781 |         0.6962 | (0.909, 0.091)         |
-|  2.00 |      0.20 | 0.2500 | 238.9616 | 2.484 |        0.782 |         0.6953 | (0.833, 0.167)         |
-|  5.00 |      0.00 | 0.2159 | 242.5834 | 2.489 |        0.779 |         0.6978 | (1.000, 0.000)         |
-|  5.00 |      0.10 | 0.2337 | 240.3282 | 2.485 |        0.781 |         0.6962 | (0.909, 0.091)         |
-|  5.00 |      0.20 | 0.2500 | 238.9616 | 2.484 |        0.782 |         0.6953 | (0.833, 0.167)         |
-| 10.00 |      0.00 | 0.2159 | 242.5834 | 2.489 |        0.779 |         0.6978 | (1.000, 0.000)         |
-| 10.00 |      0.10 | 0.2337 | 240.3282 | 2.485 |        0.781 |         0.6962 | (0.909, 0.091)         |
-| 10.00 |      0.20 | 0.2500 | 238.9616 | 2.484 |        0.782 |         0.6953 | (0.833, 0.167)         |
+|  0.50 |      0.00 | 0.2133 | 577.8824 | 1.506 |        0.778 |         0.7199 | (1.000, 0.000)         |
+|  0.50 |      0.10 | 0.2116 | 578.2495 | 1.494 |        0.780 |         0.7146 | (0.909, 0.091)         |
+|  0.50 |      0.20 | 0.2103 | 578.8142 | 1.486 |        0.781 |         0.7106 | (0.833, 0.167)         |
+|  1.00 |      0.00 | 0.2133 | 577.8865 | 1.507 |        0.778 |         0.7200 | (1.000, 0.000)         |
+|  1.00 |      0.10 | 0.2116 | 578.2510 | 1.494 |        0.780 |         0.7146 | (0.909, 0.091)         |
+|  1.00 |      0.20 | 0.2103 | 578.8142 | 1.486 |        0.781 |         0.7106 | (0.833, 0.167)         |
+|  2.00 |      0.00 | 0.2133 | 577.8874 | 1.507 |        0.778 |         0.7200 | (1.000, 0.000)         |
+|  2.00 |      0.10 | 0.2116 | 578.2510 | 1.494 |        0.780 |         0.7146 | (0.909, 0.091)         |
+|  2.00 |      0.20 | 0.2103 | 578.8142 | 1.486 |        0.781 |         0.7106 | (0.833, 0.167)         |
+|  5.00 |      0.00 | 0.2133 | 577.8874 | 1.507 |        0.794 |         0.7200 | (1.000, 0.000)         |
+|  5.00 |      0.10 | 0.2116 | 578.2510 | 1.494 |        0.780 |         0.7146 | (0.909, 0.091)         |
+|  5.00 |      0.20 | 0.2103 | 578.8142 | 1.486 |        0.781 |         0.7106 | (0.833, 0.167)         |
+| 10.00 |      0.00 | 0.2133 | 577.8874 | 1.507 |        0.796 |         0.7200 | (1.000, 0.000)         |
+| 10.00 |      0.10 | 0.2116 | 578.2510 | 1.494 |        0.780 |         0.7146 | (0.909, 0.091)         |
+| 10.00 |      0.20 | 0.2103 | 578.8142 | 1.486 |        0.781 |         0.7106 | (0.833, 0.167)         |
 
 ## Label-free ensemble combinations
 
@@ -435,247 +435,247 @@ Equal-weight Vincentized quantile averaging (`combineQuantileForecasts`) across 
 
 | Combination                                                         | Members                                                                     |    WQL |      MAE |  MASE | 80% coverage | normMASE (geo) |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------- | -----: | -------: | ----: | -----------: | -------------: |
-| timesfm-2.5+chronos-2                                               | timesfm-2.5 + chronos-2                                                     | 0.3244 | 237.1645 | 2.490 |        0.785 |         0.6941 |
-| timesfm-2.5+chronos-2+chronos-3-tiny                                | timesfm-2.5 + chronos-2 + chronos-3-tiny                                    | 0.4026 | 232.3521 | 2.512 |        0.800 |         0.6929 |
-| timesfm-2.5+chronos-2+chronos-3-mini                                | timesfm-2.5 + chronos-2 + chronos-3-mini                                    | 0.5181 | 232.6643 | 2.567 |        0.801 |         0.6938 |
-| timesfm-2.5+chronos-2+chronos-3-small                               | timesfm-2.5 + chronos-2 + chronos-3-small                                   | 0.4057 | 242.2236 | 2.502 |        0.801 |         0.6868 |
-| timesfm-2.5+chronos-3-tiny                                          | timesfm-2.5 + chronos-3-tiny                                                | 0.3858 | 234.3039 | 2.521 |        0.813 |         0.6963 |
-| timesfm-2.5+chronos-3-tiny+chronos-3-mini                           | timesfm-2.5 + chronos-3-tiny + chronos-3-mini                               | 0.5594 | 232.6451 | 2.591 |        0.816 |         0.6956 |
-| timesfm-2.5+chronos-3-tiny+chronos-3-small                          | timesfm-2.5 + chronos-3-tiny + chronos-3-small                              | 0.4469 | 239.8518 | 2.524 |        0.818 |         0.6883 |
-| timesfm-2.5+chronos-3-mini                                          | timesfm-2.5 + chronos-3-mini                                                | 0.5591 | 235.1544 | 2.603 |        0.815 |         0.6968 |
-| timesfm-2.5+chronos-3-mini+chronos-3-small                          | timesfm-2.5 + chronos-3-mini + chronos-3-small                              | 0.5625 | 240.4942 | 2.580 |        0.818 |         0.6887 |
-| timesfm-2.5+chronos-3-small                                         | timesfm-2.5 + chronos-3-small                                               | 0.3902 | 246.5255 | 2.505 |        0.815 |         0.6863 |
-| chronos-2+chronos-3-tiny                                            | chronos-2 + chronos-3-tiny                                                  | 0.5011 | 232.1679 | 2.541 |        0.798 |         0.6975 |
-| chronos-2+chronos-3-tiny+chronos-3-mini                             | chronos-2 + chronos-3-tiny + chronos-3-mini                                 | 0.6366 | 229.9454 | 2.604 |        0.805 |         0.6959 |
-| chronos-2+chronos-3-tiny+chronos-3-small                            | chronos-2 + chronos-3-tiny + chronos-3-small                                | 0.5242 | 239.0590 | 2.538 |        0.807 |         0.6892 |
-| chronos-2+chronos-3-mini                                            | chronos-2 + chronos-3-mini                                                  | 0.6746 | 232.1824 | 2.623 |        0.801 |         0.6968 |
-| chronos-2+chronos-3-mini+chronos-3-small                            | chronos-2 + chronos-3-mini + chronos-3-small                                | 0.6399 | 239.2696 | 2.594 |        0.806 |         0.6892 |
-| chronos-2+chronos-3-small                                           | chronos-2 + chronos-3-small                                                 | 0.5060 | 247.2993 | 2.528 |        0.798 |         0.6887 |
-| chronos-3-tiny+chronos-3-mini                                       | chronos-3-tiny + chronos-3-mini                                             | 0.7365 | 230.8107 | 2.659 |        0.820 |         0.6997 |
-| chronos-3-tiny+chronos-3-mini+chronos-3-small                       | chronos-3-tiny + chronos-3-mini + chronos-3-small                           | 0.6812 | 238.0523 | 2.618 |        0.819 |         0.6919 |
-| chronos-3-tiny+chronos-3-small                                      | chronos-3-tiny + chronos-3-small                                            | 0.5674 | 241.3992 | 2.559 |        0.822 |         0.6900 |
-| chronos-3-mini+chronos-3-small                                      | chronos-3-mini + chronos-3-small                                            | 0.7413 | 243.2126 | 2.643 |        0.820 |         0.6889 |
-| timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small | timesfm-2.5 + chronos-2 + chronos-3-tiny + chronos-3-mini + chronos-3-small | 0.5368 | 235.5326 | 2.559 |        0.807 |         0.6893 |
+| timesfm-2.5+chronos-2                                               | timesfm-2.5 + chronos-2                                                     | 0.2069 | 585.3969 | 1.460 |        0.782 |         0.6997 |
+| timesfm-2.5+chronos-2+chronos-3-tiny                                | timesfm-2.5 + chronos-2 + chronos-3-tiny                                    | 0.2035 | 563.8343 | 1.445 |        0.791 |         0.6950 |
+| timesfm-2.5+chronos-2+chronos-3-mini                                | timesfm-2.5 + chronos-2 + chronos-3-mini                                    | 0.2034 | 558.2160 | 1.443 |        0.790 |         0.6949 |
+| timesfm-2.5+chronos-2+chronos-3-small                               | timesfm-2.5 + chronos-2 + chronos-3-small                                   | 0.2030 | 572.0842 | 1.429 |        0.791 |         0.6903 |
+| timesfm-2.5+chronos-3-tiny                                          | timesfm-2.5 + chronos-3-tiny                                                | 0.2059 | 553.2877 | 1.456 |        0.809 |         0.6989 |
+| timesfm-2.5+chronos-3-tiny+chronos-3-mini                           | timesfm-2.5 + chronos-3-tiny + chronos-3-mini                               | 0.2033 | 543.6965 | 1.445 |        0.809 |         0.6962 |
+| timesfm-2.5+chronos-3-tiny+chronos-3-small                          | timesfm-2.5 + chronos-3-tiny + chronos-3-small                              | 0.2027 | 553.2385 | 1.429 |        0.809 |         0.6904 |
+| timesfm-2.5+chronos-3-mini                                          | timesfm-2.5 + chronos-3-mini                                                | 0.2057 | 544.2405 | 1.451 |        0.809 |         0.6984 |
+| timesfm-2.5+chronos-3-mini+chronos-3-small                          | timesfm-2.5 + chronos-3-mini + chronos-3-small                              | 0.2028 | 547.4809 | 1.427 |        0.809 |         0.6904 |
+| timesfm-2.5+chronos-3-small                                         | timesfm-2.5 + chronos-3-small                                               | 0.2051 | 562.9124 | 1.429 |        0.809 |         0.6909 |
+| chronos-2+chronos-3-tiny                                            | chronos-2 + chronos-3-tiny                                                  | 0.2012 | 564.4923 | 1.441 |        0.787 |         0.6973 |
+| chronos-2+chronos-3-tiny+chronos-3-mini                             | chronos-2 + chronos-3-tiny + chronos-3-mini                                 | 0.2004 | 548.7393 | 1.436 |        0.793 |         0.6953 |
+| chronos-2+chronos-3-tiny+chronos-3-small                            | chronos-2 + chronos-3-tiny + chronos-3-small                                | 0.1998 | 561.9134 | 1.420 |        0.793 |         0.6900 |
+| chronos-2+chronos-3-mini                                            | chronos-2 + chronos-3-mini                                                  | 0.2012 | 555.7360 | 1.442 |        0.786 |         0.6965 |
+| chronos-2+chronos-3-mini+chronos-3-small                            | chronos-2 + chronos-3-mini + chronos-3-small                                | 0.2000 | 556.2778 | 1.421 |        0.792 |         0.6900 |
+| chronos-2+chronos-3-small                                           | chronos-2 + chronos-3-small                                                 | 0.2006 | 576.7242 | 1.421 |        0.785 |         0.6902 |
+| chronos-3-tiny+chronos-3-mini                                       | chronos-3-tiny + chronos-3-mini                                             | 0.2008 | 548.6217 | 1.439 |        0.814 |         0.6986 |
+| chronos-3-tiny+chronos-3-mini+chronos-3-small                       | chronos-3-tiny + chronos-3-mini + chronos-3-small                           | 0.1999 | 547.3157 | 1.420 |        0.810 |         0.6915 |
+| chronos-3-tiny+chronos-3-small                                      | chronos-3-tiny + chronos-3-small                                            | 0.1997 | 551.2339 | 1.414 |        0.814 |         0.6897 |
+| chronos-3-mini+chronos-3-small                                      | chronos-3-mini + chronos-3-small                                            | 0.2000 | 543.7815 | 1.414 |        0.813 |         0.6894 |
+| timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small | timesfm-2.5 + chronos-2 + chronos-3-tiny + chronos-3-mini + chronos-3-small | 0.2012 | 553.0627 | 1.427 |        0.795 |         0.6903 |
 
 ### timesfm-2.5+chronos-2
 
-- vs timesfm-2.5: WQL ratio 0.9679 (wins 610 / ties 0 / losses 310), MAE ratio 0.9881; paired bootstrap WQL ratio 0.9679 [0.9584, 0.9776], MASE ratio 0.9875 [0.9736, 1.0033].
-- vs chronos-2: WQL ratio 0.9936 (wins 497 / ties 0 / losses 423), MAE ratio 0.9834; paired bootstrap WQL ratio 0.9936 [0.9851, 1.0022], MASE ratio 0.9860 [0.9757, 0.9967].
+- vs timesfm-2.5: WQL ratio 0.9668 (wins 2624 / ties 0 / losses 1423), MAE ratio 0.9863; paired bootstrap WQL ratio 0.9668 [0.9622, 0.9713], MASE ratio 0.9862 [0.9793, 0.9930].
+- vs chronos-2: WQL ratio 1.0095 (wins 2176 / ties 0 / losses 1871), MAE ratio 0.9860; paired bootstrap WQL ratio 1.0095 [0.9972, 1.0258], MASE ratio 0.9882 [0.9825, 0.9943].
 
 ### timesfm-2.5+chronos-2+chronos-3-tiny
 
-- vs timesfm-2.5: WQL ratio 0.9589 (wins 619 / ties 0 / losses 301), MAE ratio 0.9757; paired bootstrap WQL ratio 0.9589 [0.9484, 0.9699], MASE ratio 0.9754 [0.9603, 0.9914].
-- vs chronos-2: WQL ratio 0.9844 (wins 527 / ties 0 / losses 393), MAE ratio 0.9679; paired bootstrap WQL ratio 0.9844 [0.9751, 0.9937], MASE ratio 0.9719 [0.9600, 0.9838].
-- vs chronos-3-tiny: WQL ratio 0.9894 (wins 525 / ties 0 / losses 395), MAE ratio 1.0032; paired bootstrap WQL ratio 0.9894 [0.9814, 0.9974], MASE ratio 1.0027 [0.9893, 1.0171].
+- vs timesfm-2.5: WQL ratio 0.9522 (wins 2709 / ties 0 / losses 1338), MAE ratio 0.9701; paired bootstrap WQL ratio 0.9522 [0.9470, 0.9570], MASE ratio 0.9700 [0.9632, 0.9766].
+- vs chronos-2: WQL ratio 0.9949 (wins 2306 / ties 0 / losses 1741), MAE ratio 0.9669; paired bootstrap WQL ratio 0.9949 [0.9829, 1.0103], MASE ratio 0.9703 [0.9640, 0.9771].
+- vs chronos-3-tiny: WQL ratio 1.0005 (wins 2239 / ties 0 / losses 1808), MAE ratio 1.0138; paired bootstrap WQL ratio 1.0005 [0.9960, 1.0056], MASE ratio 1.0136 [1.0055, 1.0223].
 
 ### timesfm-2.5+chronos-2+chronos-3-mini
 
-- vs timesfm-2.5: WQL ratio 0.9532 (wins 635 / ties 0 / losses 285), MAE ratio 0.9724; paired bootstrap WQL ratio 0.9532 [0.9422, 0.9645], MASE ratio 0.9719 [0.9564, 0.9889].
-- vs chronos-2: WQL ratio 0.9785 (wins 532 / ties 0 / losses 388), MAE ratio 0.9646; paired bootstrap WQL ratio 0.9785 [0.9696, 0.9875], MASE ratio 0.9684 [0.9570, 0.9802].
-- vs chronos-3-mini: WQL ratio 1.0008 (wins 503 / ties 0 / losses 417), MAE ratio 1.0144; paired bootstrap WQL ratio 1.0008 [0.9925, 1.0097], MASE ratio 1.0143 [1.0008, 1.0290].
+- vs timesfm-2.5: WQL ratio 0.9484 (wins 2734 / ties 0 / losses 1313), MAE ratio 0.9675; paired bootstrap WQL ratio 0.9484 [0.9432, 0.9531], MASE ratio 0.9674 [0.9605, 0.9741].
+- vs chronos-2: WQL ratio 0.9909 (wins 2368 / ties 0 / losses 1679), MAE ratio 0.9644; paired bootstrap WQL ratio 0.9909 [0.9787, 1.0061], MASE ratio 0.9678 [0.9617, 0.9744].
+- vs chronos-3-mini: WQL ratio 1.0100 (wins 2052 / ties 0 / losses 1995), MAE ratio 1.0225; paired bootstrap WQL ratio 1.0100 [1.0054, 1.0154], MASE ratio 1.0223 [1.0141, 1.0315].
 
 ### timesfm-2.5+chronos-2+chronos-3-small
 
-- vs timesfm-2.5: WQL ratio 0.9458 (wins 643 / ties 0 / losses 277), MAE ratio 0.9645; paired bootstrap WQL ratio 0.9458 [0.9346, 0.9568], MASE ratio 0.9632 [0.9480, 0.9794].
-- vs chronos-2: WQL ratio 0.9709 (wins 558 / ties 0 / losses 362), MAE ratio 0.9568; paired bootstrap WQL ratio 0.9709 [0.9619, 0.9798], MASE ratio 0.9598 [0.9486, 0.9715].
-- vs chronos-3-small: WQL ratio 1.0183 (wins 427 / ties 0 / losses 493), MAE ratio 1.0278; paired bootstrap WQL ratio 1.0183 [1.0083, 1.0287], MASE ratio 1.0288 [1.0141, 1.0445].
+- vs timesfm-2.5: WQL ratio 0.9405 (wins 2846 / ties 0 / losses 1201), MAE ratio 0.9589; paired bootstrap WQL ratio 0.9405 [0.9351, 0.9453], MASE ratio 0.9584 [0.9515, 0.9651].
+- vs chronos-2: WQL ratio 0.9826 (wins 2462 / ties 0 / losses 1585), MAE ratio 0.9558; paired bootstrap WQL ratio 0.9826 [0.9705, 0.9977], MASE ratio 0.9588 [0.9528, 0.9654].
+- vs chronos-3-small: WQL ratio 1.0289 (wins 1763 / ties 0 / losses 2284), MAE ratio 1.0472; paired bootstrap WQL ratio 1.0289 [1.0237, 1.0349], MASE ratio 1.0476 [1.0378, 1.0587].
 
 ### timesfm-2.5+chronos-3-tiny
 
-- vs timesfm-2.5: WQL ratio 0.9678 (wins 607 / ties 0 / losses 314), MAE ratio 0.9717; paired bootstrap WQL ratio 0.9678 [0.9595, 0.9766], MASE ratio 0.9718 [0.9597, 0.9853].
-- vs chronos-3-tiny: WQL ratio 0.9986 (wins 478 / ties 0 / losses 443), MAE ratio 1.0013; paired bootstrap WQL ratio 0.9986 [0.9918, 1.0055], MASE ratio 1.0011 [0.9907, 1.0121].
+- vs timesfm-2.5: WQL ratio 0.9601 (wins 2710 / ties 0 / losses 1338), MAE ratio 0.9649; paired bootstrap WQL ratio 0.9601 [0.9561, 0.9637], MASE ratio 0.9649 [0.9596, 0.9700].
+- vs chronos-3-tiny: WQL ratio 1.0078 (wins 2013 / ties 0 / losses 2035), MAE ratio 1.0118; paired bootstrap WQL ratio 1.0078 [1.0037, 1.0123], MASE ratio 1.0118 [1.0051, 1.0191].
 
 ### timesfm-2.5+chronos-3-tiny+chronos-3-mini
 
-- vs timesfm-2.5: WQL ratio 0.9559 (wins 613 / ties 0 / losses 308), MAE ratio 0.9597; paired bootstrap WQL ratio 0.9559 [0.9451, 0.9674], MASE ratio 0.9596 [0.9442, 0.9756].
-- vs chronos-3-tiny: WQL ratio 0.9863 (wins 546 / ties 0 / losses 375), MAE ratio 0.9902; paired bootstrap WQL ratio 0.9863 [0.9811, 0.9920], MASE ratio 0.9898 [0.9795, 1.0013].
-- vs chronos-3-mini: WQL ratio 1.0036 (wins 443 / ties 0 / losses 478), MAE ratio 1.0047; paired bootstrap WQL ratio 1.0036 [0.9970, 1.0101], MASE ratio 1.0050 [0.9940, 1.0161].
+- vs timesfm-2.5: WQL ratio 0.9463 (wins 2720 / ties 0 / losses 1328), MAE ratio 0.9531; paired bootstrap WQL ratio 0.9463 [0.9409, 0.9511], MASE ratio 0.9531 [0.9464, 0.9595].
+- vs chronos-3-tiny: WQL ratio 0.9948 (wins 2327 / ties 0 / losses 1721), MAE ratio 1.0009; paired bootstrap WQL ratio 0.9948 [0.9916, 0.9985], MASE ratio 1.0008 [0.9949, 1.0077].
+- vs chronos-3-mini: WQL ratio 1.0083 (wins 1954 / ties 0 / losses 2094), MAE ratio 1.0130; paired bootstrap WQL ratio 1.0083 [1.0047, 1.0123], MASE ratio 1.0130 [1.0058, 1.0213].
 
 ### timesfm-2.5+chronos-3-tiny+chronos-3-small
 
-- vs timesfm-2.5: WQL ratio 0.9476 (wins 625 / ties 0 / losses 296), MAE ratio 0.9520; paired bootstrap WQL ratio 0.9476 [0.9371, 0.9589], MASE ratio 0.9510 [0.9362, 0.9663].
-- vs chronos-3-tiny: WQL ratio 0.9777 (wins 567 / ties 0 / losses 354), MAE ratio 0.9822; paired bootstrap WQL ratio 0.9777 [0.9715, 0.9841], MASE ratio 0.9809 [0.9713, 0.9908].
-- vs chronos-3-small: WQL ratio 1.0202 (wins 401 / ties 0 / losses 520), MAE ratio 1.0198; paired bootstrap WQL ratio 1.0202 [1.0109, 1.0295], MASE ratio 1.0212 [1.0099, 1.0340].
+- vs timesfm-2.5: WQL ratio 0.9373 (wins 2833 / ties 0 / losses 1215), MAE ratio 0.9428; paired bootstrap WQL ratio 0.9373 [0.9320, 0.9422], MASE ratio 0.9424 [0.9358, 0.9488].
+- vs chronos-3-tiny: WQL ratio 0.9853 (wins 2433 / ties 0 / losses 1615), MAE ratio 0.9904; paired bootstrap WQL ratio 0.9853 [0.9816, 0.9892], MASE ratio 0.9899 [0.9837, 0.9968].
+- vs chronos-3-small: WQL ratio 1.0260 (wins 1681 / ties 0 / losses 2367), MAE ratio 1.0352; paired bootstrap WQL ratio 1.0260 [1.0214, 1.0306], MASE ratio 1.0356 [1.0274, 1.0453].
 
 ### timesfm-2.5+chronos-3-mini
 
-- vs timesfm-2.5: WQL ratio 0.9595 (wins 646 / ties 0 / losses 275), MAE ratio 0.9658; paired bootstrap WQL ratio 0.9595 [0.9508, 0.9692], MASE ratio 0.9655 [0.9534, 0.9784].
-- vs chronos-3-mini: WQL ratio 1.0075 (wins 449 / ties 0 / losses 472), MAE ratio 1.0097; paired bootstrap WQL ratio 1.0075 [0.9996, 1.0155], MASE ratio 1.0099 [0.9984, 1.0217].
+- vs timesfm-2.5: WQL ratio 0.9537 (wins 2838 / ties 0 / losses 1210), MAE ratio 0.9601; paired bootstrap WQL ratio 0.9537 [0.9496, 0.9576], MASE ratio 0.9601 [0.9548, 0.9654].
+- vs chronos-3-mini: WQL ratio 1.0147 (wins 1915 / ties 0 / losses 2133), MAE ratio 1.0193; paired bootstrap WQL ratio 1.0147 [1.0101, 1.0194], MASE ratio 1.0193 [1.0115, 1.0283].
 
 ### timesfm-2.5+chronos-3-mini+chronos-3-small
 
-- vs timesfm-2.5: WQL ratio 0.9425 (wins 649 / ties 0 / losses 272), MAE ratio 0.9484; paired bootstrap WQL ratio 0.9425 [0.9315, 0.9546], MASE ratio 0.9472 [0.9331, 0.9619].
-- vs chronos-3-mini: WQL ratio 0.9896 (wins 518 / ties 0 / losses 403), MAE ratio 0.9927; paired bootstrap WQL ratio 0.9896 [0.9832, 0.9959], MASE ratio 0.9920 [0.9820, 1.0017].
-- vs chronos-3-small: WQL ratio 1.0147 (wins 416 / ties 0 / losses 505), MAE ratio 1.0157; paired bootstrap WQL ratio 1.0147 [1.0067, 1.0231], MASE ratio 1.0169 [1.0061, 1.0289].
+- vs timesfm-2.5: WQL ratio 0.9339 (wins 2860 / ties 0 / losses 1188), MAE ratio 0.9412; paired bootstrap WQL ratio 0.9339 [0.9286, 0.9389], MASE ratio 0.9408 [0.9342, 0.9470].
+- vs chronos-3-mini: WQL ratio 0.9950 (wins 2214 / ties 0 / losses 1834), MAE ratio 1.0007; paired bootstrap WQL ratio 0.9950 [0.9914, 0.9990], MASE ratio 1.0003 [0.9935, 1.0084].
+- vs chronos-3-small: WQL ratio 1.0222 (wins 1739 / ties 0 / losses 2309), MAE ratio 1.0332; paired bootstrap WQL ratio 1.0222 [1.0180, 1.0267], MASE ratio 1.0337 [1.0256, 1.0431].
 
 ### timesfm-2.5+chronos-3-small
 
-- vs timesfm-2.5: WQL ratio 0.9478 (wins 671 / ties 0 / losses 250), MAE ratio 0.9535; paired bootstrap WQL ratio 0.9478 [0.9387, 0.9573], MASE ratio 0.9521 [0.9399, 0.9642].
-- vs chronos-3-small: WQL ratio 1.0204 (wins 413 / ties 0 / losses 508), MAE ratio 1.0197; paired bootstrap WQL ratio 1.0204 [1.0105, 1.0304], MASE ratio 1.0206 [1.0075, 1.0343].
+- vs timesfm-2.5: WQL ratio 0.9414 (wins 2992 / ties 0 / losses 1056), MAE ratio 0.9464; paired bootstrap WQL ratio 0.9414 [0.9373, 0.9454], MASE ratio 0.9459 [0.9404, 0.9509].
+- vs chronos-3-small: WQL ratio 1.0289 (wins 1723 / ties 0 / losses 2325), MAE ratio 1.0374; paired bootstrap WQL ratio 1.0289 [1.0239, 1.0342], MASE ratio 1.0377 [1.0293, 1.0474].
 
 ### chronos-2+chronos-3-tiny
 
-- vs chronos-2: WQL ratio 0.9839 (wins 531 / ties 0 / losses 389), MAE ratio 0.9710; paired bootstrap WQL ratio 0.9839 [0.9766, 0.9918], MASE ratio 0.9736 [0.9638, 0.9829].
-- vs chronos-3-tiny: WQL ratio 0.9889 (wins 542 / ties 0 / losses 378), MAE ratio 1.0032; paired bootstrap WQL ratio 0.9889 [0.9810, 0.9965], MASE ratio 1.0025 [0.9893, 1.0172].
+- vs chronos-2: WQL ratio 0.9771 (wins 2346 / ties 8 / losses 1693), MAE ratio 0.9677; paired bootstrap WQL ratio 0.9771 [0.9732, 0.9808], MASE ratio 0.9698 [0.9651, 0.9749].
+- vs chronos-3-tiny: WQL ratio 0.9970 (wins 2335 / ties 8 / losses 1704), MAE ratio 1.0109; paired bootstrap WQL ratio 0.9970 [0.9927, 1.0016], MASE ratio 1.0108 [1.0035, 1.0193].
 
 ### chronos-2+chronos-3-tiny+chronos-3-mini
 
-- vs chronos-2: WQL ratio 0.9758 (wins 527 / ties 0 / losses 393), MAE ratio 0.9578; paired bootstrap WQL ratio 0.9758 [0.9666, 0.9853], MASE ratio 0.9616 [0.9485, 0.9738].
-- vs chronos-3-tiny: WQL ratio 0.9808 (wins 579 / ties 0 / losses 341), MAE ratio 0.9942; paired bootstrap WQL ratio 0.9808 [0.9742, 0.9873], MASE ratio 0.9935 [0.9814, 1.0071].
-- vs chronos-3-mini: WQL ratio 0.9981 (wins 486 / ties 0 / losses 434), MAE ratio 1.0087; paired bootstrap WQL ratio 0.9981 [0.9919, 1.0047], MASE ratio 1.0087 [0.9980, 1.0203].
+- vs chronos-2: WQL ratio 0.9684 (wins 2397 / ties 8 / losses 1642), MAE ratio 0.9541; paired bootstrap WQL ratio 0.9684 [0.9633, 0.9732], MASE ratio 0.9574 [0.9513, 0.9643].
+- vs chronos-3-tiny: WQL ratio 0.9890 (wins 2518 / ties 8 / losses 1521), MAE ratio 1.0015; paired bootstrap WQL ratio 0.9890 [0.9853, 0.9928], MASE ratio 1.0013 [0.9948, 1.0089].
+- vs chronos-3-mini: WQL ratio 1.0024 (wins 2108 / ties 8 / losses 1931), MAE ratio 1.0126; paired bootstrap WQL ratio 1.0024 [0.9989, 1.0064], MASE ratio 1.0125 [1.0066, 1.0192].
 
 ### chronos-2+chronos-3-tiny+chronos-3-small
 
-- vs chronos-2: WQL ratio 0.9673 (wins 564 / ties 0 / losses 356), MAE ratio 0.9500; paired bootstrap WQL ratio 0.9673 [0.9583, 0.9762], MASE ratio 0.9529 [0.9403, 0.9650].
-- vs chronos-3-tiny: WQL ratio 0.9723 (wins 602 / ties 0 / losses 318), MAE ratio 0.9860; paired bootstrap WQL ratio 0.9723 [0.9650, 0.9794], MASE ratio 0.9845 [0.9727, 0.9976].
-- vs chronos-3-small: WQL ratio 1.0146 (wins 412 / ties 0 / losses 508), MAE ratio 1.0222; paired bootstrap WQL ratio 1.0146 [1.0070, 1.0229], MASE ratio 1.0233 [1.0115, 1.0360].
+- vs chronos-2: WQL ratio 0.9592 (wins 2544 / ties 8 / losses 1495), MAE ratio 0.9444; paired bootstrap WQL ratio 0.9592 [0.9543, 0.9640], MASE ratio 0.9473 [0.9410, 0.9540].
+- vs chronos-3-tiny: WQL ratio 0.9796 (wins 2600 / ties 8 / losses 1439), MAE ratio 0.9913; paired bootstrap WQL ratio 0.9796 [0.9756, 0.9840], MASE ratio 0.9908 [0.9843, 0.9987].
+- vs chronos-3-small: WQL ratio 1.0200 (wins 1822 / ties 8 / losses 2217), MAE ratio 1.0362; paired bootstrap WQL ratio 1.0200 [1.0157, 1.0245], MASE ratio 1.0366 [1.0284, 1.0461].
 
 ### chronos-2+chronos-3-mini
 
-- vs chronos-2: WQL ratio 0.9749 (wins 562 / ties 0 / losses 358), MAE ratio 0.9649; paired bootstrap WQL ratio 0.9749 [0.9672, 0.9825], MASE ratio 0.9672 [0.9573, 0.9767].
-- vs chronos-3-mini: WQL ratio 0.9971 (wins 518 / ties 0 / losses 402), MAE ratio 1.0115; paired bootstrap WQL ratio 0.9971 [0.9896, 1.0051], MASE ratio 1.0112 [0.9987, 1.0244].
+- vs chronos-2: WQL ratio 0.9717 (wins 2530 / ties 8 / losses 1509), MAE ratio 0.9639; paired bootstrap WQL ratio 0.9717 [0.9680, 0.9755], MASE ratio 0.9660 [0.9614, 0.9709].
+- vs chronos-3-mini: WQL ratio 1.0050 (wins 2135 / ties 8 / losses 1904), MAE ratio 1.0179; paired bootstrap WQL ratio 1.0050 [1.0007, 1.0100], MASE ratio 1.0178 [1.0110, 1.0255].
 
 ### chronos-2+chronos-3-mini+chronos-3-small
 
-- vs chronos-2: WQL ratio 0.9621 (wins 589 / ties 0 / losses 331), MAE ratio 0.9464; paired bootstrap WQL ratio 0.9621 [0.9525, 0.9713], MASE ratio 0.9492 [0.9363, 0.9616].
-- vs chronos-3-mini: WQL ratio 0.9840 (wins 551 / ties 0 / losses 369), MAE ratio 0.9966; paired bootstrap WQL ratio 0.9840 [0.9773, 0.9908], MASE ratio 0.9956 [0.9848, 1.0068].
-- vs chronos-3-small: WQL ratio 1.0091 (wins 442 / ties 0 / losses 478), MAE ratio 1.0182; paired bootstrap WQL ratio 1.0091 [1.0017, 1.0167], MASE ratio 1.0192 [1.0076, 1.0321].
+- vs chronos-2: WQL ratio 0.9563 (wins 2602 / ties 8 / losses 1437), MAE ratio 0.9427; paired bootstrap WQL ratio 0.9563 [0.9514, 0.9612], MASE ratio 0.9456 [0.9393, 0.9521].
+- vs chronos-3-mini: WQL ratio 0.9898 (wins 2379 / ties 8 / losses 1660), MAE ratio 1.0004; paired bootstrap WQL ratio 0.9898 [0.9861, 0.9940], MASE ratio 0.9999 [0.9938, 1.0068].
+- vs chronos-3-small: WQL ratio 1.0169 (wins 1875 / ties 8 / losses 2164), MAE ratio 1.0343; paired bootstrap WQL ratio 1.0169 [1.0128, 1.0210], MASE ratio 1.0347 [1.0267, 1.0439].
 
 ### chronos-2+chronos-3-small
 
-- vs chronos-2: WQL ratio 0.9640 (wins 607 / ties 0 / losses 313), MAE ratio 0.9559; paired bootstrap WQL ratio 0.9640 [0.9566, 0.9713], MASE ratio 0.9571 [0.9478, 0.9662].
-- vs chronos-3-small: WQL ratio 1.0111 (wins 434 / ties 0 / losses 486), MAE ratio 1.0232; paired bootstrap WQL ratio 1.0111 [1.0030, 1.0193], MASE ratio 1.0238 [1.0111, 1.0372].
+- vs chronos-2: WQL ratio 0.9597 (wins 2727 / ties 8 / losses 1312), MAE ratio 0.9510; paired bootstrap WQL ratio 0.9597 [0.9559, 0.9635], MASE ratio 0.9526 [0.9479, 0.9574].
+- vs chronos-3-small: WQL ratio 1.0196 (wins 1855 / ties 8 / losses 2184), MAE ratio 1.0384; paired bootstrap WQL ratio 1.0196 [1.0149, 1.0245], MASE ratio 1.0386 [1.0299, 1.0484].
 
 ### chronos-3-tiny+chronos-3-mini
 
-- vs chronos-3-tiny: WQL ratio 0.9853 (wins 614 / ties 3 / losses 304), MAE ratio 0.9892; paired bootstrap WQL ratio 0.9853 [0.9813, 0.9897], MASE ratio 0.9888 [0.9811, 0.9980].
-- vs chronos-3-mini: WQL ratio 1.0026 (wins 421 / ties 3 / losses 497), MAE ratio 1.0036; paired bootstrap WQL ratio 1.0026 [0.9986, 1.0064], MASE ratio 1.0039 [0.9973, 1.0107].
+- vs chronos-3-tiny: WQL ratio 0.9885 (wins 2560 / ties 30 / losses 1458), MAE ratio 0.9912; paired bootstrap WQL ratio 0.9885 [0.9865, 0.9904], MASE ratio 0.9912 [0.9878, 0.9954].
+- vs chronos-3-mini: WQL ratio 1.0019 (wins 1898 / ties 30 / losses 2120), MAE ratio 1.0032; paired bootstrap WQL ratio 1.0019 [1.0001, 1.0040], MASE ratio 1.0032 [0.9995, 1.0072].
 
 ### chronos-3-tiny+chronos-3-mini+chronos-3-small
 
-- vs chronos-3-tiny: WQL ratio 0.9717 (wins 636 / ties 2 / losses 283), MAE ratio 0.9752; paired bootstrap WQL ratio 0.9717 [0.9655, 0.9778], MASE ratio 0.9739 [0.9646, 0.9839].
-- vs chronos-3-mini: WQL ratio 0.9887 (wins 546 / ties 3 / losses 372), MAE ratio 0.9895; paired bootstrap WQL ratio 0.9887 [0.9844, 0.9930], MASE ratio 0.9888 [0.9813, 0.9962].
-- vs chronos-3-small: WQL ratio 1.0139 (wins 395 / ties 2 / losses 524), MAE ratio 1.0140; paired bootstrap WQL ratio 1.0139 [1.0077, 1.0208], MASE ratio 1.0153 [1.0077, 1.0243].
+- vs chronos-3-tiny: WQL ratio 0.9751 (wins 2691 / ties 27 / losses 1330), MAE ratio 0.9778; paired bootstrap WQL ratio 0.9751 [0.9723, 0.9778], MASE ratio 0.9774 [0.9732, 0.9821].
+- vs chronos-3-mini: WQL ratio 0.9883 (wins 2400 / ties 28 / losses 1620), MAE ratio 0.9894; paired bootstrap WQL ratio 0.9883 [0.9861, 0.9906], MASE ratio 0.9890 [0.9848, 0.9938].
+- vs chronos-3-small: WQL ratio 1.0153 (wins 1712 / ties 27 / losses 2309), MAE ratio 1.0221; paired bootstrap WQL ratio 1.0153 [1.0122, 1.0184], MASE ratio 1.0225 [1.0162, 1.0307].
 
 ### chronos-3-tiny+chronos-3-small
 
-- vs chronos-3-tiny: WQL ratio 0.9720 (wins 642 / ties 2 / losses 277), MAE ratio 0.9748; paired bootstrap WQL ratio 0.9720 [0.9660, 0.9776], MASE ratio 0.9732 [0.9654, 0.9807].
-- vs chronos-3-small: WQL ratio 1.0142 (wins 387 / ties 2 / losses 532), MAE ratio 1.0150; paired bootstrap WQL ratio 1.0142 [1.0087, 1.0204], MASE ratio 1.0161 [1.0090, 1.0243].
+- vs chronos-3-tiny: WQL ratio 0.9734 (wins 2766 / ties 27 / losses 1255), MAE ratio 0.9741; paired bootstrap WQL ratio 0.9734 [0.9706, 0.9762], MASE ratio 0.9735 [0.9697, 0.9777].
+- vs chronos-3-small: WQL ratio 1.0136 (wins 1733 / ties 27 / losses 2288), MAE ratio 1.0187; paired bootstrap WQL ratio 1.0136 [1.0109, 1.0164], MASE ratio 1.0190 [1.0130, 1.0270].
 
 ### chronos-3-mini+chronos-3-small
 
-- vs chronos-3-mini: WQL ratio 0.9816 (wins 584 / ties 2 / losses 335), MAE ratio 0.9821; paired bootstrap WQL ratio 0.9816 [0.9768, 0.9861], MASE ratio 0.9809 [0.9746, 0.9871].
-- vs chronos-3-small: WQL ratio 1.0065 (wins 431 / ties 2 / losses 488), MAE ratio 1.0062; paired bootstrap WQL ratio 1.0065 [1.0019, 1.0117], MASE ratio 1.0070 [1.0005, 1.0141].
+- vs chronos-3-mini: WQL ratio 0.9819 (wins 2549 / ties 30 / losses 1469), MAE ratio 0.9829; paired bootstrap WQL ratio 0.9819 [0.9795, 0.9843], MASE ratio 0.9823 [0.9786, 0.9870].
+- vs chronos-3-small: WQL ratio 1.0087 (wins 1870 / ties 30 / losses 2148), MAE ratio 1.0151; paired bootstrap WQL ratio 1.0087 [1.0064, 1.0110], MASE ratio 1.0154 [1.0100, 1.0223].
 
 ### timesfm-2.5+chronos-2+chronos-3-tiny+chronos-3-mini+chronos-3-small
 
-- vs timesfm-2.5: WQL ratio 0.9437 (wins 639 / ties 0 / losses 281), MAE ratio 0.9577; paired bootstrap WQL ratio 0.9437 [0.9313, 0.9561], MASE ratio 0.9569 [0.9404, 0.9741].
-- vs chronos-2: WQL ratio 0.9688 (wins 545 / ties 0 / losses 375), MAE ratio 0.9460; paired bootstrap WQL ratio 0.9688 [0.9585, 0.9790], MASE ratio 0.9509 [0.9363, 0.9651].
-- vs chronos-3-tiny: WQL ratio 0.9737 (wins 597 / ties 0 / losses 323), MAE ratio 0.9863; paired bootstrap WQL ratio 0.9737 [0.9670, 0.9804], MASE ratio 0.9852 [0.9740, 0.9982].
-- vs chronos-3-mini: WQL ratio 0.9909 (wins 523 / ties 0 / losses 397), MAE ratio 1.0007; paired bootstrap WQL ratio 0.9909 [0.9846, 0.9975], MASE ratio 1.0003 [0.9890, 1.0122].
-- vs chronos-3-small: WQL ratio 1.0161 (wins 423 / ties 0 / losses 497), MAE ratio 1.0227; paired bootstrap WQL ratio 1.0161 [1.0072, 1.0254], MASE ratio 1.0242 [1.0122, 1.0373].
+- vs timesfm-2.5: WQL ratio 0.9338 (wins 2769 / ties 0 / losses 1278), MAE ratio 0.9501; paired bootstrap WQL ratio 0.9338 [0.9276, 0.9394], MASE ratio 0.9498 [0.9423, 0.9568].
+- vs chronos-2: WQL ratio 0.9764 (wins 2455 / ties 0 / losses 1592), MAE ratio 0.9435; paired bootstrap WQL ratio 0.9764 [0.9643, 0.9913], MASE ratio 0.9481 [0.9407, 0.9562].
+- vs chronos-3-tiny: WQL ratio 0.9830 (wins 2581 / ties 0 / losses 1466), MAE ratio 0.9952; paired bootstrap WQL ratio 0.9830 [0.9791, 0.9871], MASE ratio 0.9948 [0.9879, 1.0028].
+- vs chronos-3-mini: WQL ratio 0.9964 (wins 2205 / ties 0 / losses 1842), MAE ratio 1.0065; paired bootstrap WQL ratio 0.9964 [0.9928, 1.0004], MASE ratio 1.0061 [0.9993, 1.0141].
+- vs chronos-3-small: WQL ratio 1.0236 (wins 1721 / ties 0 / losses 2326), MAE ratio 1.0401; paired bootstrap WQL ratio 1.0236 [1.0190, 1.0284], MASE ratio 1.0407 [1.0319, 1.0509].
 
 ## Per-config results
 
 | Config                           |   n | TimesFM 2.5 MASE | TimesFM 2.5 WQL | TimesFM 2.5 normMASE | Chronos-2 MASE | Chronos-2 WQL | Chronos-2 normMASE | Chronos-3 Tiny MASE | Chronos-3 Tiny WQL | Chronos-3 Tiny normMASE | Chronos-3 Mini MASE | Chronos-3 Mini WQL | Chronos-3 Mini normMASE | Chronos-3 Small MASE | Chronos-3 Small WQL | Chronos-3 Small normMASE |
 | -------------------------------- | --: | ---------------: | --------------: | -------------------: | -------------: | ------------: | -----------------: | ------------------: | -----------------: | ----------------------: | ------------------: | -----------------: | ----------------------: | -------------------: | ------------------: | -----------------------: |
-| bitbrains_fast_storage_5T_long   |  10 |            0.819 |          0.1538 |                0.364 |          0.693 |        0.1510 |              0.308 |               0.670 |             0.1521 |                   0.298 |               0.661 |             0.1512 |                   0.294 |                0.650 |              0.1505 |                    0.289 |
-| bitbrains_fast_storage_5T_medium |  10 |            0.774 |          0.8073 |                0.863 |          0.767 |        0.8172 |              0.855 |               0.766 |             0.8070 |                   0.854 |               0.766 |             0.8052 |                   0.854 |                0.761 |              0.8085 |                    0.848 |
-| bitbrains_fast_storage_5T_short  |  10 |            1.031 |          3.3129 |                0.985 |          7.433 |       25.3489 |              7.100 |              11.720 |            37.8554 |                  11.195 |              29.759 |            71.5676 |                  28.426 |               14.787 |             38.4754 |                   14.124 |
-| bitbrains_fast_storage_H_short   |  10 |            0.863 |          0.1527 |                0.543 |          1.194 |        0.1343 |              0.751 |               0.902 |             0.1468 |                   0.567 |               0.905 |             0.1458 |                   0.569 |                0.881 |              0.1477 |                    0.554 |
-| bitbrains_rnd_5T_long            |  10 |            0.539 |          0.0403 |                0.886 |          0.542 |        0.0376 |              0.892 |               0.531 |             0.0388 |                   0.874 |               0.497 |             0.0376 |                   0.818 |                0.473 |              0.0368 |                    0.778 |
-| bitbrains_rnd_5T_medium          |  10 |            0.425 |          0.0326 |                0.673 |          0.420 |        0.0309 |              0.665 |               0.403 |             0.0289 |                   0.639 |               0.417 |             0.0299 |                   0.661 |                0.402 |              0.0281 |                    0.637 |
-| bitbrains_rnd_5T_short           |  10 |            0.333 |          0.0086 |                0.411 |          0.311 |        0.0081 |              0.384 |               0.337 |             0.0084 |                   0.417 |               0.321 |             0.0082 |                   0.397 |                0.294 |              0.0076 |                    0.363 |
-| bitbrains_rnd_H_short            |  10 |            1.754 |          0.3742 |                1.004 |          1.731 |        0.7248 |              0.991 |               1.719 |             0.3253 |                   0.984 |               1.705 |             0.5321 |                   0.976 |                1.712 |              0.8836 |                    0.981 |
+| bitbrains_fast_storage_5T_long   |  50 |            0.757 |          0.3235 |                0.570 |          0.687 |        0.3081 |              0.517 |               0.672 |             0.2984 |                   0.506 |               0.650 |             0.3027 |                   0.489 |                0.672 |              0.2947 |                    0.506 |
+| bitbrains_fast_storage_5T_medium |  50 |            0.564 |          1.2857 |                0.693 |          0.536 |        0.9612 |              0.658 |               0.539 |             1.0359 |                   0.662 |               0.530 |             1.0544 |                   0.651 |                0.523 |              1.1457 |                    0.643 |
+| bitbrains_fast_storage_5T_short  |  50 |            0.669 |          0.5087 |                0.733 |          1.767 |        0.5441 |              1.937 |               1.870 |             0.5801 |                   2.050 |               3.811 |             0.6646 |                   4.177 |                3.030 |              0.6501 |                    3.321 |
+| bitbrains_fast_storage_H_short   |  50 |            0.714 |          0.5298 |                0.735 |          0.784 |        0.4712 |              0.807 |               0.678 |             0.4187 |                   0.697 |               0.659 |             0.3945 |                   0.678 |                0.679 |              0.4130 |                    0.699 |
+| bitbrains_rnd_5T_long            |  50 |            0.709 |          0.7173 |                0.637 |          0.690 |        0.6695 |              0.620 |               0.692 |             0.6452 |                   0.622 |               0.658 |             0.6766 |                   0.592 |                0.635 |              0.6608 |                    0.571 |
+| bitbrains_rnd_5T_medium          |  50 |            0.653 |          0.7509 |                0.685 |          0.691 |        0.7023 |              0.725 |               0.657 |             0.6988 |                   0.689 |               0.650 |             0.6852 |                   0.682 |                0.646 |              0.6996 |                    0.677 |
+| bitbrains_rnd_5T_short           |  50 |            0.654 |          0.4434 |                0.710 |          0.666 |        0.4005 |              0.722 |               0.651 |             0.3393 |                   0.706 |               0.639 |             0.3411 |                   0.693 |                0.601 |              0.3385 |                    0.651 |
+| bitbrains_rnd_H_short            |  50 |            0.750 |          0.8061 |                0.780 |          0.692 |        0.7907 |              0.720 |               0.690 |             0.8069 |                   0.718 |               0.667 |             0.8347 |                   0.694 |                0.674 |              0.9029 |                    0.702 |
 | bizitobs_application_10S_long    |   2 |            3.297 |          0.0541 |                1.028 |          3.064 |        0.0534 |              0.956 |               3.261 |             0.0509 |                   1.017 |               3.252 |             0.0518 |                   1.014 |                3.249 |              0.0536 |                    1.013 |
 | bizitobs_application_10S_medium  |   4 |            2.044 |          0.0304 |                0.759 |          2.087 |        0.0307 |              0.775 |               2.227 |             0.0347 |                   0.828 |               2.248 |             0.0317 |                   0.835 |                2.244 |              0.0337 |                    0.834 |
-| bizitobs_application_10S_short   |  10 |            1.113 |          0.0134 |                1.118 |          0.796 |        0.0091 |              0.800 |               1.341 |             0.0155 |                   1.348 |               1.137 |             0.0131 |                   1.142 |                0.748 |              0.0089 |                    0.752 |
-| bizitobs_l2c_5T_long             |  10 |            1.172 |          0.5300 |                0.794 |          1.043 |        0.4341 |              0.707 |               0.906 |             0.3871 |                   0.614 |               0.921 |             0.4055 |                   0.624 |                0.902 |              0.4113 |                    0.612 |
-| bizitobs_l2c_5T_medium           |  10 |            0.841 |          0.3192 |                0.781 |          0.943 |        0.3840 |              0.875 |               0.660 |             0.2602 |                   0.613 |               0.633 |             0.2651 |                   0.588 |                0.716 |              0.3025 |                    0.665 |
-| bizitobs_l2c_5T_short            |  10 |            0.169 |          0.0471 |                0.145 |          0.169 |        0.0460 |              0.145 |               0.187 |             0.0471 |                   0.161 |               0.173 |             0.0456 |                   0.148 |                0.168 |              0.0471 |                    0.144 |
+| bizitobs_application_10S_short   |  30 |            1.202 |          0.0098 |                0.536 |          1.059 |        0.0101 |              0.472 |               1.345 |             0.0122 |                   0.600 |               1.319 |             0.0125 |                   0.588 |                1.091 |              0.0107 |                    0.487 |
+| bizitobs_l2c_5T_long             |  35 |            1.306 |          0.6259 |                0.898 |          1.138 |        0.5130 |              0.782 |               1.061 |             0.4638 |                   0.730 |               1.131 |             0.5139 |                   0.777 |                0.961 |              0.4219 |                    0.661 |
+| bizitobs_l2c_5T_medium           |  49 |            0.920 |          0.3830 |                0.739 |          0.965 |        0.4144 |              0.776 |               0.667 |             0.2753 |                   0.537 |               0.704 |             0.3032 |                   0.566 |                0.668 |              0.2733 |                    0.538 |
+| bizitobs_l2c_5T_short            |  50 |            0.319 |          0.0901 |                0.322 |          0.321 |        0.0860 |              0.324 |               0.303 |             0.0837 |                   0.306 |               0.316 |             0.0861 |                   0.318 |                0.333 |              0.0935 |                    0.336 |
 | bizitobs_l2c_H_long              |   7 |            0.594 |          0.2733 |                0.416 |          0.560 |        0.2584 |              0.393 |               0.565 |             0.2596 |                   0.397 |               0.538 |             0.2437 |                   0.377 |                0.535 |              0.2433 |                    0.375 |
 | bizitobs_l2c_H_medium            |   7 |            0.502 |          0.2347 |                0.333 |          0.495 |        0.2316 |              0.328 |               0.507 |             0.2399 |                   0.336 |               0.477 |             0.2225 |                   0.316 |                0.473 |              0.2210 |                    0.313 |
-| bizitobs_l2c_H_short             |  10 |            0.254 |          0.1169 |                0.212 |          0.282 |        0.1300 |              0.235 |               0.276 |             0.1255 |                   0.231 |               0.273 |             0.1261 |                   0.228 |                0.262 |              0.1161 |                    0.219 |
-| bizitobs_service_10S_long        |  10 |            1.737 |          0.0228 |                1.077 |          1.698 |        0.0245 |              1.052 |               1.826 |             0.0232 |                   1.132 |               1.762 |             0.0250 |                   1.092 |                1.656 |              0.0230 |                    1.026 |
-| bizitobs_service_10S_medium      |  10 |            1.153 |          0.0121 |                0.820 |          1.259 |        0.0144 |              0.896 |               1.276 |             0.0138 |                   0.908 |               1.259 |             0.0139 |                   0.896 |                1.170 |              0.0127 |                    0.832 |
-| bizitobs_service_10S_short       |  10 |            0.603 |          0.0081 |                0.697 |          0.558 |        0.0090 |              0.645 |               0.971 |             0.0105 |                   1.122 |               0.764 |             0.0087 |                   0.882 |                0.571 |              0.0087 |                    0.660 |
-| car_parts_M_short                |  10 |            0.764 |          0.9173 |                0.599 |          0.799 |        1.0216 |              0.626 |               0.740 |             0.9693 |                   0.580 |               0.740 |             0.9438 |                   0.580 |                0.740 |              0.9608 |                    0.580 |
-| covid_deaths_D_short             |  10 |          134.841 |          0.0516 |                0.878 |        134.478 |        0.0504 |              0.876 |             135.925 |             0.0531 |                   0.885 |             135.272 |             0.0500 |                   0.881 |              133.312 |              0.0583 |                    0.868 |
-| electricity_15T_long             |  10 |            1.867 |          0.0788 |                1.191 |          1.767 |        0.0696 |              1.127 |               1.389 |             0.0637 |                   0.886 |               1.336 |             0.0688 |                   0.852 |                1.512 |              0.0723 |                    0.965 |
-| electricity_15T_medium           |  10 |            0.781 |          0.0693 |                0.693 |          0.760 |        0.0652 |              0.674 |               0.765 |             0.0663 |                   0.678 |               0.765 |             0.0662 |                   0.678 |                0.760 |              0.0656 |                    0.674 |
-| electricity_15T_short            |  10 |            0.673 |          0.0975 |                0.719 |          0.674 |        0.0921 |              0.720 |               0.636 |             0.0850 |                   0.680 |               0.654 |             0.0840 |                   0.699 |                0.668 |              0.0863 |                    0.714 |
-| electricity_D_short              |  10 |            1.044 |          0.0468 |                0.366 |          1.175 |        0.0477 |              0.412 |               1.316 |             0.0520 |                   0.461 |               1.248 |             0.0460 |                   0.438 |                1.329 |              0.0492 |                    0.466 |
-| electricity_H_long               |  10 |            0.989 |          0.0859 |                0.816 |          0.984 |        0.0866 |              0.812 |               0.973 |             0.0851 |                   0.803 |               1.001 |             0.0856 |                   0.826 |                0.970 |              0.0836 |                    0.801 |
-| electricity_H_medium             |  10 |            0.776 |          0.0829 |                0.578 |          0.934 |        0.1014 |              0.696 |               0.824 |             0.0887 |                   0.614 |               0.809 |             0.0870 |                   0.603 |                0.818 |              0.0888 |                    0.609 |
-| electricity_H_short              |  10 |            0.525 |          0.0637 |                0.623 |          0.596 |        0.0679 |              0.708 |               0.611 |             0.0691 |                   0.726 |               0.578 |             0.0660 |                   0.687 |                0.589 |              0.0664 |                    0.699 |
-| electricity_W_short              |  10 |            1.544 |          0.0636 |                0.759 |          1.543 |        0.0588 |              0.758 |               1.442 |             0.0559 |                   0.709 |               1.403 |             0.0542 |                   0.690 |                1.223 |              0.0486 |                    0.601 |
-| ett1_15T_long                    |  10 |            1.196 |          0.3492 |                0.907 |          1.100 |        0.2965 |              0.834 |               1.158 |             0.3108 |                   0.878 |               1.097 |             0.3001 |                   0.832 |                1.060 |              0.2913 |                    0.804 |
-| ett1_15T_medium                  |  10 |            1.085 |          0.3005 |                0.839 |          1.071 |        0.2923 |              0.828 |               1.050 |             0.2867 |                   0.812 |               1.037 |             0.2790 |                   0.801 |                1.038 |              0.2784 |                    0.802 |
-| ett1_15T_short                   |  10 |            0.672 |          0.1683 |                0.686 |          0.625 |        0.1535 |              0.637 |               0.702 |             0.1675 |                   0.716 |               0.553 |             0.1369 |                   0.564 |                0.520 |              0.1293 |                    0.530 |
-| ett1_D_short                     |  10 |            2.037 |          0.3985 |                0.875 |          2.026 |        0.3872 |              0.870 |               2.074 |             0.4004 |                   0.891 |               2.064 |             0.3958 |                   0.887 |                2.051 |              0.3984 |                    0.881 |
-| ett1_H_long                      |  10 |            1.667 |          0.3282 |                0.917 |          1.677 |        0.3241 |              0.922 |               1.671 |             0.3201 |                   0.919 |               1.629 |             0.3121 |                   0.896 |                1.612 |              0.3127 |                    0.887 |
-| ett1_H_medium                    |  10 |            1.504 |          0.3045 |                0.841 |          1.525 |        0.2911 |              0.853 |               1.477 |             0.2865 |                   0.826 |               1.477 |             0.2856 |                   0.826 |                1.462 |              0.2821 |                    0.818 |
-| ett1_H_short                     |  10 |            0.963 |          0.2162 |                0.867 |          1.031 |        0.2267 |              0.928 |               0.976 |             0.2176 |                   0.878 |               0.989 |             0.2161 |                   0.890 |                0.958 |              0.2091 |                    0.862 |
-| ett1_W_short                     |  10 |            1.625 |          0.2864 |                0.825 |          1.956 |        0.3516 |              0.993 |               1.699 |             0.2983 |                   0.862 |               1.640 |             0.2880 |                   0.832 |                1.605 |              0.2848 |                    0.815 |
-| ett2_15T_long                    |  10 |            0.943 |          0.1185 |                0.938 |          0.854 |        0.1115 |              0.849 |               0.925 |             0.1197 |                   0.920 |               0.898 |             0.1183 |                   0.894 |                0.948 |              0.1217 |                    0.944 |
-| ett2_15T_medium                  |  10 |            0.914 |          0.1018 |                0.924 |          0.866 |        0.0937 |              0.875 |               0.924 |             0.1019 |                   0.934 |               0.931 |             0.1041 |                   0.940 |                0.897 |              0.0975 |                    0.906 |
-| ett2_15T_short                   |  10 |            0.815 |          0.0925 |                0.590 |          0.855 |        0.0978 |              0.619 |               0.794 |             0.0912 |                   0.575 |               0.804 |             0.0902 |                   0.582 |                0.810 |              0.0925 |                    0.587 |
-| ett2_D_short                     |  10 |            1.485 |          0.1005 |                0.948 |          1.510 |        0.1030 |              0.964 |               1.470 |             0.0994 |                   0.939 |               1.458 |             0.0966 |                   0.931 |                1.464 |              0.0928 |                    0.935 |
-| ett2_H_long                      |  10 |            1.052 |          0.1064 |                0.961 |          1.123 |        0.1125 |              1.026 |               1.105 |             0.1090 |                   1.009 |               1.130 |             0.1124 |                   1.032 |                1.246 |              0.1240 |                    1.139 |
-| ett2_H_medium                    |  10 |            1.055 |          0.1177 |                0.867 |          1.145 |        0.1275 |              0.941 |               1.049 |             0.1171 |                   0.863 |               1.047 |             0.1175 |                   0.860 |                1.132 |              0.1258 |                    0.930 |
-| ett2_H_short                     |  10 |            0.620 |          0.0714 |                0.837 |          0.622 |        0.0698 |              0.840 |               0.637 |             0.0727 |                   0.861 |               0.611 |             0.0700 |                   0.825 |                0.612 |              0.0697 |                    0.826 |
-| ett2_W_short                     |  10 |            0.976 |          0.0916 |                1.596 |          0.871 |        0.0869 |              1.425 |               0.768 |             0.0802 |                   1.256 |               0.976 |             0.0892 |                   1.596 |                0.973 |              0.0882 |                    1.591 |
-| hierarchical_sales_D_short       |  10 |            0.826 |          0.8267 |                0.280 |          0.832 |        0.8349 |              0.282 |               0.789 |             0.7780 |                   0.267 |               0.807 |             0.8050 |                   0.273 |                0.881 |              0.8624 |                    0.299 |
-| hierarchical_sales_W_short       |  10 |            0.765 |          0.4146 |                0.363 |          0.764 |        0.4121 |              0.362 |               0.762 |             0.4114 |                   0.361 |               0.744 |             0.4112 |                   0.353 |                0.766 |              0.4195 |                    0.363 |
-| hospital_M_short                 |  10 |            0.875 |          0.0476 |                0.845 |          0.873 |        0.0495 |              0.843 |               0.851 |             0.0482 |                   0.822 |               0.839 |             0.0481 |                   0.810 |                0.837 |              0.0487 |                    0.809 |
-| jena_weather_10T_long            |  10 |            1.498 |          0.0102 |                1.164 |          1.321 |        0.0089 |              1.026 |               1.246 |             0.0089 |                   0.968 |               1.299 |             0.0090 |                   1.009 |                1.333 |              0.0092 |                    1.036 |
-| jena_weather_10T_medium          |  10 |            0.725 |          0.0066 |                0.837 |          0.676 |        0.0062 |              0.781 |               0.648 |             0.0060 |                   0.748 |               0.652 |             0.0057 |                   0.753 |                0.672 |              0.0058 |                    0.776 |
-| jena_weather_10T_short           |  10 |            0.603 |          0.0055 |                0.369 |          0.526 |        0.0049 |              0.321 |               0.527 |             0.0049 |                   0.322 |               0.568 |             0.0050 |                   0.347 |                0.549 |              0.0051 |                    0.335 |
-| jena_weather_D_short             |  10 |            1.532 |          0.0120 |                0.765 |          1.596 |        0.0133 |              0.798 |               1.584 |             0.0128 |                   0.792 |               1.559 |             0.0127 |                   0.779 |                1.527 |              0.0122 |                    0.763 |
-| jena_weather_H_long              |  10 |            1.565 |          0.0178 |                0.965 |          1.508 |        0.0163 |              0.930 |               1.556 |             0.0182 |                   0.960 |               1.512 |             0.0176 |                   0.933 |                1.445 |              0.0163 |                    0.892 |
-| jena_weather_H_medium            |  10 |            1.182 |          0.0110 |                0.738 |          1.328 |        0.0112 |              0.829 |               1.245 |             0.0113 |                   0.777 |               1.216 |             0.0109 |                   0.759 |                1.181 |              0.0109 |                    0.737 |
-| jena_weather_H_short             |  10 |            0.791 |          0.0060 |                0.549 |          0.721 |        0.0053 |              0.500 |               0.706 |             0.0053 |                   0.489 |               0.701 |             0.0056 |                   0.486 |                0.678 |              0.0051 |                    0.470 |
-| kdd_cup_2018_D_short             |  10 |            1.181 |          0.3679 |                0.953 |          1.227 |        0.3748 |              0.989 |               1.173 |             0.3598 |                   0.946 |               1.176 |             0.3596 |                   0.949 |                1.227 |              0.3708 |                    0.989 |
-| kdd_cup_2018_H_long              |  10 |            1.037 |          0.4759 |                0.912 |          1.032 |        0.4933 |              0.908 |               1.039 |             0.4801 |                   0.914 |               1.028 |             0.4827 |                   0.905 |                0.999 |              0.4631 |                    0.878 |
-| kdd_cup_2018_H_medium            |  10 |            1.022 |          0.4502 |                0.711 |          1.054 |        0.4500 |              0.734 |               1.021 |             0.4582 |                   0.711 |               1.018 |             0.4569 |                   0.709 |                1.004 |              0.4446 |                    0.699 |
-| kdd_cup_2018_H_short             |  10 |            1.552 |          0.5260 |                0.849 |          1.458 |        0.4954 |              0.798 |               1.513 |             0.5050 |                   0.828 |               1.509 |             0.5054 |                   0.825 |                1.421 |              0.4749 |                    0.777 |
-| loop_seattle_5T_long             |  10 |            0.844 |          0.0686 |                0.742 |          1.038 |        0.0800 |              0.912 |               0.939 |             0.0744 |                   0.825 |               0.895 |             0.0727 |                   0.787 |                0.812 |              0.0656 |                    0.714 |
-| loop_seattle_5T_medium           |  10 |            0.702 |          0.0776 |                0.678 |          0.739 |        0.0761 |              0.712 |               0.713 |             0.0765 |                   0.688 |               0.708 |             0.0736 |                   0.683 |                0.652 |              0.0681 |                    0.629 |
-| loop_seattle_5T_short            |  10 |            0.451 |          0.0508 |                0.763 |          0.433 |        0.0459 |              0.732 |               0.442 |             0.0473 |                   0.748 |               0.431 |             0.0462 |                   0.729 |                0.412 |              0.0436 |                    0.696 |
-| loop_seattle_D_short             |  10 |            0.865 |          0.0441 |                0.469 |          0.876 |        0.0441 |              0.475 |               0.821 |             0.0417 |                   0.445 |               0.824 |             0.0418 |                   0.447 |                0.802 |              0.0408 |                    0.435 |
-| loop_seattle_H_long              |  10 |            0.895 |          0.0595 |                0.560 |          0.885 |        0.0569 |              0.553 |               0.883 |             0.0570 |                   0.552 |               0.893 |             0.0574 |                   0.558 |                0.912 |              0.0587 |                    0.571 |
-| loop_seattle_H_medium            |  10 |            0.932 |          0.0708 |                0.582 |          0.914 |        0.0674 |              0.570 |               0.933 |             0.0693 |                   0.582 |               0.920 |             0.0690 |                   0.574 |                0.932 |              0.0697 |                    0.581 |
-| loop_seattle_H_short             |  10 |            0.795 |          0.0543 |                0.671 |          0.896 |        0.0614 |              0.756 |               0.889 |             0.0610 |                   0.750 |               0.873 |             0.0601 |                   0.736 |                0.894 |              0.0610 |                    0.755 |
-| m4_daily_D_short                 |  10 |            3.267 |          0.0162 |                0.989 |          3.627 |        0.0174 |              1.098 |               3.244 |             0.0156 |                   0.982 |               3.315 |             0.0162 |                   1.003 |                3.345 |              0.0170 |                    1.012 |
-| m4_hourly_H_short                |  10 |            0.536 |          0.0101 |                0.506 |          0.567 |        0.0233 |              0.535 |               0.504 |             0.0118 |                   0.475 |               0.531 |             0.0117 |                   0.501 |                0.490 |              0.0110 |                    0.462 |
-| m4_monthly_M_short               |  10 |            1.986 |          0.1800 |                0.818 |          1.960 |        0.1822 |              0.807 |               1.868 |             0.1772 |                   0.769 |               1.879 |             0.1778 |                   0.774 |                1.814 |              0.1766 |                    0.747 |
-| m4_quarterly_Q_short             |  10 |            0.724 |          0.0414 |                0.576 |          0.975 |        0.0425 |              0.777 |               0.766 |             0.0432 |                   0.610 |               0.798 |             0.0447 |                   0.635 |                0.826 |              0.0450 |                    0.657 |
-| m4_weekly_W_short                |  10 |            2.377 |          0.0154 |                0.710 |          1.899 |        0.0123 |              0.567 |               2.073 |             0.0121 |                   0.619 |               2.059 |             0.0126 |                   0.615 |                1.945 |              0.0122 |                    0.581 |
-| m4_yearly_A_short                |  10 |            6.851 |          0.1821 |                1.048 |          5.361 |        0.1182 |              0.820 |               5.883 |             0.1344 |                   0.900 |               5.590 |             0.1273 |                   0.855 |                5.038 |              0.1128 |                    0.771 |
-| m_dense_D_short                  |  10 |            0.644 |          0.0593 |                0.334 |          0.670 |        0.0617 |              0.348 |               0.619 |             0.0554 |                   0.321 |               0.606 |             0.0552 |                   0.315 |                0.563 |              0.0526 |                    0.292 |
-| m_dense_H_long                   |  10 |            0.621 |          0.1071 |                0.444 |          0.627 |        0.1056 |              0.448 |               0.658 |             0.1081 |                   0.470 |               0.693 |             0.1076 |                   0.495 |                0.618 |              0.1031 |                    0.442 |
-| m_dense_H_medium                 |  10 |            0.689 |          0.1172 |                0.411 |          0.731 |        0.1237 |              0.436 |               0.730 |             0.1217 |                   0.435 |               0.746 |             0.1207 |                   0.445 |                0.706 |              0.1183 |                    0.421 |
-| m_dense_H_short                  |  10 |            0.852 |          0.1442 |                0.707 |          0.860 |        0.1413 |              0.713 |               0.920 |             0.1532 |                   0.763 |               0.884 |             0.1496 |                   0.734 |                0.865 |              0.1446 |                    0.718 |
-| restaurant_D_short               |  10 |            0.729 |          0.2119 |                0.691 |          0.731 |        0.2116 |              0.693 |               0.738 |             0.2146 |                   0.700 |               0.725 |             0.2104 |                   0.688 |                0.706 |              0.2073 |                    0.670 |
-| saugeen_D_short                  |  10 |            3.947 |          0.3780 |                0.927 |          3.834 |        0.3611 |              0.900 |               3.784 |             0.3582 |                   0.889 |               3.875 |             0.3621 |                   0.910 |                3.874 |              0.3614 |                    0.910 |
+| bizitobs_l2c_H_short             |  42 |            0.417 |          0.1767 |                0.343 |          0.455 |        0.1914 |              0.374 |               0.431 |             0.1762 |                   0.355 |               0.421 |             0.1713 |                   0.347 |                0.404 |              0.1694 |                    0.333 |
+| bizitobs_service_10S_long        |  42 |            1.373 |          0.0527 |                1.004 |          1.368 |        0.0533 |              1.001 |               1.453 |             0.0536 |                   1.063 |               1.393 |             0.0547 |                   1.019 |                1.304 |              0.0524 |                    0.954 |
+| bizitobs_service_10S_medium      |  50 |            1.027 |          0.0155 |                0.845 |          1.027 |        0.0164 |              0.845 |               1.124 |             0.0189 |                   0.925 |               1.093 |             0.0188 |                   0.899 |                0.987 |              0.0154 |                    0.812 |
+| bizitobs_service_10S_short       |  50 |            0.729 |          0.0134 |                0.609 |          0.667 |        0.0128 |              0.558 |               0.836 |             0.0145 |                   0.699 |               0.687 |             0.0123 |                   0.574 |                0.661 |              0.0127 |                    0.552 |
+| car_parts_M_short                |  50 |            0.717 |          0.8532 |                0.676 |          0.710 |        0.8647 |              0.669 |               0.689 |             0.8372 |                   0.649 |               0.682 |             0.8307 |                   0.642 |                0.680 |              0.8519 |                    0.641 |
+| covid_deaths_D_short             |  50 |           47.804 |          0.0180 |                0.756 |         46.457 |        0.0240 |              0.735 |              44.387 |             0.0165 |                   0.702 |              42.832 |             0.0137 |                   0.678 |               41.330 |              0.0148 |                    0.654 |
+| electricity_15T_long             |  50 |            1.168 |          0.0751 |                0.966 |          1.055 |        0.0659 |              0.873 |               0.999 |             0.0659 |                   0.826 |               0.968 |             0.0659 |                   0.801 |                1.012 |              0.0660 |                    0.837 |
+| electricity_15T_medium           |  50 |            0.976 |          0.0602 |                0.816 |          0.884 |        0.0541 |              0.739 |               0.907 |             0.0548 |                   0.758 |               0.894 |             0.0545 |                   0.747 |                0.884 |              0.0525 |                    0.738 |
+| electricity_15T_short            |  50 |            0.960 |          0.0708 |                0.560 |          0.705 |        0.0611 |              0.411 |               0.877 |             0.0698 |                   0.512 |               0.865 |             0.0669 |                   0.505 |                0.858 |              0.0582 |                    0.500 |
+| electricity_D_short              |  50 |            1.331 |          0.0583 |                0.646 |          1.338 |        0.0618 |              0.649 |               1.363 |             0.0575 |                   0.661 |               1.364 |             0.0571 |                   0.661 |                1.328 |              0.0568 |                    0.644 |
+| electricity_H_long               |  50 |            1.149 |          0.0594 |                0.772 |          1.089 |        0.0611 |              0.731 |               1.100 |             0.0592 |                   0.739 |               1.123 |             0.0642 |                   0.754 |                1.096 |              0.0614 |                    0.736 |
+| electricity_H_medium             |  50 |            0.925 |          0.0549 |                0.670 |          0.944 |        0.0548 |              0.684 |               0.940 |             0.0562 |                   0.681 |               0.929 |             0.0556 |                   0.673 |                0.915 |              0.0544 |                    0.663 |
+| electricity_H_short              |  50 |            1.017 |          0.0640 |                0.777 |          0.961 |        0.0601 |              0.735 |               1.028 |             0.0599 |                   0.786 |               1.013 |             0.0630 |                   0.774 |                1.007 |              0.0635 |                    0.769 |
+| electricity_W_short              |  50 |            1.419 |          0.0503 |                0.677 |          1.515 |        0.0556 |              0.722 |               1.484 |             0.0495 |                   0.707 |               1.513 |             0.0469 |                   0.721 |                1.359 |              0.0451 |                    0.648 |
+| ett1_15T_long                    |  50 |            1.047 |          0.2605 |                0.897 |          1.004 |        0.2415 |              0.859 |               0.986 |             0.2332 |                   0.844 |               0.966 |             0.2282 |                   0.827 |                0.931 |              0.2230 |                    0.797 |
+| ett1_15T_medium                  |  50 |            1.137 |          0.2827 |                0.868 |          1.116 |        0.2732 |              0.852 |               1.116 |             0.2725 |                   0.852 |               1.091 |             0.2641 |                   0.833 |                1.057 |              0.2548 |                    0.807 |
+| ett1_15T_short                   |  50 |            0.683 |          0.1542 |                0.722 |          0.645 |        0.1465 |              0.682 |               0.648 |             0.1451 |                   0.686 |               0.612 |             0.1375 |                   0.647 |                0.600 |              0.1332 |                    0.634 |
+| ett1_D_short                     |  21 |            1.713 |          0.2996 |                0.963 |          1.682 |        0.2659 |              0.946 |               1.677 |             0.2803 |                   0.943 |               1.698 |             0.2773 |                   0.955 |                1.595 |              0.2678 |                    0.897 |
+| ett1_H_long                      |  21 |            1.435 |          0.2813 |                0.970 |          1.377 |        0.2686 |              0.931 |               1.360 |             0.2650 |                   0.920 |               1.312 |             0.2560 |                   0.887 |                1.334 |              0.2577 |                    0.902 |
+| ett1_H_medium                    |  28 |            1.323 |          0.2767 |                0.844 |          1.315 |        0.2625 |              0.838 |               1.270 |             0.2570 |                   0.810 |               1.250 |             0.2513 |                   0.797 |                1.246 |              0.2479 |                    0.795 |
+| ett1_H_short                     |  50 |            0.869 |          0.2119 |                0.901 |          0.833 |        0.1976 |              0.865 |               0.823 |             0.1921 |                   0.854 |               0.815 |             0.1873 |                   0.846 |                0.807 |              0.1858 |                    0.837 |
+| ett1_W_short                     |  14 |            1.444 |          0.2405 |                0.816 |          1.698 |        0.2807 |              0.960 |               1.539 |             0.2515 |                   0.870 |               1.463 |             0.2378 |                   0.827 |                1.462 |              0.2426 |                    0.826 |
+| ett2_15T_long                    |  50 |            0.981 |          0.1002 |                0.953 |          0.858 |        0.0895 |              0.833 |               0.905 |             0.0941 |                   0.880 |               0.895 |             0.0933 |                   0.869 |                0.903 |              0.0946 |                    0.878 |
+| ett2_15T_medium                  |  50 |            0.883 |          0.0866 |                0.846 |          0.813 |        0.0792 |              0.779 |               0.835 |             0.0820 |                   0.800 |               0.845 |             0.0830 |                   0.809 |                0.815 |              0.0788 |                    0.781 |
+| ett2_15T_short                   |  50 |            0.815 |          0.0765 |                0.655 |          0.820 |        0.0794 |              0.659 |               0.804 |             0.0743 |                   0.646 |               0.807 |             0.0749 |                   0.649 |                0.827 |              0.0779 |                    0.665 |
+| ett2_D_short                     |  21 |            1.274 |          0.0920 |                0.917 |          1.262 |        0.0927 |              0.908 |               1.243 |             0.0902 |                   0.894 |               1.200 |             0.0862 |                   0.863 |                1.291 |              0.0867 |                    0.929 |
+| ett2_H_long                      |  21 |            1.005 |          0.1025 |                0.891 |          1.030 |        0.1062 |              0.913 |               1.117 |             0.1145 |                   0.990 |               1.066 |             0.1075 |                   0.945 |                1.105 |              0.1118 |                    0.979 |
+| ett2_H_medium                    |  28 |            1.029 |          0.1043 |                0.831 |          1.077 |        0.1120 |              0.870 |               1.062 |             0.1090 |                   0.858 |               1.023 |             0.1037 |                   0.826 |                1.039 |              0.1060 |                    0.839 |
+| ett2_H_short                     |  50 |            0.738 |          0.0642 |                0.787 |          0.727 |        0.0620 |              0.776 |               0.722 |             0.0618 |                   0.771 |               0.707 |             0.0603 |                   0.754 |                0.702 |              0.0601 |                    0.749 |
+| ett2_W_short                     |  14 |            0.841 |          0.0869 |                1.081 |          0.787 |        0.0852 |              1.011 |               0.693 |             0.0794 |                   0.891 |               0.786 |             0.0849 |                   1.009 |                0.772 |              0.0822 |                    0.991 |
+| hierarchical_sales_D_short       |  50 |            0.703 |          0.6228 |                0.466 |          0.700 |        0.6255 |              0.464 |               0.690 |             0.6141 |                   0.458 |               0.692 |             0.6128 |                   0.459 |                0.702 |              0.6272 |                    0.466 |
+| hierarchical_sales_W_short       |  50 |            0.746 |          0.3322 |                0.651 |          0.741 |        0.3255 |              0.647 |               0.745 |             0.3225 |                   0.651 |               0.748 |             0.3260 |                   0.653 |                0.739 |              0.3210 |                    0.645 |
+| hospital_M_short                 |  50 |            0.828 |          0.0587 |                0.866 |          0.829 |        0.0672 |              0.867 |               0.791 |             0.0554 |                   0.827 |               0.778 |             0.0530 |                   0.814 |                0.772 |              0.0548 |                    0.808 |
+| jena_weather_10T_long            |  50 |            0.771 |          0.0581 |                0.957 |          0.720 |        0.0538 |              0.894 |               0.694 |             0.0537 |                   0.861 |               0.712 |             0.0531 |                   0.884 |                0.719 |              0.0528 |                    0.892 |
+| jena_weather_10T_medium          |  50 |            0.561 |          0.0565 |                0.898 |          0.502 |        0.0517 |              0.804 |               0.500 |             0.0499 |                   0.801 |               0.488 |             0.0485 |                   0.782 |                0.505 |              0.0484 |                    0.810 |
+| jena_weather_10T_short           |  50 |            0.293 |          0.0457 |                0.378 |          0.281 |        0.0593 |              0.363 |               0.255 |             0.0362 |                   0.330 |               0.277 |             0.0414 |                   0.357 |                0.252 |              0.0390 |                    0.325 |
+| jena_weather_D_short             |  42 |            0.988 |          0.0445 |                0.628 |          0.995 |        0.0456 |              0.632 |               1.038 |             0.0446 |                   0.659 |               1.006 |             0.0434 |                   0.639 |                0.978 |              0.0424 |                    0.622 |
+| jena_weather_H_long              |  42 |            0.937 |          0.0558 |                0.739 |          1.012 |        0.0522 |              0.798 |               1.020 |             0.0557 |                   0.804 |               0.981 |             0.0540 |                   0.774 |                0.885 |              0.0510 |                    0.698 |
+| jena_weather_H_medium            |  42 |            0.783 |          0.0498 |                0.881 |          0.879 |        0.0481 |              0.989 |               0.869 |             0.0517 |                   0.978 |               0.837 |             0.0481 |                   0.942 |                0.800 |              0.0458 |                    0.900 |
+| jena_weather_H_short             |  50 |            0.524 |          0.0401 |                0.668 |          0.520 |        0.0365 |              0.662 |               0.495 |             0.0373 |                   0.630 |               0.484 |             0.0365 |                   0.616 |                0.492 |              0.0360 |                    0.627 |
+| kdd_cup_2018_D_short             |  50 |            1.201 |          0.3636 |                0.779 |          1.227 |        0.3665 |              0.795 |               1.199 |             0.3572 |                   0.777 |               1.200 |             0.3577 |                   0.778 |                1.235 |              0.3684 |                    0.801 |
+| kdd_cup_2018_H_long              |  50 |            1.085 |          0.4745 |                0.773 |          1.093 |        0.4851 |              0.779 |               1.064 |             0.4710 |                   0.758 |               1.063 |             0.4743 |                   0.758 |                1.074 |              0.4741 |                    0.765 |
+| kdd_cup_2018_H_medium            |  50 |            1.119 |          0.4373 |                0.783 |          1.140 |        0.4423 |              0.797 |               1.139 |             0.4477 |                   0.797 |               1.138 |             0.4511 |                   0.796 |                1.149 |              0.4530 |                    0.804 |
+| kdd_cup_2018_H_short             |  50 |            1.075 |          0.4161 |                0.757 |          1.048 |        0.3981 |              0.737 |               1.028 |             0.3995 |                   0.723 |               1.009 |             0.3923 |                   0.710 |                0.984 |              0.3801 |                    0.693 |
+| loop_seattle_5T_long             |  50 |            0.812 |          0.0787 |                0.739 |          0.906 |        0.0835 |              0.824 |               0.878 |             0.0826 |                   0.799 |               0.839 |             0.0801 |                   0.763 |                0.784 |              0.0743 |                    0.713 |
+| loop_seattle_5T_medium           |  50 |            0.815 |          0.0880 |                0.724 |          0.881 |        0.0918 |              0.782 |               0.842 |             0.0892 |                   0.748 |               0.795 |             0.0838 |                   0.706 |                0.721 |              0.0753 |                    0.640 |
+| loop_seattle_5T_short            |  50 |            0.498 |          0.0484 |                0.749 |          0.503 |        0.0468 |              0.755 |               0.508 |             0.0471 |                   0.764 |               0.516 |             0.0479 |                   0.776 |                0.498 |              0.0459 |                    0.749 |
+| loop_seattle_D_short             |  50 |            0.887 |          0.0387 |                0.524 |          0.899 |        0.0395 |              0.531 |               0.868 |             0.0380 |                   0.513 |               0.875 |             0.0385 |                   0.517 |                0.862 |              0.0377 |                    0.509 |
+| loop_seattle_H_long              |  50 |            0.831 |          0.0571 |                0.540 |          0.828 |        0.0556 |              0.538 |               0.823 |             0.0555 |                   0.535 |               0.832 |             0.0559 |                   0.541 |                0.843 |              0.0567 |                    0.549 |
+| loop_seattle_H_medium            |  50 |            0.976 |          0.0670 |                0.624 |          0.945 |        0.0655 |              0.604 |               0.954 |             0.0658 |                   0.610 |               0.954 |             0.0662 |                   0.610 |                0.967 |              0.0670 |                    0.618 |
+| loop_seattle_H_short             |  50 |            0.762 |          0.0590 |                0.698 |          0.771 |        0.0598 |              0.706 |               0.772 |             0.0592 |                   0.707 |               0.766 |             0.0592 |                   0.701 |                0.772 |              0.0591 |                    0.707 |
+| m4_daily_D_short                 |  50 |            3.687 |          0.0255 |                0.963 |          3.798 |        0.0244 |              0.993 |               3.649 |             0.0229 |                   0.953 |               3.728 |             0.0239 |                   0.974 |                3.484 |              0.0231 |                    0.910 |
+| m4_hourly_H_short                |  50 |            0.780 |          0.0137 |                0.604 |          0.827 |        0.0237 |              0.640 |               0.736 |             0.0133 |                   0.570 |               0.710 |             0.0140 |                   0.549 |                0.649 |              0.0142 |                    0.503 |
+| m4_monthly_M_short               |  50 |            1.055 |          0.1120 |                0.724 |          1.069 |        0.1121 |              0.734 |               1.018 |             0.1076 |                   0.699 |               1.015 |             0.1078 |                   0.697 |                0.985 |              0.1046 |                    0.676 |
+| m4_quarterly_Q_short             |  50 |            0.819 |          0.0557 |                0.578 |          0.934 |        0.0649 |              0.659 |               0.830 |             0.0589 |                   0.586 |               0.838 |             0.0579 |                   0.592 |                0.824 |              0.0574 |                    0.582 |
+| m4_weekly_W_short                |  50 |            1.775 |          0.0408 |                0.802 |          1.742 |        0.0399 |              0.787 |               1.719 |             0.0409 |                   0.777 |               1.713 |             0.0403 |                   0.774 |                1.665 |              0.0405 |                    0.753 |
+| m4_yearly_A_short                |  50 |            3.851 |          0.1245 |                0.982 |          3.483 |        0.0982 |              0.888 |               3.148 |             0.0960 |                   0.803 |               3.065 |             0.0939 |                   0.782 |                2.910 |              0.0884 |                    0.742 |
+| m_dense_D_short                  |  50 |            0.725 |          0.0715 |                0.455 |          0.692 |        0.0677 |              0.435 |               0.676 |             0.0656 |                   0.424 |               0.658 |             0.0637 |                   0.413 |                0.620 |              0.0588 |                    0.389 |
+| m_dense_H_long                   |  50 |            0.706 |          0.1232 |                0.459 |          0.719 |        0.1227 |              0.467 |               0.740 |             0.1261 |                   0.481 |               0.797 |             0.1298 |                   0.518 |                0.702 |              0.1203 |                    0.457 |
+| m_dense_H_medium                 |  50 |            0.675 |          0.1144 |                0.435 |          0.699 |        0.1177 |              0.451 |               0.704 |             0.1178 |                   0.454 |               0.759 |             0.1235 |                   0.489 |                0.681 |              0.1142 |                    0.439 |
+| m_dense_H_short                  |  50 |            0.872 |          0.1295 |                0.596 |          0.843 |        0.1254 |              0.576 |               0.912 |             0.1383 |                   0.623 |               0.899 |             0.1357 |                   0.614 |                0.860 |              0.1289 |                    0.587 |
+| restaurant_D_short               |  50 |            0.755 |          0.2574 |                0.706 |          0.729 |        0.2414 |              0.681 |               0.727 |             0.2405 |                   0.680 |               0.719 |             0.2371 |                   0.672 |                0.708 |              0.2349 |                    0.661 |
+| saugeen_D_short                  |  20 |            2.960 |          0.3593 |                0.867 |          2.940 |        0.3531 |              0.861 |               2.881 |             0.3458 |                   0.844 |               2.925 |             0.3501 |                   0.857 |                2.934 |              0.3503 |                    0.860 |
 | saugeen_M_short                  |   7 |            0.714 |          0.2980 |                0.732 |          0.724 |        0.2872 |              0.741 |               0.736 |             0.2900 |                   0.754 |               0.726 |             0.2862 |                   0.743 |                0.725 |              0.2856 |                    0.743 |
-| saugeen_W_short                  |  10 |            1.181 |          0.3784 |                0.629 |          1.192 |        0.3613 |              0.635 |               1.236 |             0.3747 |                   0.658 |               1.169 |             0.3546 |                   0.623 |                1.194 |              0.3625 |                    0.636 |
-| solar_10T_long                   |  10 |            1.098 |          0.3782 |                0.886 |          0.875 |        0.2738 |              0.706 |               0.952 |             0.2983 |                   0.768 |               0.955 |             0.2915 |                   0.771 |                0.950 |              0.2867 |                    0.767 |
-| solar_10T_medium                 |  10 |            0.873 |          0.2887 |                0.983 |          0.711 |        0.2151 |              0.801 |               0.708 |             0.2172 |                   0.798 |               0.689 |             0.2106 |                   0.776 |                0.690 |              0.2089 |                    0.777 |
-| solar_10T_short                  |  10 |            1.536 |          0.3047 |                1.316 |          0.885 |        0.1811 |              0.759 |               1.241 |             0.2307 |                   1.063 |               1.036 |             0.1980 |                   0.888 |                0.854 |              0.1753 |                    0.732 |
-| solar_D_short                    |  10 |            0.974 |          0.2925 |                0.818 |          0.928 |        0.2719 |              0.779 |               0.946 |             0.2784 |                   0.794 |               0.957 |             0.2777 |                   0.804 |                0.934 |              0.2778 |                    0.784 |
-| solar_H_long                     |  10 |            0.979 |          0.3252 |                0.939 |          1.087 |        0.3525 |              1.043 |               0.915 |             0.3064 |                   0.878 |               0.922 |             0.3043 |                   0.884 |                0.912 |              0.2955 |                    0.875 |
-| solar_H_medium                   |  10 |            0.854 |          0.2764 |                1.015 |          1.070 |        0.3294 |              1.272 |               0.729 |             0.2409 |                   0.867 |               0.727 |             0.2363 |                   0.864 |                0.737 |              0.2387 |                    0.876 |
-| solar_H_short                    |  10 |            1.094 |          0.5174 |                1.088 |          1.157 |        0.4747 |              1.150 |               1.013 |             0.4410 |                   1.007 |               1.023 |             0.4456 |                   1.018 |                0.973 |              0.4188 |                    0.967 |
-| solar_W_short                    |  10 |            1.285 |          0.1660 |                0.899 |          1.062 |        0.1391 |              0.743 |               1.225 |             0.1610 |                   0.857 |               1.178 |             0.1561 |                   0.824 |                1.216 |              0.1601 |                    0.850 |
-| sz_taxi_15T_long                 |  10 |            0.397 |          0.3887 |                0.638 |          0.419 |        0.4024 |              0.673 |               0.395 |             0.3853 |                   0.634 |               0.389 |             0.3783 |                   0.625 |                0.383 |              0.3682 |                    0.615 |
-| sz_taxi_15T_medium               |  10 |            0.415 |          0.1902 |                0.818 |          0.399 |        0.1787 |              0.788 |               0.405 |             0.1821 |                   0.799 |               0.401 |             0.1811 |                   0.792 |                0.402 |              0.1797 |                    0.793 |
-| sz_taxi_15T_short                |  10 |            0.286 |          0.3227 |                0.630 |          0.293 |        0.3219 |              0.646 |               0.289 |             0.3268 |                   0.637 |               0.289 |             0.3253 |                   0.638 |                0.286 |              0.3220 |                    0.631 |
-| sz_taxi_H_short                  |  10 |            0.418 |          0.1610 |                0.730 |          0.423 |        0.1633 |              0.740 |               0.418 |             0.1612 |                   0.730 |               0.422 |             0.1626 |                   0.738 |                0.419 |              0.1620 |                    0.732 |
-| temperature_rain_D_short         |  10 |            1.053 |          0.3017 |                0.418 |          1.062 |        0.3044 |              0.421 |               1.080 |             0.3134 |                   0.429 |               1.019 |             0.2971 |                   0.405 |                1.004 |              0.3040 |                    0.399 |
-| us_births_D_short                |  10 |            0.330 |          0.0171 |                0.167 |          0.319 |        0.0159 |              0.161 |               0.355 |             0.0173 |                   0.180 |               0.312 |             0.0155 |                   0.158 |                0.323 |              0.0157 |                    0.163 |
+| saugeen_W_short                  |  20 |            1.246 |          0.3778 |                0.626 |          1.191 |        0.3468 |              0.598 |               1.220 |             0.3570 |                   0.613 |               1.181 |             0.3465 |                   0.593 |                1.175 |              0.3465 |                    0.590 |
+| solar_10T_long                   |  50 |            0.966 |          0.3517 |                0.914 |          0.896 |        0.2851 |              0.848 |               0.895 |             0.2879 |                   0.847 |               0.869 |             0.2775 |                   0.822 |                0.892 |              0.2834 |                    0.844 |
+| solar_10T_medium                 |  50 |            0.938 |          0.3713 |                0.884 |          0.918 |        0.3241 |              0.865 |               0.908 |             0.3278 |                   0.855 |               0.898 |             0.3224 |                   0.846 |                0.895 |              0.3189 |                    0.843 |
+| solar_10T_short                  |  50 |            1.356 |          0.4740 |                1.048 |          0.881 |        0.2694 |              0.681 |               1.156 |             0.3559 |                   0.894 |               1.001 |             0.3057 |                   0.774 |                0.835 |              0.2587 |                    0.646 |
+| solar_D_short                    |  50 |            0.989 |          0.2846 |                0.846 |          0.958 |        0.2711 |              0.820 |               0.978 |             0.2769 |                   0.836 |               0.984 |             0.2732 |                   0.842 |                0.980 |              0.2761 |                    0.838 |
+| solar_H_long                     |  50 |            0.964 |          0.3293 |                0.939 |          1.059 |        0.3505 |              1.031 |               0.878 |             0.3036 |                   0.855 |               0.880 |             0.2996 |                   0.857 |                0.875 |              0.2916 |                    0.852 |
+| solar_H_medium                   |  50 |            0.889 |          0.3248 |                0.950 |          1.113 |        0.3827 |              1.189 |               0.831 |             0.3091 |                   0.888 |               0.824 |             0.3017 |                   0.880 |                0.821 |              0.2959 |                    0.877 |
+| solar_H_short                    |  50 |            0.964 |          0.3803 |                0.954 |          1.060 |        0.3976 |              1.050 |               0.933 |             0.3505 |                   0.923 |               0.939 |             0.3528 |                   0.930 |                0.921 |              0.3432 |                    0.911 |
+| solar_W_short                    |  50 |            1.277 |          0.1687 |                0.879 |          1.029 |        0.1404 |              0.708 |               1.254 |             0.1662 |                   0.863 |               1.175 |             0.1562 |                   0.808 |                1.228 |              0.1637 |                    0.845 |
+| sz_taxi_15T_long                 |  50 |            0.490 |          0.2144 |                0.731 |          0.496 |        0.2194 |              0.739 |               0.487 |             0.2153 |                   0.726 |               0.485 |             0.2122 |                   0.724 |                0.479 |              0.2075 |                    0.713 |
+| sz_taxi_15T_medium               |  50 |            0.545 |          0.1832 |                0.775 |          0.541 |        0.1822 |              0.769 |               0.541 |             0.1827 |                   0.769 |               0.541 |             0.1822 |                   0.769 |                0.537 |              0.1801 |                    0.763 |
+| sz_taxi_15T_short                |  50 |            0.506 |          0.1965 |                0.672 |          0.510 |        0.1963 |              0.677 |               0.504 |             0.1954 |                   0.670 |               0.504 |             0.1949 |                   0.669 |                0.505 |              0.1958 |                    0.671 |
+| sz_taxi_H_short                  |  50 |            0.530 |          0.1420 |                0.756 |          0.529 |        0.1409 |              0.755 |               0.529 |             0.1410 |                   0.754 |               0.526 |             0.1402 |                   0.750 |                0.525 |              0.1401 |                    0.749 |
+| temperature_rain_D_short         |  50 |            0.921 |          0.4981 |                0.725 |          0.906 |        0.4962 |              0.713 |               0.945 |             0.5080 |                   0.743 |               0.926 |             0.5023 |                   0.729 |                0.914 |              0.4966 |                    0.719 |
+| us_births_D_short                |  20 |            0.338 |          0.0181 |                0.181 |          0.329 |        0.0167 |              0.176 |               0.363 |             0.0184 |                   0.195 |               0.329 |             0.0165 |                   0.176 |                0.317 |              0.0159 |                    0.170 |
 | us_births_M_short                |   2 |            0.608 |          0.0126 |                0.800 |          0.633 |        0.0125 |              0.832 |               0.520 |             0.0118 |                   0.684 |               0.489 |             0.0112 |                   0.643 |                0.890 |              0.0179 |                    1.170 |
-| us_births_W_short                |  10 |            1.133 |          0.0132 |                0.747 |          0.995 |        0.0116 |              0.656 |               1.028 |             0.0123 |                   0.678 |               1.079 |             0.0125 |                   0.711 |                0.935 |              0.0114 |                    0.617 |
+| us_births_W_short                |  14 |            1.087 |          0.0128 |                0.695 |          0.979 |        0.0114 |              0.626 |               1.004 |             0.0120 |                   0.642 |               1.066 |             0.0124 |                   0.682 |                0.944 |              0.0113 |                    0.604 |
 
 ## Gap to the public GIFT-Eval leaderboard
 
@@ -699,16 +699,16 @@ The public leaderboard ranks models by geometric-mean normalized MASE across all
 | Chronos-2             | pretrained |                   0.6978 |
 | TimesFM-2.5           | zero-shot  |                   0.7050 |
 
-This sample covers **97 of 97** GIFT-Eval configurations (939 windows, up to 50 per configuration). The best measured single checkpoint on it is **Chronos-3 Small** with normalized MASE **0.6838** (published full-test-split value for the same checkpoint: 0.6514). The subsample is not the full test split, so absolute values are only comparable within this report; relative ordering and paired ratios are the valid comparisons.
+This sample covers **97 of 97** GIFT-Eval configurations (4145 windows, up to 50 per configuration). The best measured single checkpoint on it is **Chronos-3 Small** with normalized MASE **0.6855** (published full-test-split value for the same checkpoint: 0.6514). The subsample is not the full test split, so absolute values are only comparable within this report; relative ordering and paired ratios are the valid comparisons.
 
-**SOTA status**: this repository executes the official TimesFM 2.5 200M weights and Apache-2.0 Chronos-2 / Chronos-3 ONNX exports; the runtime does not change the weight-level accuracy ceiling. On raw GIFT-Eval accuracy the product is **not SOTA**: the leaderboard snapshot is led by agentic systems (**Acto-Agent-1 0.6046**, EXAONE-Forecast-Agent 0.6099, TS-Evolve-v2 0.6179), the best zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 Large (0.6372)**, and TimesFM-3 reaches 0.6668 (intentionally unsupported for licence reasons). Among portable Apache-2.0 weights, Chronos-3 Small (published 0.6514, CPU cross-learning) is the strongest checkpoint measured here; on this 97-configuration sample its measured normalized MASE is 0.6838. The closest ensemble on the sample reaches WQL 0.3244 (best single model 0.2160). Reaching the very top additionally requires either the larger/GPU-only checkpoints (Chronos-3 Large, which exceeds CPU memory at fp32) or an agentic orchestration layer that routes/blends models per series; the library ships that orchestration layer (`orchestrateForecasts` / `runParallelOrchestration` / `LlmForecastAdvisor`) for callers with multiple backends. Product-level SOTA is claimed only on the TypeScript/Node/browser runtime axis, not on raw accuracy.
+**SOTA status**: this repository executes the official TimesFM 2.5 200M weights and Apache-2.0 Chronos-2 / Chronos-3 ONNX exports; the runtime does not change the weight-level accuracy ceiling. On raw GIFT-Eval accuracy the product is **not SOTA**: the leaderboard snapshot is led by agentic systems (**Acto-Agent-1 0.6046**, EXAONE-Forecast-Agent 0.6099, TS-Evolve-v2 0.6179), the best zero-shot model is **PDM-Nano (0.6370)**, the best pretrained model is **Chronos-3 Large (0.6372)**, and TimesFM-3 reaches 0.6668 (intentionally unsupported for licence reasons). Among portable Apache-2.0 weights, Chronos-3 Small (published 0.6514, CPU cross-learning) is the strongest checkpoint measured here; on this 97-configuration sample its measured normalized MASE is 0.6855. The closest ensemble on the sample reaches WQL 0.1997 (best single model 0.2002). Reaching the very top additionally requires either the larger/GPU-only checkpoints (Chronos-3 Large, which exceeds CPU memory at fp32) or an agentic orchestration layer that routes/blends models per series; the library ships that orchestration layer (`orchestrateForecasts` / `runParallelOrchestration` / `LlmForecastAdvisor`) for callers with multiple backends. Product-level SOTA is claimed only on the TypeScript/Node/browser runtime axis, not on raw accuracy.
 
 ## Reproduction
 
 ```bash
 # 1. Download Salesforce/GiftEvalParquet configs (see docs/benchmark/GIFT-EVAL.md)
 # 2. Build the deterministic 97-configuration subset JSONL (<=50 windows/config)
-python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --output <subset.jsonl>
+python3 scripts/prepare-gift-eval-subset.py --input-dir <parquet-dir> --per-config 50 --max-history 32768 --output <subset.jsonl>
 # 3. Run every backend on identical windows
 pnpm exec tsx scripts/gift-eval-benchmark.mts --data <subset.jsonl> \
   --chronos3-model models/chronos-3-tiny.onnx \
@@ -716,9 +716,3 @@ pnpm exec tsx scripts/gift-eval-benchmark.mts --data <subset.jsonl> \
   --json docs/benchmark/gift-eval-head-to-head.json \
   --md docs/benchmark/gift-eval-head-to-head.md
 ```
-
-## Evaluation errors
-
-- chronos-2 / bitbrains_fast_storage_5T_short / fastStorage_1065_dim0_window4/2013-09-09 05:40:00: target 0 contains no finite observations.
-- chronos-2 / bitbrains_fast_storage_5T_short / fastStorage_1212_dim0_window4/2013-09-09 05:40:00: target 0 contains no finite observations.
-- chronos-2 / bitbrains_rnd_H_short / rnd_166_dim0_window1/2013-07-28 22:00:00: target 0 contains no finite observations.

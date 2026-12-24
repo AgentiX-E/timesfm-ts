@@ -220,16 +220,16 @@ const next = combineQuantileForecasts([componentA, componentB], weights.weights)
 weights.update([wqlA, wqlB]); // uses only past observations
 ```
 
-On the 97-configuration GIFT-Eval sample (939 evaluated windows at the
-10-per-configuration cap; official config-level WQL and macro-over-config
-aggregation) Chronos-3 Small with cross-learning is the best single model
-(normMASE **0.6838**), ahead of TimesFM 2.5 (0.6984 / WQL 0.2160), Chronos-3
-Mini (0.6996), Tiny (0.7042) and Chronos-2 (0.7079); the best ensemble is
-TimesFM 2.5 + Chronos-3 Small (0.6863 / WQL 0.3902). Macro-WQL on that sample
-is dominated by one scale-shift configuration (`bitbrains_fast_storage_5T_short`);
-excluding it, the ordering matches the public leaderboard (Small 0.6626, Mini
-0.6731, Tiny 0.6842, Chronos-2 0.6911, TimesFM 0.6959) with WQL 0.175–0.184 for
-all five. On the 21-configuration short-term ablation subset (940 windows)
+On the 97-configuration GIFT-Eval sample (all 50 windows per configuration,
+4145 windows; official config-level WQL and macro-over-config aggregation)
+Chronos-3 Small with cross-learning is the best single model (normMASE
+**0.6855** / WQL 0.2002), ahead of Chronos-3 Mini (0.6990; lowest MAE 542.20),
+Tiny (0.7029), Chronos-2 (0.7091) and TimesFM 2.5 (0.7135 / WQL 0.2162); no
+equal-weight ensemble beats Small on normalized MASE (best 0.6897–0.6900) and
+the best ensemble WQL is 0.1997. Excluding the one scale-shift configuration
+(`bitbrains_fast_storage_5T_short`), the ordering matches the public
+leaderboard (Small 0.6744, Mini 0.6861, Tiny 0.6951, Chronos-2 0.7017, TimesFM
+0.7133) with WQL 0.1955–0.2131 for all five. On the 21-configuration short-term ablation subset (940 windows)
 equal-weight TimesFM 2.5 + Chronos-2 blending reaches macro WQL **0.1822** (vs
 0.1913 TimesFM, 0.1799 Chronos-2) and normalized MASE **0.6580** (vs 0.6765 /
 0.6621); Chronos-2 + Chronos-3 Tiny (cross-learning) reaches **0.6484** and

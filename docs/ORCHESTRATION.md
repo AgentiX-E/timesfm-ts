@@ -393,62 +393,74 @@ plan and the evidence always use the same objective.
 
 ### Measured results on GIFT-Eval
 
-`scripts/benchmark-advisor.mts --llm` (and without `--llm` for the offline
-heuristic) evaluates plans on the 97-configuration GIFT-Eval sample using
-deterministic alternating validation / holdout windows per configuration
-(471 validation and 468 holdout windows at the 10-per-configuration cap). With
-five models (TimesFM 2.5, Chronos-2, Chronos-3 Tiny/Mini/Small):
+`scripts/benchmark-advisor.mts` (with or without `--llm`) evaluates plans on
+the 97-configuration GIFT-Eval sample (all 50 deterministic windows per
+configuration, 4145 windows) using alternating validation / holdout windows
+per configuration. The full 50-window split has 2077 validation and 2068
+holdout windows (25/25 per configuration; 2059–2060 holdout windows scored per
+plan after masking windows without finite futures). With five models (TimesFM
+2.5, Chronos-2, Chronos-3 Tiny/Mini/Small):
 
-| Plan                                          | Holdout WQL | Holdout normMASE | Holdout MAE |
-| --------------------------------------------- | ----------: | ---------------: | ----------: |
-| Best fixed model (validation overall)         |      0.0509 |           0.6804 |      174.80 |
-| Heuristic per-config selection (WQL evidence) |      0.0519 |           0.6562 |      159.41 |
-| Heuristic per-config blend (WQL evidence)     |      0.0506 |           0.6548 |      160.67 |
-| Chronos-3 Small alone (best single)           |      0.0521 |           0.6560 |      169.68 |
+| Plan                                         | Holdout WQL | Holdout normMASE | Holdout MAE | Decisions |
+| -------------------------------------------- | ----------: | ---------------: | ----------: | --------: |
+| Best fixed model (validation overall)        |      0.0683 |       **0.6815** |  **764.63** |         0 |
+| Heuristic per-config selection (MASE)        |      0.0691 |           0.6819 |      767.34 |        97 |
+| Heuristic per-config blend (MASE, T=0.2 K=3) |      0.0678 |           0.6821 |      791.33 |        97 |
+| Heuristic per-config selection (WQL)         |      0.0685 |           0.6885 |      767.34 |        97 |
+| Heuristic per-config blend (WQL, T=0.2 K=3)  |  **0.0677** |           0.6829 |      779.46 |        97 |
+| Chronos-3 Small alone (best single)          |      0.0683 |       **0.6815** |  **764.63** |         – |
 
-The deterministic softmax blend (`--metric mase --blend-temperature 0.2
---blend-top-k 3`) is the strongest deterministic plan: holdout normalized MASE
-**0.6537** (WQL 0.0506, MAE 157.42) versus 0.6583 (0.0520, 159.55) for pure
-selection under the same evidence and 0.6560 (0.0521, 169.68) for the best
-single model, so it improves all three metrics at once. Under WQL evidence it
-still improves all three over selection (0.6548 / 0.0506 / 160.67 vs 0.6562 /
-0.0519 / 159.41, where the selection MAE lead comes from a different model
-mix). An offline sweep over `temperature` ∈ {0.05, 0.1, 0.2, 0.5} and `topK`
-∈ {2, 3} keeps holdout normalized MASE within 0.650–0.652, so the two defaults
-are not tuned to the split. Per-configuration selection from validation
-evidence lands within 0.0002 normalized MASE of the best single model, improves
-MAE over every single model, and does not lower WQL below the best fixed
-model. The in-sample
-per-configuration oracle over the full 97-configuration sample (normalized MASE
-0.6431) bounds the routing headroom; on the holdout half the per-configuration
-oracle is 0.6268 (WQL 0.0489, MAE 152.11) and the per-window oracle is 0.6061.
-Realizing that headroom needs stronger validation evidence than 5 windows per
-configuration, which is why the orchestration layer also supports supplying
-plans from a larger backtest or an LLM advisor. The benchmark's own
+With 25 validation windows per configuration the best fixed model
+(Chronos-3 Small, chosen on validation) stays best on normalized MASE and MAE.
+Per-configuration selection lands within 0.0004 normalized MASE of Small but
+loses WQL (0.0691 / 0.0685 vs 0.0683). The deterministic softmax blend
+(`--blend-temperature 0.2 --blend-top-k 3`) improves holdout WQL slightly
+(0.0677–0.0678, 0.0005–0.0006 below Small) at a cost of 15–27 MAE and
+0.0006–0.0014 normalized MASE. This larger-sample result supersedes the
+earlier 10-window pass (5 validation windows per configuration, 471/468
+windows), where the same MASE-evidence blend reached 0.6537 / 0.0506 / 157.42
+and beat Small (0.6560 / 0.0521 / 169.68) and selection (0.6583 / 0.0520 /
+159.55) on all three metrics; the reversal is selection noise (validation and
+holdout per-configuration winners agree on only 45 of 97 configurations on the
+50-window split). The defaults are therefore not tuned to either split:
+`policy: 'select'` remains the backward-compatible default and
+`policy: 'blend'` is an optional WQL-leaning trade-off.
+
+The in-sample per-configuration oracle over the full 50-window sample reaches
+normalized MASE 0.6598 (macro WQL 0.1967, MAE 518.87); on the holdout half the
+per-configuration oracle is 0.6634 (2.65% below Small) and the per-window
+oracle 0.6206 (8.9% below) — unrealizable upper bounds showing that config-level
+routing headroom over these five frozen candidates is small (inside FairAMO's
+`< 6 %` bound). Realizing it needs substantially better validation evidence
+than 25 windows per configuration or more complementary/fine-tuned candidates,
+which is why the orchestration layer supports supplying plans from a larger
+backtest, an LLM advisor, or a host-trained router. The benchmark's own
 macro-averaged tables (different aggregation; see
 `docs/benchmark/GIFT-EVAL.md`) are not comparable in absolute value.
 
-### Learned-router pilot
+### Learned-router pilot (10-window split)
 
-On the same 97-configuration validation/holdout split (471 validation and 468
-holdout windows) we also tested whether a learned label-free per-window router
-beats the deterministic per-config selection. Features combine 155 label-free
-series/regime/forecast-shape statistics with 20 validation-evidence features
-(per-model validation score, rank, gap and winner indicators); a gradient
-boosted regression tree (`XGBRegressor`, median-normalized log-loss targets,
-five seeds) reached holdout normalized MASE 0.6478–0.6523 on the WQL objective
-(0.6510–0.6542 on the MASE objective, 0.6465–0.6567 across seeds on the MAE objective),
-versus 0.6562 for the heuristic and 0.6560 for Chronos-3 Small. A paired
-config-cluster bootstrap gives a delta of -0.0084 (95% interval [-0.0170,
-+0.0002], P(better) 0.973) for the best seed on the WQL objective, but the
-interval crosses zero, seed-to-seed spread reaches 0.010 on the MAE objective
-and the result depends on a specific gradient-boosting trainer; simpler ridge,
-k-nearest-neighbour and random-forest routers reached 0.651–0.661. The library therefore keeps
-`heuristicAdvisorPlan` as the dependency-free default and does **not** ship
-pre-fitted router weights; hosts with an existing trainer can implement
-`ForecastAdvisor` (or wrap it with `createForecastAdvisor`) to inject the same
-learned router over their own backtests. The holdout oracles on this split are
-0.6268 (per-configuration) and 0.6061 (per-window).
+On the earlier 97-configuration 10-window validation/holdout split (471
+validation and 468 holdout windows) we also tested whether a learned
+label-free per-window router beats deterministic per-config selection. Features
+combine 155 label-free series/regime/forecast-shape statistics with 20
+validation-evidence features (per-model validation score, rank, gap and winner
+indicators); a gradient boosted regression tree (`XGBRegressor`,
+median-normalized log-loss targets, five seeds) reached holdout normalized
+MASE 0.6478–0.6523 on the WQL objective (0.6510–0.6542 on the MASE objective,
+0.6465–0.6567 across seeds on the MAE objective), versus 0.6562 for the
+heuristic and 0.6560 for Chronos-3 Small. A paired config-cluster bootstrap
+gives a delta of -0.0084 (95% interval [-0.0170, +0.0002], P(better) 0.973)
+for the best seed on the WQL objective, but the interval crosses zero,
+seed-to-seed spread reaches 0.010 on the MAE objective and the result depends on
+a specific gradient-boosting trainer; simpler ridge, k-nearest-neighbour and
+random-forest routers reached 0.651–0.661. The pilot was not recomputed on the
+50-window split because the deterministic plans already fail to beat the best
+fixed model there and the config-level oracle headroom shrinks to 2.7%; the
+library therefore keeps `heuristicAdvisorPlan` as the dependency-free default
+and does **not** ship pre-fitted router weights. Hosts with an existing trainer
+can implement `ForecastAdvisor` (or wrap it with `createForecastAdvisor`) to
+inject the same learned router over their own backtests.
 
 ## Relation to public systems
 
@@ -464,9 +476,9 @@ learned router over their own backtests. The holdout oracles on this split are
   agentic leaders on GIFT-Eval (published normMASE 0.6046–0.62); their public
   pipelines are partial, but controlled studies (FairAMO) bound frozen-candidate
   orchestration gains below 6 % relative to the best single model and show that
-  evidence saturates after a few recent windows. Our deterministic softmax
-  blend (0.6537 vs 0.6560 best single) and per-config oracle (0.6268) sit inside
-  that bound. **TW3Cast** (best non-agentic entry) freezes a training-split
+  evidence saturates after a few recent windows. Our 50-window deterministic
+  blend (0.6821 vs 0.6815 best single on MASE evidence; 0.0678 vs 0.0683 WQL)
+  and per-config oracle (0.6634, 2.65 % relative) sit inside that bound. **TW3Cast** (best non-agentic entry) freezes a training-split
   routing table over lightly fine-tuned experts, which is the natural next
   step once a host has fine-tuned candidates (inject via `ForecastAdvisor`).
 

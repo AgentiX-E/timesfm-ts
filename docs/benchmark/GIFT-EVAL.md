@@ -5,9 +5,9 @@ This document defines how `timesfm-ts` reproduces the public
 `Salesforce/GiftEvalParquet` windows and compares the three shipped ONNX
 backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3 Tiny 25M / Mini 46M /
 Small 156M) under identical conditions. The primary study covers **all 97
-GIFT-Eval configurations** (short, medium and long terms; 939 evaluated
-windows at the 10-per-configuration cap, context capped at 2048), followed by
-the earlier 21-configuration component ablations (trend differencing,
+GIFT-Eval configurations** (short, medium and long terms; 4145 windows at 50
+per configuration, 4128–4129 scored with finite futures, context capped at
+2048), followed by the earlier 21-configuration component ablations (trend differencing,
 cross-learning, native context, size scaling, Chronos-3 Base and Large on CPU,
 TiRex-2 and Toto-2 ONNX, learned combiners), an offline advisor holdout study
 and the gap to the public leaderboard. The latest results are in
@@ -35,7 +35,7 @@ GIFT-Eval leaderboard. This benchmark closes that gap by:
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Data source    | `Salesforce/GiftEvalParquet` — one `<config>.parquet` per configuration (or `<config>/train.parquet`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Configurations | Primary study: all 97 configurations (Energy 32, Web/CloudOps 20, Nature 15, Transport 15, Econ/Fin 6, Healthcare 5, Sales 4; short 55, medium 21, long 21). Component ablations: the 21 short-term configurations. The frozen catalogue lives in `packages/timesfm-core/src/benchmarks/gift-eval-configs.ts`                                                                                                                                                                                                                                                                                                                                                           |
-| Windows        | Deterministic SHA-1 per-config subsample of up to 50 windows per configuration (4145 windows in the 97-configuration dataset); the canonical 97-configuration report scores the first 10 per configuration (939 windows)                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Windows        | Deterministic SHA-1 per-config subsample of up to 50 windows per configuration (4145 windows across the 97 configurations; 4128–4129 scored after masking windows whose futures are entirely NaN); the canonical 97-configuration report scores all 50 per configuration                                                                                                                                                                                                                                                                                                                                                                                                |
 | Context        | Most recent `min(history.length, 2048)` observations, identical for every model; NaNs preserved and masked                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Horizon        | Each window's `len(future)` — 6–48 steps (short), 480–600 (medium), 720–900 (long)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Metrics        | MAE, RMSE, MASE (GluonTS seasonality), WQL (per config: summed `2 × pinball loss` over q10..q90 and all windows divided by summed `\|y\|`, i.e. GluonTS `MeanWeightedSumQuantileLoss`), empirical 80% coverage; NaN future labels masked                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -145,7 +145,13 @@ rows per batch on CPU), `--ensemble-learning-rate` /
 <file>` to persist or reuse per-window model forecasts. The cache is incremental:
 a cache containing TimesFM 2.5 and Chronos-2 forecasts computes only the missing
 Chronos-3 forecasts and writes all three back; changing `--chronos3-model` to a
-Mini/Small export relabels the rows (e.g. `chronos-3-mini`) automatically. Model paths can also come from
+Mini/Small export relabels the rows (e.g. `chronos-3-mini`) automatically. Since
+schema 4 the cache is streamed as NDJSON (one header line with the schema,
+context cap, cross-learning flag and window signatures, then one
+`{m,i,f}` forecast per line) through an atomic temp-file rename, so 97-config ×
+50-window runs never materialize a single multi-hundred-MB JSON string (the
+earlier single-document serializer hit V8's maximum string length); legacy
+schema 1–3 JSON caches stay readable and are upgraded on the next write. Model paths can also come from
 `TIMESFM_MODEL_PATH`, `TIMESFM_CHRONOS2_MODEL_PATH` and
 `TIMESFM_CHRONOS3_MODEL_PATH`; the subset defaults to `GIFT_EVAL_SUBSET` /
 `~/.cache/tsfm-bench/gifteval-subset-50.jsonl`. A window that fails for one
@@ -179,188 +185,203 @@ Web/CloudOps 20, Nature 15, Transport 15, Econ/Fin 6, Healthcare 5, Sales 4;
 short 55, medium 21, long 21) instead of only the 21 short-term subset. The
 dataset was built with the streaming remote mode of
 `scripts/prepare-gift-eval-subset.py` (50 windows per configuration, 4145
-windows total, history truncated to 32768 steps, horizons up to 900); the
-canonical report scores the first 10 deterministic windows per configuration
-(939 windows, because a few configurations contain fewer than 10 test
-windows). Context is capped at 2048 steps for every model; Chronos-3 Tiny,
-Mini and Small run the official pipeline with trend differencing `auto` and
-cross-learning enabled (128-row batches). Report:
+windows total, history truncated to 32768 steps, horizons up to 900) and the
+canonical report scores **all 4145 windows** (4128–4129 per model after masking
+windows whose futures are entirely NaN). Context is capped at 2048 steps for
+every model; Chronos-3 Tiny, Mini and Small run the official pipeline with
+trend differencing `auto` and cross-learning enabled (128-row batches). Report:
 [`gift-eval-head-to-head.json`](./gift-eval-head-to-head.json) (schema 6)
-and [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md).
+and [`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md). The earlier
+10-window pass (939 windows) is superseded by this full 50-window replication;
+its numbers are kept only where explicitly labeled as the 10-window pass.
 
-### Overall results
+### Overall results (50 windows per configuration, 4145 windows)
 
-| Model                                  | Windows |    MAE |   RMSE |  MASE |        WQL | 80% coverage | normMASE (geo) |
-| -------------------------------------- | ------: | -----: | -----: | ----: | ---------: | -----------: | -------------: |
-| **Chronos-3 Small (cross-learning)**   |     937 | 257.59 | 310.95 | 2.552 |     0.5733 |        0.822 |     **0.6838** |
-| Ensemble equal (TimesFM + Small)       |     937 | 246.53 | 296.75 | 2.505 |     0.3902 |        0.815 |         0.6863 |
-| Ensemble equal (TimesFM + Ch2 + Small) |     936 | 242.22 | 291.39 | 2.502 |     0.4057 |        0.801 |         0.6868 |
-| Ensemble equal (TimesFM + Chronos-2)   |     936 | 237.16 | 286.23 | 2.490 |     0.3244 |        0.785 |         0.6941 |
-| Ensemble adaptive (Hedge, TF + Ch2)    |     936 | 238.97 | 289.21 | 2.484 |     0.2509 |        0.782 |         0.6954 |
-| TimesFM 2.5                            |     937 | 242.59 | 293.41 | 2.490 | **0.2160** |        0.791 |         0.6984 |
-| Chronos-3 Mini (cross-learning)        |     937 | 232.96 | 285.21 | 2.745 |     0.9112 |        0.823 |         0.6996 |
-| Chronos-3 Tiny (cross-learning)        |     937 | 230.27 | 281.83 | 2.582 |     0.5638 |        0.820 |         0.7042 |
-| Chronos-2                              |     936 | 245.41 | 294.30 | 2.530 |     0.4430 |        0.765 |         0.7079 |
-| Seasonal naive                         |     937 | 323.82 | 392.54 | 3.066 |     0.3525 |        0.092 |    1.000 (ref) |
-| Naive                                  |     937 | 485.30 | 602.23 | 3.581 |     0.5088 |        0.088 |    1.000 (ref) |
+| Model                                   | Windows |        MAE |    RMSE |  MASE |        WQL | 80% coverage | normMASE (geo) |
+| --------------------------------------- | ------: | ---------: | ------: | ----: | ---------: | -----------: | -------------: |
+| **Chronos-3 Small (cross-learning)**    |    4129 |     560.98 |  655.13 | 1.397 |     0.2002 |        0.814 |     **0.6855** |
+| Ensemble equal (Ch3 Tiny + Small)       |    4129 |     551.23 |  646.23 | 1.414 | **0.1997** |        0.814 |         0.6897 |
+| Ensemble equal (Ch2 + Ch3 Mini + Small) |    4128 |     556.28 |  656.27 | 1.421 |     0.2000 |        0.792 |         0.6900 |
+| Ensemble equal (Ch2 + Ch3 Tiny + Small) |    4128 |     561.91 |  661.73 | 1.420 |     0.1998 |        0.793 |         0.6900 |
+| Ensemble equal (all five checkpoints)   |    4128 |     553.06 |  654.39 | 1.427 |     0.2012 |        0.795 |         0.6903 |
+| Ensemble equal (TimesFM + Chronos-2)    |    4128 |     585.40 |  706.41 | 1.460 |     0.2069 |        0.782 |         0.6997 |
+| Ensemble adaptive (Hedge, TF + Ch2)     |    4128 |     578.81 |  696.96 | 1.486 |     0.2103 |        0.781 |         0.7106 |
+| Chronos-3 Mini (cross-learning)         |    4129 | **542.20** |  640.65 | 1.440 |     0.2013 |        0.816 |         0.6990 |
+| Chronos-3 Tiny (cross-learning)         |    4129 |     559.52 |  659.18 | 1.447 |     0.2016 |        0.817 |         0.7029 |
+| Chronos-2                               |    4128 |     604.78 |  732.81 | 1.475 |     0.2056 |        0.758 |         0.7091 |
+| TimesFM 2.5                             |    4129 |     578.76 |  696.26 | 1.496 |     0.2162 |        0.798 |         0.7135 |
+| Seasonal naive                          |    4129 |     752.11 |  883.28 | 2.001 |     0.3716 |        0.107 |    1.000 (ref) |
+| Naive                                   |    4129 |     862.31 | 1032.13 | 2.577 |     0.4329 |        0.103 |    1.000 (ref) |
 
-Chronos-3 Small is the best single checkpoint by normalized MASE (0.6838),
-ahead of TimesFM 2.5 (0.6984), Chronos-3 Mini (0.6996), Tiny (0.7042) and
-Chronos-2 (0.7079). Every model beats seasonal naive by 29–32 percent, and the
-80–90 percent quantile intervals are much better calibrated than seasonal
-naive's 9.2 percent. Two metrics are strongly configuration-dependent:
-macro-WQL is dominated by `bitbrains_fast_storage_5T_short` (see the
-robustness analysis below), and the best single model by macro-WQL on this
-937-window sample is TimesFM 2.5 (0.2160) because Chronos checkpoints overshoot
-on the scale-shift window. The best ensemble is TimesFM 2.5 + Chronos-3 Small
-(normMASE 0.6863; it does not beat Small alone), and the causal Hedge ensemble
-of TimesFM + Chronos-2 is the best WQL ensemble (0.2509).
+Chronos-3 Small is the best single checkpoint by normalized MASE (0.6855) and
+macro-WQL (0.2002), ahead of Chronos-3 Mini (0.6990), Tiny (0.7029), Chronos-2
+(0.7091) and TimesFM 2.5 (0.7135). Chronos-3 Mini has the lowest macro-MAE
+(542.20) and 80% coverage is well calibrated for all Chronos-3 checkpoints
+(0.814–0.817) and TimesFM 2.5 (0.798). Every model beats seasonal naive by
+29–32 percent on normalized MASE. With the scale-shift window diluted across 50
+windows, macro-WQL is no longer dominated by one configuration and the single
+model ranking is consistent between MASE and WQL (Small best on both). No
+equal-weight combination beats Small alone on normalized MASE (the best,
+Ch2 + Ch3 Mini + Small and Ch2 + Ch3 Tiny + Small, reach 0.6900 / 0.6897);
+the best ensemble WQL is 0.1997 (Ch3 Tiny + Small), only 0.0005 lower than
+Small's 0.2002 and at higher MASE/MAE than Mini. Causal Hedge (`ensemble-adaptive`,
+TimesFM + Chronos-2) does not lower WQL or normalized MASE.
 
-### By horizon term (10-window sample)
+### By horizon term (50-window sample)
 
-| Term   | Configs | Model                        | Windows |    MAE |  MASE |    WQL | normMASE (geo) |
-| ------ | ------: | ---------------------------- | ------: | -----: | ----: | -----: | -------------: |
-| short  |      55 | TimesFM 2.5                  |     537 | 366.95 | 3.590 | 0.2378 |          0.654 |
-| short  |      55 | Chronos-2                    |     536 | 371.58 | 3.665 | 0.6415 |          0.671 |
-| short  |      55 | Chronos-3 Tiny (cross)       |     537 | 344.40 | 3.778 | 0.8603 |          0.682 |
-| short  |      55 | Chronos-3 Mini (cross)       |     537 | 348.45 | 4.073 | 1.4743 |          0.679 |
-| short  |      55 | Chronos-3 Small (cross)      |     537 | 392.58 | 3.736 | 0.8787 |          0.656 |
-| short  |      55 | Ensemble adaptive (TF + Ch2) |     536 | 360.65 | 3.591 | 0.3022 |          0.655 |
-| medium |      21 | TimesFM 2.5                  |     201 |  67.44 | 0.917 | 0.1858 |          0.727 |
-| medium |      21 | Chronos-2                    |     201 |  68.71 | 0.947 | 0.1875 |          0.745 |
-| medium |      21 | Chronos-3 Tiny (cross)       |     201 |  72.94 | 0.908 | 0.1769 |          0.710 |
-| medium |      21 | Chronos-3 Mini (cross)       |     201 |  72.55 | 0.902 | 0.1749 |          0.705 |
-| medium |      21 | Chronos-3 Small (cross)      |     201 |  71.76 | 0.898 | 0.1757 |          0.702 |
-| medium |      21 | Ensemble adaptive (TF + Ch2) |     201 |  67.48 | 0.911 | 0.1835 |          0.722 |
-| long   |      21 | TimesFM 2.5                  |     199 |  92.06 | 1.181 | 0.1892 |          0.797 |
-| long   |      21 | Chronos-2                    |     199 |  91.67 | 1.138 | 0.1785 |          0.774 |
-| long   |      21 | Chronos-3 Tiny (cross)       |     199 |  88.68 | 1.122 | 0.1741 |          0.759 |
-| long   |      21 | Chronos-3 Mini (cross)       |     199 |  90.89 | 1.110 | 0.1730 |          0.750 |
-| long   |      21 | Chronos-3 Small (cross)      |     199 |  89.86 | 1.104 | 0.1710 |          0.742 |
-| long   |      21 | Ensemble adaptive (TF + Ch2) |     199 |  91.77 | 1.158 | 0.1843 |          0.782 |
+| Term   | Configs | Model                   | Windows |    MAE |  MASE |    WQL | normMASE (geo) |
+| ------ | ------: | ----------------------- | ------: | -----: | ----: | -----: | -------------: |
+| short  |      55 | TimesFM 2.5             |    2360 | 947.60 | 1.880 | 0.2008 |          0.682 |
+| short  |      55 | Chronos-2               |    2359 | 995.82 | 1.852 | 0.1937 |          0.679 |
+| short  |      55 | Chronos-3 Tiny (cross)  |    2360 | 914.31 | 1.811 | 0.1913 |          0.678 |
+| short  |      55 | Chronos-3 Mini (cross)  |    2360 | 882.77 | 1.806 | 0.1904 |          0.677 |
+| short  |      55 | Chronos-3 Small (cross) |    2360 | 916.49 | 1.745 | 0.1906 |          0.665 |
+| medium |      21 | TimesFM 2.5             |     905 |  89.85 | 0.918 | 0.2504 |          0.738 |
+| medium |      21 | Chronos-2               |     905 |  84.08 | 0.932 | 0.2333 |          0.745 |
+| medium |      21 | Chronos-3 Tiny (cross)  |     905 |  91.72 | 0.911 | 0.2275 |          0.725 |
+| medium |      21 | Chronos-3 Mini (cross)  |     905 |  91.49 | 0.903 | 0.2264 |          0.718 |
+| medium |      21 | Chronos-3 Small (cross) |     905 |  91.29 | 0.884 | 0.2277 |          0.702 |
+| long   |      21 | TimesFM 2.5             |     864 | 101.67 | 1.066 | 0.2223 |          0.776 |
+| long   |      21 | Chronos-2               |     864 | 101.33 | 1.031 | 0.2094 |          0.755 |
+| long   |      21 | Chronos-3 Tiny (cross)  |     864 |  98.10 | 1.031 | 0.2026 |          0.749 |
+| long   |      21 | Chronos-3 Mini (cross)  |     864 | 100.92 | 1.020 | 0.2045 |          0.740 |
+| long   |      21 | Chronos-3 Small (cross) |     864 |  99.55 | 1.000 | 0.1978 |          0.725 |
 
-On the long and medium horizons (21 configurations each, 480–900 steps)
-Chronos-3 Small leads on normalized MASE (0.742 / 0.702) and macro-WQL
-(0.1710 / 0.1757); TimesFM 2.5 is strongest on short horizons (0.654) and
-provides the lowest MAE on medium (67.44). The short-term numbers are the ones
-distorted by the single scale-shift configuration described below.
+Chronos-3 Small leads normalized MASE and WQL on all three horizon terms
+(short 0.665 / 0.1906; medium 0.702 / 0.2277; long 0.725 / 0.1978), while
+TimesFM 2.5 remains competitive on short-term normalized MASE (0.682) but has
+the highest WQL on every term (0.2008 / 0.2504 / 0.2223). Chronos-2 has the
+lowest medium-term MAE (84.08) and Chronos-3 Tiny the lowest long-term MAE
+(98.10).
 
-### By domain (10-window sample)
+### By domain (50-window sample)
 
 | Domain       | Configs | Windows | TimesFM 2.5 | Chronos-2 | Ch3 Tiny | Ch3 Mini | Ch3 Small | Best normMASE |
 | ------------ | ------: | ------: | ----------: | --------: | -------: | -------: | --------: | ------------- |
-| Econ/Fin     |       6 |      60 |       0.748 |     0.745 |    0.704 |    0.712 |     0.684 | Small         |
-| Energy       |      32 |     320 |       0.851 |     0.839 |    0.822 |    0.809 |     0.805 | Small         |
-| Healthcare   |       5 |      42 |       0.594 |     0.579 |    0.571 |    0.553 |     0.608 | Mini          |
-| Nature       |      15 |     147 |       0.736 |     0.721 |    0.715 |    0.711 |     0.704 | Small         |
-| Sales        |       4 |      40 |       0.453 |     0.459 |    0.445 |    0.443 |     0.453 | Mini          |
-| Transport    |      15 |     150 |       0.594 |     0.614 |    0.606 |    0.602 |     0.582 | Small         |
-| Web/CloudOps |      20 |     178 |       0.614 |     0.668 |    0.704 |    0.710 |     0.650 | TimesFM 2.5   |
+| Econ/Fin     |       6 |     300 |       0.759 |     0.774 |    0.719 |    0.715 |     0.682 | Small         |
+| Energy       |      32 |    1368 |       0.842 |     0.812 |    0.810 |    0.797 |     0.789 | Small         |
+| Healthcare   |       5 |     136 |       0.581 |     0.567 |    0.549 |    0.532 |     0.576 | Mini          |
+| Nature       |      15 |     623 |       0.731 |     0.728 |    0.721 |    0.715 |     0.705 | Small         |
+| Sales        |       4 |     200 |       0.617 |     0.608 |    0.602 |    0.600 |     0.597 | Small         |
+| Transport    |      15 |     750 |       0.620 |     0.627 |    0.626 |    0.626 |     0.604 | Small         |
+| Web/CloudOps |      20 |     768 |       0.635 |     0.652 |    0.654 |    0.663 |     0.634 | Small         |
 
 Cells are geometric-mean per-config normalized MASE over the configs of each
-domain. Chronos-3 Small wins five of seven domains; Chronos-3 Mini wins
-Healthcare and Sales; TimesFM 2.5 is the best model on Web/CloudOps. Macro-WQL
-per domain is available in the JSON report; the domain-level tables in
-[`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md) include the
-same breakdown.
+domain (window counts are available windows before NaN-future masking).
+Chronos-3 Small wins six of seven domains; Chronos-3 Mini wins Healthcare.
+TimesFM 2.5 leads on no domain but stays close on short-term-heavy domains
+(Transport 0.620, Sales 0.617). Macro-WQL per domain is available in the JSON
+report; the domain-level tables in
+[`gift-eval-head-to-head.md`](./gift-eval-head-to-head.md) include the same
+breakdown.
 
 ### Extreme-window robustness: `bitbrains_fast_storage_5T_short`
 
-In the 10-window sample, `bitbrains_fast_storage_5T_short` produced config-level
-WQL of 38.475 (Small), 37.855 (Tiny), 71.568 (Mini), 25.349 (Chronos-2) and
-3.313 (TimesFM 2.5). Because config-level WQL is the ratio of summed pinball
-loss to summed `|y|` and this configuration has small future magnitudes, one
-scale-shift window (`fastStorage_1248_dim0_window13`: history decays from
-~10,500 to ~632, future ≈ 26) dominates the ratio: Chronos-3 quantile heads
-extrapolate the pre-drop level (4,947–8,439) while TimesFM stays near the
-post-drop level. On the 10-window sample this single configuration contributes
-0.40 of Small's macro-WQL and 0.034 of TimesFM's, which makes entire
-short-term and macro-WQL aggregates unrepresentative.
+The 50-window sample already contains the full robustness set of this
+configuration (45 windows with finite futures; 5 windows have all-NaN futures
+and are excluded from scoring, and Chronos-2 raises a target-with-no-finite-observations
+error on two of them). It still contains one abrupt 16× level drop
+(`fastStorage_1248_dim0_window13`: history decays from ~10,500 to ~632,
+future ≈ 26) on which Chronos-3 quantile heads overshoot but whose contribution
+is diluted by the large `Σ|y|` of the remaining windows:
 
-A 50-window recheck of the same configuration (45 windows with finite futures;
-5 windows have all-NaN futures and are excluded from scoring, and Chronos-2
-raises a target-with-no-finite-observations error on two of them) restores the
-aggregate:
+| Model                   | Windows | 50w normMASE | 50w WQL | 50w MAE | 80% coverage |
+| ----------------------- | ------: | -----------: | ------: | ------: | -----------: |
+| TimesFM 2.5             |      45 |       0.7332 |  0.5087 |  322.20 |        0.798 |
+| Chronos-2               |      45 |       1.9373 |  0.5441 |  367.47 |        0.758 |
+| Chronos-3 Tiny (cross)  |      45 |       2.0500 |  0.5801 |  366.97 |        0.817 |
+| Chronos-3 Mini (cross)  |      45 |       4.1774 |  0.6646 |  431.41 |        0.816 |
+| Chronos-3 Small (cross) |      45 |       3.3211 |  0.6501 |  411.93 |        0.814 |
+| Seasonal naive          |      45 |       1.0000 |  1.7384 |  995.63 |        0.107 |
 
-| Model                   | Windows | 50w normMASE | 50w WQL | 50w MAE | 10w normMASE | 10w WQL |
-| ----------------------- | ------: | -----------: | ------: | ------: | -----------: | ------: |
-| TimesFM 2.5             |      45 |       0.7332 |  0.5087 |  322.20 |        0.985 |   3.313 |
-| Chronos-2               |      45 |       1.9373 |  0.5441 |  367.47 |        7.100 |  25.349 |
-| Chronos-3 Tiny (cross)  |      45 |       2.0500 |  0.5801 |  366.97 |       11.195 |  37.855 |
-| Chronos-3 Mini (cross)  |      45 |       4.1774 |  0.6646 |  431.41 |       28.426 |  71.568 |
-| Chronos-3 Small (cross) |      45 |       3.3211 |  0.6501 |  411.93 |       14.124 |  38.475 |
-| Seasonal naive          |      45 |       1.0000 |  1.7384 |  995.63 |        1.000 |       – |
-
-The single pathological window is real (the Chronos checkpoints do fail on an
-abrupt 16× level drop), but with 45 windows its contribution is diluted by the
-large `Σ|y|` of the other windows and TimesFM 2.5 becomes the clear winner on
-that configuration (normMASE 0.7332 vs 1.94–4.18 for the Chronos models). The
-lesson for the protocol is that config-level pooled WQL has high variance on
-small samples with small targets; the robustness analysis therefore reports a
-96-configuration sensitivity that excludes this configuration entirely:
+The pathological window is real (the Chronos checkpoints do fail on an abrupt
+level drop), but with 45 windows TimesFM 2.5 is the clear winner on that
+configuration (normMASE 0.7332 vs 1.94–4.18 for the Chronos models), while the
+config-level pooled WQL ratio still shows high variance on a small `Σ|y|`
+denominator. Excluding this single configuration (96 configurations)
+restores the ordering without changing the leader:
 
 | Model                     | 96-config normMASE | 96-config WQL | 96-config MAE |
 | ------------------------- | -----------------: | ------------: | ------------: |
-| Chronos-3 Small (cross)   |         **0.6626** |        0.1785 |        255.24 |
-| Chronos-3 Mini (cross)    |             0.6731 |    **0.1752** |    **225.07** |
-| Chronos-3 Tiny (cross)    |             0.6842 |        0.1753 |        228.73 |
-| Chronos-2                 |             0.6911 |        0.1836 |        245.54 |
-| TimesFM 2.5               |             0.6959 |        0.1838 |        244.96 |
-| Ensemble equal (TF + Ch2) |             0.6816 |        0.1799 |        238.37 |
-| Ensemble adaptive         |             0.6881 |        0.1816 |        240.95 |
+| Chronos-3 Small (cross)   |         **0.6744** |    **0.1955** |        562.53 |
+| Chronos-3 Mini (cross)    |             0.6861 |        0.1964 |    **543.35** |
+| Chronos-3 Tiny (cross)    |             0.6951 |        0.1976 |        561.52 |
+| Chronos-2                 |             0.7017 |        0.2021 |        607.26 |
+| TimesFM 2.5               |             0.7133 |        0.2131 |        581.43 |
+| Ensemble equal (TF + Ch2) |             0.6952 |        0.2036 |        587.92 |
+| Ensemble adaptive         |             0.7040 |        0.2067 |        581.15 |
 
-Excluding that configuration, all five checkpoints are within ~0.012 macro-WQL
-of each other (0.175–0.184), Chronos-3 Small has the best normalized MASE
-(0.6626) and Chronos-3 Mini the best macro-WQL and MAE. The full 50-window
-replication of all 97 configurations is the next step; the 10-window results
-are reported here as the completed first pass and are not used to claim
-leaderboard parity.
+Excluding that configuration, all five checkpoints are within ~0.018
+macro-WQL of each other (0.1955–0.2131), Chronos-3 Small has the best
+normalized MASE and macro-WQL, and Chronos-3 Mini the best macro-MAE. The
+sensitivity table is reported alongside the primary table because config-level
+WQL is a pooled ratio and one configuration can shift macro aggregates.
 
 ### Offline adaptive recommendation (validation / holdout)
 
 `scripts/benchmark-advisor.mts` evaluates the orchestration layer's offline
-advisor on the same 97-configuration sample using a deterministic half split
-per configuration: even windows are validation evidence (471 windows) and odd
-windows are held out (468 windows). Plans are derived only from validation
-evidence and scored on the holdout. The table uses the orchestration
-scorer (`scoreOrchestrationForecasts`: metrics pooled over holdout windows;
-`normalizedMaseForForecasts`: geometric mean of per-configuration MASE ratios),
-so its absolute WQL is not comparable to the macro-over-config table above;
-plan ranking is the valid comparison.
+advisor on the same 97-configuration 50-window sample using a deterministic
+half split per configuration: even windows are validation evidence (2077
+windows) and odd windows are held out (2068 windows; 2059–2060 evaluated per
+plan after masking windows without finite futures). Plans are derived only
+from validation evidence and scored on the holdout. The table uses the
+orchestration scorer (`scoreOrchestrationForecasts`: metrics pooled over
+holdout windows; `normalizedMaseForForecasts`: geometric mean of per-configuration
+MASE ratios), so its absolute WQL is not comparable to the macro-over-config
+table above; plan ranking is the valid comparison.
 
-| Model / plan                          |    WQL | normMASE (geo) |    MAE | Decisions |
-| ------------------------------------- | -----: | -------------: | -----: | --------: |
-| chronos-3-small (single, holdout)     | 0.0521 |     **0.6560** | 169.68 |         – |
-| chronos-3-mini (single, holdout)      | 0.0507 |         0.6630 | 166.89 |         – |
-| chronos-3-tiny (single, holdout)      | 0.0514 |         0.6692 | 158.92 |         – |
-| chronos-2 (single, holdout)           | 0.0511 |         0.6804 | 161.08 |         – |
-| timesfm-2.5 (single, holdout)         | 0.0509 |         0.6804 | 174.80 |         – |
-| Best fixed model (validation overall) | 0.0509 |         0.6804 | 174.80 |         0 |
-| Heuristic per-config selection (WQL)  | 0.0519 |         0.6562 | 159.41 |        97 |
-| Heuristic per-config blend (WQL)      | 0.0506 |         0.6548 | 160.67 |        97 |
+| Model / plan                                 |        WQL | normMASE (geo) |        MAE | Decisions |
+| -------------------------------------------- | ---------: | -------------: | ---------: | --------: |
+| chronos-3-small (single, holdout)            |     0.0683 |     **0.6815** | **764.63** |         – |
+| chronos-3-mini (single, holdout)             |     0.0689 |         0.6951 |     788.26 |         – |
+| chronos-3-tiny (single, holdout)             |     0.0691 |         0.6969 |     822.26 |         – |
+| chronos-2 (single, holdout)                  |     0.0714 |         0.7113 |     910.26 |         – |
+| timesfm-2.5 (single, holdout)                |     0.0719 |         0.7200 |     858.10 |         – |
+| Best fixed model (validation overall)        |     0.0683 |         0.6815 |     764.63 |         0 |
+| Heuristic per-config selection (MASE)        |     0.0691 |         0.6819 |     767.34 |        97 |
+| Heuristic per-config blend (MASE, T=0.2 K=3) |     0.0678 |         0.6821 |     791.33 |        97 |
+| Heuristic per-config selection (WQL)         |     0.0685 |         0.6885 |     767.34 |        97 |
+| Heuristic per-config blend (WQL, T=0.2 K=3)  | **0.0677** |         0.6829 |     779.46 |        97 |
 
-Per-configuration selection from validation evidence lands within 0.0002 of
-Chronos-3 Small's held-out normalized MASE (0.6562 vs 0.6560) and lowers
-holdout MAE to 159.41, at the cost of 0.0010 WQL versus the best fixed model.
-The deterministic softmax blend (`heuristicAdvisorPlan` with `policy:
-'blend'`, `temperature: 0.2`, `topK: 3`, evidence metric MASE) improves on
-both: holdout normalized MASE **0.6537** (WQL 0.0506, MAE 157.42), beating
-every single model and pure selection (0.6583 / 0.0520 / 159.55 under the same
-MASE evidence) on all three metrics; a temperature/topK sweep stays within
-0.650–0.652. The validation half is only 5 windows per configuration, so
-selection noise is large. The per-configuration winner is spread across all
-five checkpoints (Small 44/97, TimesFM 2.5 16, Chronos-2 13, Mini 13, Tiny 11
-by normalized MASE; Small 39/97, TimesFM 16, Chronos-2 14, Mini 16, Tiny 12 by
-WQL), and on the full 10-window sample an in-sample per-configuration oracle
-over the five checkpoints reaches normalized MASE **0.6431** (macro WQL 0.2044,
-MAE 209.98). On the holdout half the per-configuration oracle is 0.6268 (WQL
-0.0489, MAE 152.11) and the per-window oracle is 0.6061 — upper bounds on
-config-level routing headroom that require better validation evidence (or the
-LLM advisor) to realize. The optional `--llm` path uses an
+With 25 validation windows per configuration, the best fixed model
+(Chronos-3 Small, selected on validation) remains the best plan on normalized
+MASE and MAE. Per-config selection is within 0.0004 normalized MASE of Small
+but loses WQL (0.0691 / 0.0685 vs 0.0683); the softmax blend improves holdout
+WQL slightly (0.0677–0.0678, 0.0005–0.0006 below Small) at a cost of 15–27 MAE
+and 0.0006–0.0014 normalized MASE. This is the honest larger-sample result and
+it differs from the earlier 10-window pass (5 validation windows per
+configuration), where the same MASE-evidence blend reached 0.6537 / 0.0506 /
+157.42 and beat Small (0.6560 / 0.0521 / 169.68) on all three metrics
+(selection 0.6562 / 0.0519 / 159.41). The difference is selection noise:
+validation and holdout per-configuration MASE winners agree on only 45 of 97
+configurations (validation winners: Small 53, Mini 15, Chronos-2 13, TimesFM
+10, Tiny 6; holdout winners: Small 41, Chronos-2 17, Mini 15, Tiny 14,
+TimesFM 10), even though both distributions centre on Small. A config-level
+router has little exploitable signal on this split, consistent with FairAMO's
+bound that orchestration over frozen candidates improves MASE by less than 6%
+relative to the best single model. The deterministic heuristics remain
+available (`policy: 'select'` is the backward-compatible default;
+`policy: 'blend'` is a WQL-leaning trade-off), and the library does not
+overfit defaults to either split.
+
+On the full 50-window sample an in-sample per-configuration oracle over the
+five checkpoints reaches normalized MASE **0.6598** (macro WQL 0.1967, MAE
+518.87; selecting by WQL instead gives 0.6680 / 0.1933 / 516.21). On the
+holdout half the per-configuration oracle is **0.6634** (2.65% below Small's
+0.6815) and the per-window oracle is **0.6206** (8.9% below), upper bounds on
+routing headroom that would require substantially better validation evidence
+than 25 windows per configuration to realize. The optional `--llm` path uses an
 OpenAI-compatible endpoint, sends only series profiles and metric evidence
 (`buildAdvisorInput`; no raw observations or labels), validates the returned
 JSON plan strictly and falls back to the heuristic plan on failure; the
-`.github/workflows/gift-eval.yml` workflow runs it with repository secrets.
+`.github/workflows/gift-eval.yml` workflow runs it with repository secrets. In
+the 97-configuration CI runs neither provider returned a usable completion:
+DeepSeek `deepseek-chat` returned HTTP 401 and Zhipu `glm-4-flash` timed out
+after 60 s, so both artifacts fell back to heuristic selection (0.6583 holdout
+normalized MASE on the 10-window split); the provider-agnostic client, strict
+response validation and fallback path were exercised end-to-end, while an
+actual LLM-generated plan remains unmeasured until a working provider
+credential/timeout is available.
 
 ### Reproduction
 
@@ -371,30 +392,30 @@ python3 scripts/prepare-gift-eval-subset.py \
   --output ~/.cache/tsfm-bench/gifteval-97subset-50.jsonl \
   --per-config 50 --max-history 32768
 
-# 2. Run all backends on identical windows (10 per configuration)
+# 2. Run all backends on identical windows (all 50 per configuration)
 pnpm exec tsx scripts/gift-eval-benchmark.mts \
   --data ~/.cache/tsfm-bench/gifteval-97subset-50.jsonl \
-  --limit-per-config 10 --max-context 2048 \
+  --limit-per-config 50 --max-context 2048 \
   --timesfm-model models/timesfm-2.5.onnx \
   --chronos-model models/chronos-2.onnx \
   --chronos3-model models/chronos-3-tiny.onnx \
   --chronos3-model models/chronos-3-mini.onnx \
   --chronos3-model models/chronos-3-small.onnx \
-  --forecast-cache ~/.cache/tsfm-bench/cache-97x10.json \
+  --forecast-cache ~/.cache/tsfm-bench/cache-97x50.json \
   --json docs/benchmark/gift-eval-head-to-head.json \
   --md docs/benchmark/gift-eval-head-to-head.md
 
 # 3. Evaluate the offline heuristic and optional LLM advisor
 pnpm exec tsx scripts/benchmark-advisor.mts \
   --data ~/.cache/tsfm-bench/gifteval-97subset-50.jsonl \
-  --cache ~/.cache/tsfm-bench/cache-97x10.json --limit-per-config 10 \
+  --cache ~/.cache/tsfm-bench/cache-97x50.json --limit-per-config 50 \
   --metric mase --blend-temperature 0.2 --blend-top-k 3 \
   --json advisor-report.json --md advisor-report.md
 ```
 
-The 50-window recheck of `bitbrains_fast_storage_5T_short` is produced with
-`--configs bitbrains_fast_storage_5T_short --limit-per-config 50` and a
-separate `--forecast-cache`.
+The full 97×50 run takes ≈2 h on the sandbox CPU for TimesFM 2.5 and ≈0.6 h
+for all four Chronos checkpoints combined; the incremental schema 4 NDJSON
+cache makes the run resumable per model.
 
 ## 21-configuration subset results (940 windows, 2026-12-23)
 
@@ -706,16 +727,22 @@ TSFM, with gains bounded by candidate complementarity and historical evidence
 saturating after a few recent windows.
 
 These findings bracket what a zero-shot CPU orchestration layer can achieve
-with the five checkpoints available here. The best single model is
-Chronos-3 Small (0.6560 holdout on the 97-configuration split); the
-deterministic softmax blend policy with validation evidence reaches 0.6537
-(0.35 % relative) and the per-configuration oracle 0.6268 (4.4 % relative),
-matching FairAMO's `< 6 %` ceiling. Closing the remaining gap to 0.6046
-therefore needs stronger or more complementary candidates (Chronos-3
-Base/Large, Toto-2, TiRex-2) and/or light fine-tuning of the experts
-(TW3Cast-style), not a different combiner over the same five checkpoints; the
-library exposes `ForecastAdvisor` / `createForecastAdvisor` so hosts with such
-experts or a learned router can plug them in without changing the pipeline.
+with the five checkpoints available here. On the 97-configuration 50-window
+split the best single model is Chronos-3 Small (0.6815 holdout); deterministic
+per-config selection (0.6819) and the softmax blend (0.6821 MASE evidence /
+0.6829 WQL evidence) do not beat it on normalized MASE, and the blend buys
+only 0.0005–0.0006 WQL at a 15–27 MAE cost. The holdout per-configuration
+oracle is 0.6634 (2.7 % relative) and the per-window oracle 0.6206 (8.9 %
+relative); the config-level bound sits inside FairAMO's `< 6 %` ceiling. On
+the earlier 10-window split with 5 validation windows per configuration the
+same blend reached 0.6537 vs 0.6560 for Small, illustrating how much noise
+per-config routing carries. Closing the remaining gap to 0.6046 therefore
+needs stronger or more complementary candidates (Chronos-3 Base/Large, Toto-2,
+TiRex-2) and/or light fine-tuning of the experts (TW3Cast-style) or an
+agentic layer with external tools, not a different combiner over the same five
+checkpoints; the library exposes `ForecastAdvisor` /
+`createForecastAdvisor` so hosts with such experts or a learned router can
+plug them in without changing the pipeline.
 
 ### Third-party ONNX checkpoints: licence survey and TiRex-2
 
@@ -916,21 +943,26 @@ Leaderboard snapshot (recomputed from `SalesforceAIResearch/gift-eval`
 
 Notes on interpreting the numbers:
 
-- **97-configuration study vs leaderboard**: on all 97 configurations at the
-  10-window cap the measured normalized MASE is **0.6838** (Chronos-3 Small),
-  **0.6984** (TimesFM 2.5), **0.6996** (Chronos-3 Mini), **0.7042** (Tiny) and
-  **0.7079** (Chronos-2), against published full-split values of 0.6514 /
-  0.7050 / 0.6645 / 0.6767 / 0.6978. Excluding the one configuration whose
-  10-window WQL is dominated by an abrupt scale-shift window
+- **97-configuration study vs leaderboard**: on all 97 configurations with
+  all 50 deterministic windows (4145) the measured normalized MASE is
+  **0.6855** (Chronos-3 Small), **0.6990** (Chronos-3 Mini), **0.7029**
+  (Tiny), **0.7091** (Chronos-2) and **0.7135** (TimesFM 2.5), against
+  published full-split values of 0.6514 / 0.6645 / 0.6767 / 0.6978 / 0.7050.
+  Excluding the single configuration with the abrupt scale-shift window
   (`bitbrains_fast_storage_5T_short`), the measured ordering matches the
-  published ranking exactly: Small 0.6626, Mini 0.6731, Tiny 0.6842,
-  Chronos-2 0.6911, TimesFM 2.5 0.6959 — within 0.007–0.011 normalized MASE of
-  the full-test-split values. The remaining offset is consistent with the
-  shared 2048-step context cap and the 10-window sample (the 50-window
-  recheck of the outlier configuration restores TimesFM 2.5 from 0.985 to
-  0.7332 and Small from 14.124 to 3.3211 on that config). TimesFM-3 (0.6668
-  published) remains unsupported, and the agentic leaders (0.6046–0.6179) are
-  outside what any single exported checkpoint can reach.
+  published ranking exactly: Small 0.6744, Mini 0.6861, Tiny 0.6951,
+  Chronos-2 0.7017, TimesFM 2.5 0.7133 — 0.004–0.023 normalized MASE above the
+  full-test-split values. Recomputing per-config ratios directly from the
+  official `results/*/all_results.csv` and `Seasonal_Naive` files gives a
+  log-correlation of 0.89 for TimesFM 2.5 and 0.76 for Small, with 50–51 of 97
+  configs within 5%; the largest gaps are the `bitbrains_rnd_*` and
+  `bizitobs_l2c_*` configurations, where our deterministic 50-window
+  subsample and shared 2048-step context cap differ from the full official
+  test split (per-config WQL on the 21-config overlap still correlates at
+  r = 0.997–0.998). The remaining offset is therefore protocol/sample
+  difference rather than metric implementation. TimesFM-3 (0.6668 published)
+  remains unsupported, and the agentic leaders (0.6046–0.6179) are outside
+  what any single exported checkpoint can reach.
 - The 21-configuration ablation subset covers short-term configurations
   (horizons 6–48) only, so its values are not directly comparable with the
   full leaderboard: on the 97 configurations the leaderboard reports 0.6767 /
@@ -963,8 +995,9 @@ Notes on interpreting the numbers:
   TimesFM-3 reaches 0.6668, and Acto-Agent-1 (0.6046) leads overall.
   Chronos-3 Small's full-leaderboard 0.6514 is 0.0142 normMASE above Large, so
   the remaining capacity gap is the Large tier; on the 97-configuration
-  10-window sample Small measures 0.6838 (0.6626 excluding the outlier
-  configuration), 0.007–0.011 above its published full-split value, and the
+  50-window sample Small measures 0.6855 (0.6744 excluding the outlier
+  configuration), 0.023 above its published full-split value under the shared
+  2048-step context cap and deterministic 50-window subsample, and the
   measured model ordering matches the leaderboard once that configuration is
   excluded.
 - **TimesFM-3 is intentionally not supported** because its license restricts
@@ -1009,48 +1042,55 @@ Notes on interpreting the numbers:
      (0.6153 / 0.1725 / 142.70) on every accuracy-per-cost metric. ChakraTS is
      non-commercial, PDM-Nano is API-only, Acto-Agent-1 is agentic, and
      TimesFM-3 is unsupported for licence reasons.
-  6. **Done (all 97 configurations and orchestration)**: the benchmark now
-     runs all 97 configurations with 4145 available windows (50 per config)
-     and the 10-window pass scores 939 windows: Small 0.6838, TimesFM 2.5
-     0.6984, Mini 0.6996, Tiny 0.7042, Chronos-2 0.7079; excluding the
-     outlier configuration the ordering matches the leaderboard (Small 0.6626,
-     Mini 0.6731, Tiny 0.6842, Chronos-2 0.6911, TimesFM 0.6959). The library
-     ships the agentic orchestration layer (`runParallelOrchestration`,
-     `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `orchestrateForecasts`,
-     `scripts/benchmark-advisor.mts`); per-configuration winner diversity gives
-     an in-sample oracle bound of 0.6431, and on the 471/468 validation/holdout
-     split per-config selection lands within 0.0002 of Small's held-out
-     normMASE (0.6562 vs 0.6560) with the best holdout MAE (159.41), while the
-     deterministic softmax blend policy reaches 0.6537 (WQL 0.0506, MAE
-     157.42), the best deterministic plan across all three metrics.
-  7. **Remaining**: run the full 50-window 97-configuration replication (in
-     progress; ≈2.6 h on CPU) and the 25/25 validation/holdout advisor
-     evaluation, measure the LLM advisor (`deepseek-chat` / `glm-4-flash`) via
-     the workflow secrets, and close the rest of the gap to the agentic
-     leaders (Acto-Agent-1 0.6046, EXAONE-Forecast-Agent 0.6099,
-     TS-Evolve-v2 0.6179, TSRouter 0.6469, TIMEHEDGE 0.6497) — which requires
-     either larger checkpoints outside the CPU budget (Chronos-3 Large fp32 /
-     Toto-2 1B–2.5B) or a learned router that realizes the 0.6431 oracle
-     bound; no portable open-weight checkpoint surveyed beats Chronos-3 Small
-     cross-learning on this CPU protocol.
+  6. **Done (all 97 configurations, 50 windows each, and orchestration)**: the
+     benchmark scores all 4145 deterministic windows: Chronos-3 Small 0.6855
+     (normMASE; WQL 0.2002), Mini 0.6990, Tiny 0.7029, Chronos-2 0.7091,
+     TimesFM 2.5 0.7135; excluding the outlier configuration the ordering
+     matches the leaderboard (Small 0.6744, Mini 0.6861, Tiny 0.6951,
+     Chronos-2 0.7017, TimesFM 0.7133). The library ships the agentic
+     orchestration layer (`runParallelOrchestration`, `heuristicAdvisorPlan`,
+     `LlmForecastAdvisor`, `orchestrateForecasts`, `scripts/benchmark-advisor.mts`);
+     per-configuration winner diversity gives an in-sample oracle bound of
+     0.6598, and on the 25/25 (2077/2068) validation/holdout split the best
+     fixed Small model stays best on normalized MASE/MAE (0.6815 / 764.63),
+     selection reaches 0.6819, and the softmax blend trades 0.0014 normalized
+     MASE / 27 MAE for a 0.0005 WQL reduction (0.0678); the holdout
+     per-configuration oracle is 0.6634 and per-window oracle 0.6206. The
+     streaming schema 4 NDJSON cache made the 97×50 run resumable after the
+     earlier single-document serializer hit V8's string limit.
+  7. **Remaining**: close the rest of the gap to the agentic leaders
+     (Acto-Agent-1 0.6046, EXAONE-Forecast-Agent 0.6099, TS-Evolve-v2 0.6179,
+     TSRouter 0.6469, TIMEHEDGE 0.6497) — which requires either larger
+     checkpoints outside the CPU budget (Chronos-3 Large fp32 / Toto-2
+     1B–2.5B), fine-tuned experts with a frozen routing table (TW3Cast), or an
+     agentic layer with external tools; no portable open-weight checkpoint
+     surveyed beats Chronos-3 Small cross-learning on this CPU protocol, and
+     the frozen-candidate routing headroom is only 2.7 % (config oracle) on the
+     50-window split. LLM advisor validation through the workflow secrets is
+     the only outstanding integration step (DeepSeek returned HTTP 401 and
+     Zhipu `glm-4-flash` timed out at 60 s; both fell back to heuristic
+     selection).
 - Product-level SOTA claim is limited to the TypeScript/Node/browser runtime
   axis (deterministic output, browser WASM verified in Chromium, full
   protocol/covariate tooling, typed errors), not to raw forecasting accuracy.
 
 ## Limitations
 
-- Configuration coverage is complete (97 of 97), but window coverage is a
-  deterministic subsample: the 97-configuration study scores at most 10
-  windows per configuration (939 windows; the dataset holds up to 50 per
-  configuration, 4145 windows) and the component ablations use at most 50
-  windows on 21 configurations. The full GIFT-Eval test split has several
-  thousand windows per configuration, so absolute leaderboard gap estimates
-  remain sample-dependent (`--per-config` and `--limit-per-config` can be
-  raised and the scripts accept a full parquet directory). Config-level WQL
-  is a pooled ratio and is sensitive to small `Σ|y|` samples: a single
-  scale-shift window inflates `bitbrains_fast_storage_5T_short` at 8 scored
-  windows (50-window recheck restores it, see above), so macro-WQL must be
-  read together with the sensitivity table and per-config breakdown.
+- Configuration coverage is complete (97 of 97) and the primary study scores
+  all 50 deterministic windows per configuration (4145 windows, 4128–4129
+  after NaN-future masking); component ablations use at most 50 windows on 21
+  configurations. The full GIFT-Eval test split has more windows for several
+  configurations, so absolute leaderboard gap estimates remain
+  sample-dependent (per-config ratios from the official results correlate at
+  r = 0.76–0.89 in log space, and 50–51 of 97 configs are within 5%; the
+  offset is 0.004–0.023 normalized MASE after excluding the outlier, with
+  `--per-config` and `--limit-per-config` able to run the full parquet
+  directory). Config-level WQL is a pooled ratio and is sensitive to small
+  `Σ|y|` samples: a single scale-shift window still makes
+  `bitbrains_fast_storage_5T_short` an outlier at 45 scored windows
+  (normMASE 3.32 for Small vs 0.733 for TimesFM), so macro-WQL must be read
+  together with the 96-configuration sensitivity table and per-config
+  breakdown.
 - Univariate protocol only: Chronos-2 native multivariate/covariate features and
   Chronos-3 text steering/covariate/aggregation heads are not exercised by
   GIFT-Eval's univariate evaluation; the Chronos-3 ONNX export covers the
@@ -1092,23 +1132,31 @@ Notes on interpreting the numbers:
   deterministic window order and are reported only as a causality check.
 - Advisor evaluation splits each configuration deterministically into even
   (validation) and odd (holdout) windows, derives plans from validation
-  evidence only and scores them on holdout; at the 10-window cap that leaves
-  only 5 validation windows per configuration, so per-config selection is
-  noisy (held-out normMASE is within 0.0002 of the best single model while MAE
-  improves; the holdout per-configuration oracle is 0.6268 and the per-window
-  oracle 0.6061). Hedging across the top-3 validation models with the
-  deterministic softmax blend policy removes most of that selection noise
-  (0.6537 holdout normalized MASE, WQL 0.0506, MAE 157.42). Scoring uses the
-  full observed history for MASE scaling and
-  the seasonal-naive baseline even though cached forecasts were generated from
-  the context-capped series. A label-free learned-router pilot (155
+  evidence only and scores them on holdout; at the 50-window cap that leaves
+  25 validation windows per configuration (2077 validation / 2068 holdout).
+  Even at 25 windows, validation and holdout per-configuration winners agree on
+  only 45 of 97 configurations, so selection is noisy: on holdout, best fixed
+  Small leads normalized MASE and MAE (0.6815 / 764.63), selection is within
+  0.0004 normalized MASE but worse on WQL/MAE, and the softmax blend improves
+  WQL by 0.0005–0.0006 at a cost of 15–27 MAE and 0.0006–0.0014 normalized
+  MASE. The earlier 10-window pass (5 validation windows per configuration)
+  had shown the blend beating Small on all three metrics (0.6537 / 0.0506 /
+  157.42 vs 0.6560 / 0.0521 / 169.68); the larger split does not replicate
+  that advantage, so defaults are not tuned to the smaller split. On the
+  50-window holdout the per-configuration oracle is 0.6634 and the per-window
+  oracle 0.6206 (the 10-window split's values were 0.6268 / 0.6061). Scoring
+  uses the full observed history for MASE scaling and the seasonal-naive
+  baseline even though cached forecasts were generated from the context-capped
+  series. A label-free learned-router pilot on the 10-window split (155
   series/forecast features plus 20 validation-evidence features, five-seed
   gradient-boosted regression) reached 0.6478–0.6523 holdout normMASE on the
   WQL objective (seed spread 0.6465–0.6572 across objectives), only 0.004–0.008
   below the heuristic's 0.6562 with a bootstrap interval that crosses zero, so
-  no pre-fitted router weights are shipped; the generic `ForecastAdvisor`
-  contract remains the integration point for hosts that train their own
-  router.
+  no pre-fitted router weights are shipped and the pilot was not recomputed on
+  the 50-window split because the full-split deterministic heuristics already
+  show no reliable gain over the best fixed model; the generic
+  `ForecastAdvisor` contract remains the integration point for hosts that
+  train their own router.
   `scripts/benchmark-advisor.mts` reports the orchestration scorer's pooled
   WQL (not macro-over-config WQL), so its absolute WQL values are not
   comparable to the benchmark table; plan rankings and normalized MASE are.
