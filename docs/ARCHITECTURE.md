@@ -347,7 +347,7 @@ TimesFM-3 is intentionally not integrated due to license restrictions.
 
 ### 14. Forecast Ensembling and Agentic Forecast Advisor
 
-**Files**: `packages/timesfm-core/src/{ensemble.ts,forecast-advisor.ts,orchestration.ts}`
+**Files**: `packages/timesfm-core/src/{ensemble.ts,forecast-advisor.ts,orchestration.ts,learned-router.ts}`
 
 Statistical layer for combining probabilistic forecasts from multiple backends
 (e.g. the shipped TimesFM 2.5 and Chronos-2 ONNX models):
@@ -434,8 +434,27 @@ configuration, transport errors, timeouts, invalid JSON and schema
 violations. `docs/ORCHESTRATION.md` documents semantics, security and
 deployment (plans store only models/weights and can be applied to new series
 by group id); `scripts/benchmark-advisor.mts` evaluates best-fixed,
-heuristic selection, heuristic softmax blend and optional LLM plans on a
-validation/holdout window split using cached benchmark forecasts.
+heuristic selection, heuristic softmax blend, the learned router and optional
+LLM plans on a validation/holdout window split using cached benchmark
+forecasts.
+
+`learned-router.ts` adds the dependency-free learned router:
+`extractRouterFeatures` builds a `48 + 3K`-length label-free vector (18 series
+statistics, 8 regime-shift statistics, 5 context features, 3 profile features,
+6 forecast-agreement features and `5 + 3K` group-evidence features);
+`fitLearnedRouter` fits one ridge regression per model by closed-form Cholesky
+solve on log losses relative to the per-window median;
+`LearnedRouterModel` exposes `predict`, `choose`, `weights` (top-K softmax) and
+validated `toJSON`/`fromJSON`; `buildLearnedRouterSamples` (in
+`orchestration.ts`) builds leave-one-out training samples from a labeled run
+and `buildAdvisorSeriesEvidence` builds per-series evidence from external group
+metrics; `LearnedRouterAdvisor` implements `ForecastAdvisor` with per-series
+`select`/`blend` decisions (`source: 'learned'`), heuristic fallback and
+series → group → global decision precedence in `resolveAdvisorDecision`. No
+pre-fitted weights are shipped: on the 97-configuration 50-window holdout the
+built-in ridge router reaches 0.6811 / 0.0707 / 851.52 (WQL objective) and
+0.6843 / 0.0736 / 933.61 (MASE objective), behind the best fixed Small model
+(0.6815 / 0.0683 / 764.63).
 
 ---
 

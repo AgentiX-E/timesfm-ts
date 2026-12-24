@@ -850,8 +850,9 @@ adaptive.update([wqlTimesfm, wqlChronos]); // labels only from past windows
 `@agentix-e/timesfm-core` (and the node/web/browser entries) exports an
 orchestration layer that runs several named backends over the same series,
 builds group-level evidence, chooses a routing or ensemble plan (deterministic
-heuristic or optional LLM) and applies it to produce one recommended forecast
-per series. Full design and security notes: `docs/ORCHESTRATION.md`.
+heuristic, learned router or optional LLM) and applies it to produce one
+recommended forecast per series. Full design and security notes:
+`docs/ORCHESTRATION.md`.
 
 ```typescript
 import {
@@ -891,7 +892,8 @@ const advised = await orchestrateForecasts({ models, series, advisor });
 - `buildAdvisorInput` exposes aggregate per-group metrics and `SeriesProfile` statistics only; raw observations are never included in prompts.
 - `heuristicAdvisorPlan` selects the lowest-loss model per group with a runner-up-margin confidence, or with `{ policy: 'blend', temperature: 0.2, topK: 3 }` blends the top-K models with scale-free softmax weights; on the 97-config × 50-window holdout split best-fixed Small leads (0.6815 normMASE / 0.0683 WQL / 764.63 MAE), selection reaches 0.6819, and the blend reaches 0.6821 with a slight WQL gain (0.0678 vs 0.0683) at higher MAE (791.33); `orchestrateForecasts({ heuristic })` forwards those options. `applyAdvisorPlan` also applies advisor-supplied weighted ensembles (`combineQuantileForecasts`), skipping failed members and renormalizing the remaining weights.
 - `createRollingOriginSeries` cuts causal, sequential, non-overlapping validation windows from each history tail, and `orchestrateForecasts({ backtest })` uses those windows as evidence so the plan adapts to unlabeled series; the outcome reports the backtest summary.
-- `orchestrateForecasts({ advisor })` accepts any `ForecastAdvisor`; `createForecastAdvisor` adapts a host function (learned router, optimizer, remote service) and plans it returns use `source: 'custom'`. `LlmForecastAdvisor` implements the same contract and additionally supports custom `buildPrompt` / `parsePlan` hooks plus any `AdvisorLlmClient` transport.
+- `orchestrateForecasts({ advisor })` accepts any `ForecastAdvisor`; `createForecastAdvisor` adapts a host function (optimizer, remote service) and plans it returns use `source: 'custom'`. `LlmForecastAdvisor` implements the same contract and additionally supports custom `buildPrompt` / `parsePlan` hooks plus any `AdvisorLlmClient` transport.
+- `LearnedRouterAdvisor` is the built-in learned router: `extractRouterFeatures` builds a 48 + 3K label-free feature vector per series, `fitLearnedRouter` trains one ridge regression per model from `buildLearnedRouterSamples` (leave-one-out group evidence), `LearnedRouterModel` predicts/chooses/weights models and round-trips through validated JSON, and the advisor emits per-series `select` or `blend` decisions (`source: 'learned'`). Series decisions take precedence over group and global decisions (`resolveAdvisorDecision`), and `orchestrateForecasts({ backtest })` combines backtest group evidence with production-run series features. No pre-fitted weights are shipped; on the 97-config × 50-window holdout the built-in ridge router reaches 0.6811 / 0.0707 / 851.52 (WQL objective) and 0.6843 / 0.0736 / 933.61 (MASE objective), behind best-fixed Small (0.6815 / 0.0683 / 764.63).
 - `LlmForecastAdvisor` validates responses strictly (`parseAdvisorPlan` rejects unknown groups/models, duplicate decisions, invalid modes and weights) and falls back to the heuristic (selection by default, or `heuristic: { policy: 'blend' }`) when the endpoint fails unless `allowFallback: false`; failures raise `LlmAdvisorError` (`ERR_LLM_ADVISOR`).
 - Plans contain only group ids, model names and weights, so a plan built from a labeled rolling-origin backtest (or built-in `backtest` windows) can be saved and applied later to new unlabeled series in the same group; groups without a decision use `plan.defaultModel`. The recommended blend configuration uses MASE evidence (`metric: 'mase'`) with `policy: 'blend'`.
 

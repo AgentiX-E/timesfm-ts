@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Learned router for multi-model orchestration**
+  (`packages/timesfm-core/src/learned-router.ts`,
+  `packages/timesfm-core/src/orchestration.ts`): adds a dependency-free,
+  deterministic ridge router with label-free `48 + 3K` feature extraction
+  (`extractRouterFeatures`, `routerFeatureCount`), closed-form Cholesky
+  fitting on log losses relative to the per-window median
+  (`fitLearnedRouter`), a portable validated JSON model (`LearnedRouterModel`
+  with `predict`/`choose`/`weights`/`toJSON`/`fromJSON`), leave-one-out
+  training sample construction (`buildLearnedRouterSamples`), external
+  group-metric series evidence (`buildAdvisorSeriesEvidence`) and a
+  `ForecastAdvisor` implementation (`LearnedRouterAdvisor`,
+  `source: 'learned'`) emitting per-series `select`/`blend` decisions.
+  `resolveAdvisorDecision` now resolves series → group → global decisions and
+  `orchestrateForecasts({ backtest })` combines backtest group evidence with
+  production-run series features. `scripts/benchmark-advisor.mts
+--learned-router` evaluates the router end to end (`--learned-alpha auto`,
+  `--learned-mode`, `--learned-temperature`, `--learned-top-k`). On the
+  97-configuration × 50-window holdout the built-in router reaches 0.6811
+  normMASE / 0.0707 WQL / 851.52 MAE (WQL objective) and 0.6843 / 0.0736 /
+  933.61 (MASE objective), behind best-fixed Chronos-3 Small (0.6815 / 0.0683
+  / 764.63); no pre-fitted weights are shipped. 39 new tests keep
+  `learned-router.ts` at 100% statement/branch/function/line coverage and
+  `orchestration.ts` remains 100% across all dimensions.
 - **Full 97-configuration × 50-window GIFT-Eval replication**: the primary
   benchmark now scores all 4145 deterministic windows (4128–4129 after
   NaN-future masking): Chronos-3 Small normMASE 0.6855 / WQL 0.2002,
@@ -48,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `backtest.run`, `backtest.input`). Empty backtests raise
   `ConfigValidationError`. Exported as `createRollingOriginSeries` with
   `RollingOriginOptions` / `OrchestrationBacktest` types from core, node, web
-  and browser entries; 86 orchestration tests keep 100% coverage.
+  and browser entries; 87 orchestration tests keep 100% coverage.
 - **Resilient ensemble application** (`applyAdvisorPlan`): a known ensemble
   member whose forecast is missing on a series is now skipped and the
   remaining weights are renormalized, preserving per-job error isolation

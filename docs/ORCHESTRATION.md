@@ -7,7 +7,8 @@ ensemble decisions, and applies the resulting plan to produce a single
 recommended forecast per series. Everything works offline: the LLM advisor is
 optional and always has a deterministic heuristic fallback.
 
-The module lives in `packages/timesfm-core/src/orchestration.ts` and is
+The module lives in `packages/timesfm-core/src/orchestration.ts` with the
+learned router in `packages/timesfm-core/src/learned-router.ts`, and is
 re-exported from `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`,
 `@agentix-e/timesfm-web` and the `./browser` entry. It has no Node-only
 dependencies (the HTTP client takes an injectable `fetchFn`).
@@ -30,6 +31,11 @@ orchestration layer makes that routing explicit, reproducible and testable:
   OpenAI-compatible chat-completions endpoint (DeepSeek, a local server, etc.)
   behind a provider-agnostic `AdvisorLlmClient` interface with injectable
   prompt-builder and response-parser hooks.
+- **Learned routing** — `LearnedRouterAdvisor` trains a dependency-free ridge
+  router on label-free per-series features plus validation evidence
+  (`extractRouterFeatures`, `fitLearnedRouter`,
+  `buildLearnedRouterSamples`), emits per-series `select`/`blend` decisions and
+  serializes to portable JSON (`LearnedRouterModel.toJSON`/`fromJSON`).
 - **Injectable advisor contract** — `orchestrateForecasts` accepts any
   `ForecastAdvisor` implementation, so a host-side router, optimizer or
   remote service can replace the built-in LLM/heuristic advisor.
@@ -56,7 +62,8 @@ OrchestrationSeries[] ──► runParallelOrchestration() ──► Orchestrati
               ┌───────────┴────────────┐
               ▼                        ▼
    heuristicAdvisorPlan()     ForecastAdvisor.recommend()
-              │                        │ (LlmForecastAdvisor or custom)
+              │                        │ (LlmForecastAdvisor, LearnedRouterAdvisor
+              │                        │  or custom)
               └───────────┬────────────┘
                           ▼
                     AdvisorPlan
@@ -232,11 +239,14 @@ interface ForecastAdvisor {
 }
 ```
 
-`LlmForecastAdvisor` is the built-in LLM implementation; the deterministic
-`heuristicAdvisorPlan` is used when no advisor is supplied. Hosts can inject a
-learned router, an SLSQP weight optimizer, a rules engine or a remote service.
+`LlmForecastAdvisor` is the built-in LLM implementation and
+`LearnedRouterAdvisor` is the built-in learned router (see
+[Learned router](#learned-router)); the deterministic `heuristicAdvisorPlan`
+is used when no advisor is supplied. Hosts can inject any other learned
+router, an SLSQP weight optimizer, a rules engine or a remote service.
 `createForecastAdvisor` adapts a plain function, and `AdvisorPlan.source`
-records `'custom'` for host-supplied plans:
+records `'learned'` for the built-in learned router and `'custom'` for
+host-supplied plans:
 
 ```ts
 import { createForecastAdvisor } from '@agentix-e/timesfm-core';
@@ -391,7 +401,125 @@ invalid JSON or an invalid plan:
 The optional `metricOverride` lets a pipeline pass its explicit metric so the
 plan and the evidence always use the same objective.
 
-### Measured results on GIFT-Eval
+## Learned router
+
+`packages/timesfm-core/src/learned-router.ts` implements a dependency-free,
+deterministic learned router: one ridge regression per candidate model trained
+on label-free per-series features plus validation evidence. The fitted model is
+plain JSON, so it can be trained once, stored and re-used in Node, the browser
+and the CLI without any ML runtime.
+
+### Features and targets
+
+`extractRouterFeatures(input)` returns a `routerFeatureCount(K)`-length vector
+(`48 + 3K` for `K` candidate models) that never touches the forecast target:
+
+- 18 series statistics: mean, standard deviation, coefficient of variation,
+  min, max, range, IQR, skewness, excess kurtosis, lag-1/5/10
+  autocorrelation, normalized OLS slope, differenced std, mean absolute
+  difference, sign-change rate, turning-point rate and `log1p` history length;
+- 8 regime-shift statistics over the two history halves: mean shift, std
+  ratio, slope shift, lag-1 autocorrelation difference, maximum jump between
+  segment means, two-sample Kolmogorov–Smirnov statistic, drawdown ratio and
+  energy (mean squared first difference) ratio;
+- 5 context features: horizon, history length, horizon/history ratio,
+  `log1p` frequency seconds and number of available forecasts;
+- 3 profile features: missing fraction, recent-32 shift in std units and
+  seasonal autocorrelation at the frequency's seasonal period;
+- 6 forecast-agreement features over the candidate point forecasts normalized
+  by the history mean/std (resampled divergence, full divergence, ensemble-mean
+  spread, per-model level spread, endpoint spread and mean within-forecast
+  spread; zero when fewer than two forecasts are finite);
+- `5 + 3K` group-evidence features: best/max/std/count/second-best gap of the
+  validation metric and, per model, relative gap to the best, rank and winner
+  indicator.
+
+`fitLearnedRouter(samples, options)` standardizes features and fits each model
+by closed-form Cholesky solve on
+`log((loss + 1e-6) / (median_loss + 1e-6))` targets. Non-finite losses are
+skipped, negative losses are clamped to zero and zero-variance columns are left
+unscaled, so training is deterministic and safe on degenerate splits.
+`options.alpha` is the ridge penalty (default 1); `options.models` fixes the
+model order (default: sorted union of sample loss keys). The fitted
+`LearnedRouterModel` exposes:
+
+- `predict(features)` — predicted relative log loss per model (lower is
+  better);
+- `choose(features)` — lowest-predicted-loss model, ties resolved by model
+  order;
+- `weights(features, { temperature = 0.1, topK = 3 })` — normalized top-K
+  softmax weights `exp(-(value - best) / temperature)`;
+- `toJSON()` / `fromJSON(data)` — strict, validated JSON round-trip
+  (`version: 1`, model names, feature count, alpha, means, scales,
+  coefficients and intercepts).
+
+`buildLearnedRouterSamples(run, series, metric)` turns a labeled orchestration
+run into training samples. Group-level features use leave-one-out aggregates
+over the other windows of the same group, so a window's own score never leaks
+into its features. `buildAdvisorSeriesEvidence(run, series, modelNames,
+groupMetrics, metric)` builds per-series evidence for a new run from a
+caller-supplied group metric table (for example validation metrics from an
+earlier backtest).
+
+### Advisor integration
+
+`LearnedRouterAdvisor` implements the generic `ForecastAdvisor` contract and
+emits one decision per series with `source: 'learned'` and
+`model: 'learned-router-v1'`:
+
+```ts
+import {
+  LearnedRouterAdvisor,
+  LearnedRouterModel,
+  buildLearnedRouterSamples,
+  fitLearnedRouter,
+  orchestrateForecasts,
+} from '@agentix-e/timesfm-core';
+
+// 1. Train on a labeled backtest run (labels are used only here).
+const dataset = buildLearnedRouterSamples(backtestRun, backtestSeries, 'wql');
+const fitted = fitLearnedRouter(dataset.samples, {
+  alpha: 100,
+  models: dataset.modelNames,
+});
+
+// 2. Persist / reload the portable JSON (optional).
+const model = LearnedRouterModel.fromJSON(JSON.parse(JSON.stringify(fitted)));
+
+// 3. Route new unlabeled series with per-series decisions.
+const outcome = await orchestrateForecasts({
+  models,
+  series: newSeries,
+  advisor: new LearnedRouterAdvisor(model, { metric: 'wql', mode: 'select' }),
+  backtest: { folds: 2, horizon: 12 }, // group evidence from causal windows
+});
+```
+
+`LearnedRouterAdvisorOptions` accepts `metric` (`'wql' | 'mase' | 'mae'`,
+default `'wql'`), `mode` (`'select'` default, or `'blend'` for top-K
+ensembles), `temperature` (default 0.1), `topK` (default 3), `fallback`
+(heuristic options) and `allowFallback` (default `true`). Without
+`input.series` it falls back to `heuristicAdvisorPlan` and appends
+`(learned router unavailable: no series features)` to the rationale; with
+`allowFallback: false` it throws `ConfigValidationError`.
+
+`resolveAdvisorDecision(plan, groupId, seriesId?)` resolves decisions in the
+order series → group → global: a decision for `seriesId` wins, otherwise the
+group decision (`seriesId` omitted), otherwise the global decision
+(`groupId: null`). `applyAdvisorPlan` passes each series id, so one plan can
+mix group-level and series-level routing. `orchestrateForecasts({ backtest })`
+combines the backtest's group-level evidence with series features extracted
+from the production run, so a learned router can use the backtest for group
+evidence while still emitting per-series decisions for the requested series.
+
+`scripts/benchmark-advisor.mts --learned-router` evaluates the built-in
+learned router end to end: it trains on validation windows with
+`--learned-alpha auto` (5-fold grouped cross-validation over the
+`[0.1, 1, 10, 100, 1000]` grid by default, or a fixed number) and scores
+holdout windows with `--learned-mode select|blend`, `--learned-temperature`
+and `--learned-top-k`.
+
+## Measured results on GIFT-Eval
 
 `scripts/benchmark-advisor.mts` (with or without `--llm`) evaluates plans on
 the 97-configuration GIFT-Eval sample (all 50 deterministic windows per
@@ -408,6 +536,8 @@ plan after masking windows without finite futures). With five models (TimesFM
 | Heuristic per-config blend (MASE, T=0.2 K=3) |      0.0678 |           0.6821 |      791.33 |        97 |
 | Heuristic per-config selection (WQL)         |      0.0685 |           0.6885 |      767.34 |        97 |
 | Heuristic per-config blend (WQL, T=0.2 K=3)  |  **0.0677** |           0.6829 |      779.46 |        97 |
+| Learned router (WQL, select, alpha=1000)     |      0.0707 |           0.6811 |      851.52 |      2068 |
+| Learned router (MASE, select, alpha=100)     |      0.0736 |           0.6843 |      933.61 |      2068 |
 | Chronos-3 Small alone (best single)          |      0.0683 |       **0.6815** |  **764.63** |         – |
 
 With 25 validation windows per configuration the best fixed model
@@ -438,36 +568,50 @@ backtest, an LLM advisor, or a host-trained router. The benchmark's own
 macro-averaged tables (different aggregation; see
 `docs/benchmark/GIFT-EVAL.md`) are not comparable in absolute value.
 
-### Learned-router pilot (10-window split)
+### Learned router on the 50-window split
 
-On the earlier 97-configuration 10-window validation/holdout split (471
-validation and 468 holdout windows) we also tested whether a learned
-label-free per-window router beats deterministic per-config selection. Features
-combine 155 label-free series/regime/forecast-shape statistics with 20
-validation-evidence features (per-model validation score, rank, gap and winner
-indicators); a gradient boosted regression tree (`XGBRegressor`,
-median-normalized log-loss targets, five seeds) reached holdout normalized
-MASE 0.6478–0.6523 on the WQL objective (0.6510–0.6542 on the MASE objective,
-0.6465–0.6567 across seeds on the MAE objective), versus 0.6562 for the
-heuristic and 0.6560 for Chronos-3 Small. A paired config-cluster bootstrap
-gives a delta of -0.0084 (95% interval [-0.0170, +0.0002], P(better) 0.973)
-for the best seed on the WQL objective, but the interval crosses zero,
-seed-to-seed spread reaches 0.010 on the MAE objective and the result depends on
-a specific gradient-boosting trainer; simpler ridge, k-nearest-neighbour and
-random-forest routers reached 0.651–0.661. The pilot was not recomputed on the
-50-window split because the deterministic plans already fail to beat the best
-fixed model there and the config-level oracle headroom shrinks to 2.7%; the
-library therefore keeps `heuristicAdvisorPlan` as the dependency-free default
-and does **not** ship pre-fitted router weights. Hosts with an existing trainer
-can implement `ForecastAdvisor` (or wrap it with `createForecastAdvisor`) to
-inject the same learned router over their own backtests.
+The built-in ridge router (`--learned-router`, 60 features, 2068 per-series
+decisions) was evaluated on the same 25/25 split, with its ridge penalty
+chosen by 5-fold grouped cross-validation on the validation half. It does not
+beat the best fixed model:
+
+- trained on the WQL objective (`alpha=1000`) it reaches holdout normMASE
+  0.6811 (0.0004 below Small) but WQL 0.0707 and MAE 851.52; selections are
+  Small 1490, Chronos-2 254, TimesFM 2.5 146, Mini 143, Tiny 35;
+- trained on the MASE objective (`alpha=100`) it reaches 0.6843 / 0.0736 /
+  933.61; selections are Small 1015, Chronos-2 514, Mini 310, TimesFM 2.5
+  146, Tiny 83.
+
+Giving the router per-series freedom therefore overfits 25-window validation
+evidence: the series features are weakly predictive and the group-level
+heuristic's implicit "default to Small" prior is stronger than the learned
+correction. Offline experiments with the same features confirm the ceiling:
+on the 155-feature research set, ridge on log relative loss reached 0.6802
+(WQL objective) / 0.6828 (MASE objective), compact 60-feature ridge 0.6812 /
+0.6849 and group-only ridge 0.6835 / 0.6845; gradient-boosted trees
+(`XGBRegressor`, grouped-CV tuned) reached 0.6779 / WQL 0.0668 / MAE 761.81 on
+the WQL objective and 0.6798 / 0.0683 / 764.84 on the MASE objective, with
+paired bootstrap intervals still crossing zero against Small (WQL objective:
+delta -0.0035, 95% interval [-0.0123, +0.0015], P(better) 0.771; MASE
+objective: delta -0.0016, 95% interval [-0.0047, +0.0007], P(better) 0.873).
+Scikit-learn gradient boosting reproduced 0.6799–0.6861 across objectives.
+The earlier 10-window pilot (155 series features + 20 validation features,
+five-seed XGBoost 0.6478–0.6523 vs Small 0.6560) also had a bootstrap interval
+crossing zero (delta -0.0084, 95% interval [-0.0170, +0.0002], P(better)
+0.973). The library therefore ships the trainable, serializable
+`LearnedRouterModel` / `LearnedRouterAdvisor` and the
+`buildLearnedRouterSamples` pipeline, keeps `heuristicAdvisorPlan` as the
+default, and does **not** ship pre-fitted router weights: a host with a
+stronger trainer or more labeled windows can train and inject its own router
+through `ForecastAdvisor`.
 
 ## Relation to public systems
 
 - **TSRouter / TIMEHEDGE** route or hedge among model forecasts online. The
   heuristic and LLM advisor implement offline group routing based on validation
-  evidence; `AdaptiveEnsemble` in `ensemble.ts` remains the online Hedge
-  (multiplicative weights) component.
+  evidence, the built-in ridge `LearnedRouterAdvisor` adds label-free
+  per-series routing, and `AdaptiveEnsemble` in `ensemble.ts` remains the
+  online Hedge (multiplicative weights) component.
 - **TSOrchestra** optimizes non-negative ensemble weights on cross-validation
   with SLSQP. `applyAdvisorPlan` supports explicit per-group ensemble weights
   (validated and normalized) while `combineQuantileForecasts` performs the
@@ -490,8 +634,11 @@ inject the same learned router over their own backtests.
   windows and the requested series). The cost of adaptation is therefore one
   extra pass over the history tail; a saved plan can be reused across new
   series by group id.
-- The advisor selects among the supplied models and metrics; it does not
-  invent new model weights or train parameters.
+- The heuristic and LLM advisors select or blend among the supplied models
+  without training; `LearnedRouterAdvisor` trains ridge coefficients from
+  labeled backtest windows via `fitLearnedRouter` / `buildLearnedRouterSamples`
+  and ships no pre-fitted weights, so a host must provide its own training
+  history (or use the `backtest` option for group evidence).
 - CPU concurrency defaults to 1; raise it only when models have enough memory
   headroom (ONNX Runtime sessions can use gigabytes each).
 - The LLM advisor adds network latency and nondeterminism when enabled;
@@ -506,5 +653,9 @@ sanitization, response parser branch, custom advisor injection, function
 adapter, prompt/parser hooks, rolling-origin splitting, self-backtest evidence,
 ensemble member failure isolation and fallback mode (including a blended
 fallback) with 100% statement,
-branch, function and line coverage for `orchestration.ts`; the
+branch, function and line coverage for `orchestration.ts`;
+`packages/timesfm-core/test/learned-router.test.ts` (39 tests) covers feature
+extraction, ridge fitting, JSON validation, per-series decisions, series/group
+precedence, leave-one-out sample construction and end-to-end orchestration with
+100% statement, branch, function and line coverage for `learned-router.ts`; the
 97-configuration catalogue has 9 additional tests.

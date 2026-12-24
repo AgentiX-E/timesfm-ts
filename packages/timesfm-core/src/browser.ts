@@ -280,10 +280,13 @@ export {
   applyAdvisorPlan,
   buildAdvisorInput,
   buildAdvisorPrompt,
+  buildAdvisorSeriesEvidence,
+  buildLearnedRouterSamples,
   createForecastAdvisor,
   createOpenAiCompatibleAdvisorClient,
   createRollingOriginSeries,
   heuristicAdvisorPlan,
+  LearnedRouterAdvisor,
   LlmForecastAdvisor,
   normalizedMaseForForecasts,
   orchestrateForecasts,
@@ -304,11 +307,14 @@ export type {
   AdvisorMetric,
   AdvisorParseContext,
   AdvisorPlan,
+  AdvisorSeriesEvidence,
   ApplyAdvisorOptions,
   FetchLike,
   ForecastAdvisor,
   FunctionAdvisorOptions,
   HeuristicAdvisorOptions,
+  LearnedRouterAdvisorOptions,
+  LearnedRouterDataset,
   LlmForecastAdvisorOptions,
   MetricSummary,
   ModelRunSummary,
@@ -323,6 +329,18 @@ export type {
   OrchestrationSeries,
   RollingOriginOptions,
 } from './orchestration.js';
+export {
+  extractRouterFeatures,
+  fitLearnedRouter,
+  LearnedRouterModel,
+  routerFeatureCount,
+} from './learned-router.js';
+export type {
+  LearnedRouterModelData,
+  LearnedRouterOptions,
+  LearnedRouterSample,
+  RouterFeatureInput,
+} from './learned-router.js';
 
 export * from './benchmarks/index.js';
 

@@ -45,6 +45,11 @@ import {
   type GiftEvalWindowScores,
 } from './benchmarks/gift-eval.js';
 import { profileSeries, type SeriesProfile } from './forecast-advisor.js';
+import {
+  extractRouterFeatures,
+  type LearnedRouterModel,
+  type LearnedRouterSample,
+} from './learned-router.js';
 
 // ---------------------------------------------------------------------------
 // Parallel multi-model execution
@@ -472,12 +477,24 @@ export interface AdvisorGroupEvidence {
   readonly metrics: Readonly<Record<string, MetricSummary>>;
 }
 
+/** Per-series label-free evidence for series-level routers. */
+export interface AdvisorSeriesEvidence {
+  /** Series identifier matching the series passed to the pipeline. */
+  readonly id: string;
+  /** Group key the series belongs to. */
+  readonly groupId: string;
+  /** Feature vector produced by `extractRouterFeatures`. */
+  readonly features: readonly number[];
+}
+
 /** Complete aggregate evidence handed to the advisor. */
 export interface AdvisorInput {
   readonly metric: AdvisorMetric;
   readonly modelNames: readonly string[];
   readonly overall: Readonly<Record<string, MetricSummary>>;
   readonly groups: readonly AdvisorGroupEvidence[];
+  /** Optional per-series features for routers that decide per window. */
+  readonly series?: readonly AdvisorSeriesEvidence[];
 }
 
 function metricValue(summary: MetricSummary, metric: AdvisorMetric): number {
@@ -519,10 +536,52 @@ function averageProfile(
 }
 
 /**
+ * Build label-free per-series router features against an explicit map of
+ * group metrics.  Passing validation-evidence metrics while computing
+ * features from the production run keeps a learned router label-free on the
+ * target windows.
+ */
+export function buildAdvisorSeriesEvidence(
+  run: OrchestrationRunResult,
+  series: readonly OrchestrationSeries[],
+  modelNames: readonly string[],
+  groupMetricsByGroup: Readonly<Record<string, Readonly<Record<string, MetricSummary>>>>,
+  metric: AdvisorMetric,
+): AdvisorSeriesEvidence[] {
+  if (!Array.isArray(series)) {
+    throw new ConfigValidationError('series must be an array.');
+  }
+  const evidence: AdvisorSeriesEvidence[] = [];
+  for (let index = 0; index < series.length; index++) {
+    const item = series[index]!;
+    const groupId = item.group ?? 'default';
+    const pointForecasts: Record<string, readonly number[] | null> = {};
+    for (const name of modelNames) {
+      pointForecasts[name] = run.forecasts[name]?.[index]?.point ?? null;
+    }
+    evidence.push({
+      id: item.id,
+      groupId,
+      features: extractRouterFeatures({
+        history: item.history,
+        frequency: item.frequency,
+        horizon: item.horizon,
+        modelNames,
+        pointForecasts,
+        groupMetrics: groupMetricsByGroup[groupId] ?? {},
+        metric,
+      }),
+    });
+  }
+  return evidence;
+}
+
+/**
  * Condense a completed orchestration run into advisor evidence: one group
  * entry per `series.group` with the mean profile and per-model metrics, plus
- * overall per-model metrics.  Only aggregate numbers are produced; raw
- * futures are never part of the evidence.
+ * overall per-model metrics and per-series label-free router features.  Only
+ * aggregate numbers and label-free features are produced; raw futures are
+ * never part of the evidence.
  */
 export function buildAdvisorInput(
   run: OrchestrationRunResult,
@@ -580,16 +639,124 @@ export function buildAdvisorInput(
       metrics,
     });
   }
-  return { metric, modelNames: [...run.modelNames], overall, groups };
+  const groupMetricsByGroup: Record<string, Readonly<Record<string, MetricSummary>>> = {};
+  for (const group of groups) groupMetricsByGroup[group.id] = group.metrics;
+  const seriesEvidence = buildAdvisorSeriesEvidence(
+    run,
+    series,
+    run.modelNames,
+    groupMetricsByGroup,
+    metric,
+  );
+  return {
+    metric,
+    modelNames: [...run.modelNames],
+    overall,
+    groups,
+    series: seriesEvidence,
+  };
+}
+
+/** Labelled per-series dataset for fitting a learned router. */
+export interface LearnedRouterDataset {
+  readonly modelNames: readonly string[];
+  readonly metric: AdvisorMetric;
+  readonly samples: readonly LearnedRouterSample[];
+}
+
+/**
+ * Build per-series training samples for a learned router from a completed
+ * run.  Each sample carries the label-free features of one series and its
+ * per-model losses under `metric`.  Group-evidence features use
+ * leave-one-out metrics within each group so a validation window never sees
+ * its own score.
+ */
+export function buildLearnedRouterSamples(
+  run: OrchestrationRunResult,
+  series: readonly OrchestrationSeries[],
+  metric: AdvisorMetric = 'wql',
+): LearnedRouterDataset {
+  if (!Array.isArray(series) || series.length !== run.seriesIds.length) {
+    throw new ConfigValidationError(
+      'series must align with the orchestration run (same length and order).',
+    );
+  }
+  const scoreCache: Array<Record<string, GiftEvalWindowScores | null>> = series.map(
+    (item, index) => {
+      const record: Record<string, GiftEvalWindowScores | null> = {};
+      for (const name of run.modelNames) {
+        const forecast = run.forecasts[name]?.[index];
+        if (!forecast) {
+          record[name] = null;
+          continue;
+        }
+        try {
+          record[name] = scoreSeries(item, forecast);
+        } catch {
+          record[name] = null;
+        }
+      }
+      return record;
+    },
+  );
+  const groupOrder: string[] = [];
+  const indicesByGroup = new Map<string, number[]>();
+  series.forEach((item, index) => {
+    const group = item.group ?? 'default';
+    if (!indicesByGroup.has(group)) {
+      indicesByGroup.set(group, []);
+      groupOrder.push(group);
+    }
+    indicesByGroup.get(group)!.push(index);
+  });
+  const samples: LearnedRouterSample[] = [];
+  for (const group of groupOrder) {
+    const indices = indicesByGroup.get(group)!;
+    for (const index of indices) {
+      const item = series[index]!;
+      const looMetrics: Record<string, MetricSummary> = {};
+      for (const name of run.modelNames) {
+        const others: GiftEvalWindowScores[] = [];
+        for (const other of indices) {
+          if (other === index) continue;
+          const score = scoreCache[other]?.[name];
+          if (score) others.push(score);
+        }
+        if (others.length > 0) looMetrics[name] = summarizeGiftEval(others);
+      }
+      const pointForecasts: Record<string, readonly number[] | null> = {};
+      for (const name of run.modelNames) {
+        pointForecasts[name] = run.forecasts[name]?.[index]?.point ?? null;
+      }
+      const features = extractRouterFeatures({
+        history: item.history,
+        frequency: item.frequency,
+        horizon: item.horizon,
+        modelNames: run.modelNames,
+        pointForecasts,
+        groupMetrics: looMetrics,
+        metric,
+      });
+      const losses: Record<string, number> = {};
+      for (const name of run.modelNames) {
+        const score = scoreCache[index]?.[name];
+        losses[name] = score ? score[metric] : Number.NaN;
+      }
+      samples.push({ features, losses });
+    }
+  }
+  return { modelNames: [...run.modelNames], metric, samples };
 }
 
 // ---------------------------------------------------------------------------
 // Recommendation plan
 // ---------------------------------------------------------------------------
 
-/** One recommendation decision (per group or global when `groupId` is null). */
+/** One recommendation decision (per series, per group or global). */
 export interface AdvisorDecision {
   readonly groupId: string | null;
+  /** When present, the decision overrides group/global decisions for this series. */
+  readonly seriesId?: string;
   readonly mode: 'default' | 'select' | 'ensemble';
   readonly model?: string;
   readonly weights?: Readonly<Record<string, number>>;
@@ -599,13 +766,13 @@ export interface AdvisorDecision {
 
 /** A validated recommendation plan produced by an advisor. */
 export interface AdvisorPlan {
-  /** `custom` is reserved for host-supplied {@link ForecastAdvisor} implementations. */
-  readonly source: 'llm' | 'heuristic' | 'custom';
+  /** `learned` is produced by {@link LearnedRouterAdvisor}; `custom` by host advisors. */
+  readonly source: 'llm' | 'heuristic' | 'learned' | 'custom';
   readonly metric: AdvisorMetric;
   readonly defaultModel: string;
   readonly decisions: readonly AdvisorDecision[];
   readonly rationale: string;
-  /** Model or advisor identifier when `source === 'llm'` or `'custom'`. */
+  /** Model or advisor identifier for `llm`, `learned` or `custom` plans. */
   readonly model?: string;
 }
 
@@ -828,18 +995,30 @@ export function heuristicAdvisorPlan(
 }
 
 /**
- * Resolve the decision that applies to a group: an explicit group decision,
- * otherwise a global decision (`groupId === null`), otherwise `null`.
+ * Resolve the decision that applies to a series: an explicit series decision,
+ * otherwise an explicit group decision, otherwise a global decision
+ * (`groupId === null`), otherwise `null`.
  */
 export function resolveAdvisorDecision(
   plan: AdvisorPlan,
   groupId: string | null,
+  seriesId?: string,
 ): AdvisorDecision | null {
+  if (seriesId !== undefined) {
+    const seriesSpecific = plan.decisions.find((decision) => decision.seriesId === seriesId);
+    if (seriesSpecific) return seriesSpecific;
+  }
   if (groupId !== null) {
-    const specific = plan.decisions.find((decision) => decision.groupId === groupId);
+    const specific = plan.decisions.find(
+      (decision) => decision.groupId === groupId && decision.seriesId === undefined,
+    );
     if (specific) return specific;
   }
-  return plan.decisions.find((decision) => decision.groupId === null) ?? null;
+  return (
+    plan.decisions.find(
+      (decision) => decision.groupId === null && decision.seriesId === undefined,
+    ) ?? null
+  );
 }
 
 /** Error raised while applying a plan to one series. */
@@ -909,7 +1088,7 @@ export function applyAdvisorPlan(options: ApplyAdvisorOptions): AdvisorApplicati
   for (let index = 0; index < series.length; index++) {
     const item = series[index]!;
     const groupId = item.group ?? 'default';
-    const decision = resolveAdvisorDecision(plan, groupId);
+    const decision = resolveAdvisorDecision(plan, groupId, item.id);
     const mode = decision?.mode ?? 'default';
     const decisionGroupId = decision?.groupId ?? null;
     const confidence = decision?.confidence ?? 1;
@@ -1461,6 +1640,155 @@ export class LlmForecastAdvisor implements ForecastAdvisor {
 }
 
 // ---------------------------------------------------------------------------
+// Learned router advisor
+// ---------------------------------------------------------------------------
+
+/** Options for {@link LearnedRouterAdvisor}. */
+export interface LearnedRouterAdvisorOptions {
+  /** Metric used when neither the call nor the input specifies one. */
+  readonly metric?: AdvisorMetric;
+  /** `select` (default) chooses one model per series; `blend` mixes top-K models. */
+  readonly mode?: 'select' | 'blend';
+  /** Softmax temperature in log-relative-loss units (default 0.1). */
+  readonly temperature?: number;
+  /** Maximum models mixed by `blend` (default 3). */
+  readonly topK?: number;
+  /** Heuristic options used when no series evidence is available. */
+  readonly fallback?: HeuristicAdvisorOptions;
+  /** Fall back to the heuristic when series evidence is absent (default true). */
+  readonly allowFallback?: boolean;
+}
+
+/**
+ * Learned per-series router advisor.  A fitted {@link LearnedRouterModel}
+ * predicts relative losses from label-free features and either selects the
+ * best model or blends the top-K models per series.  The advisor implements
+ * the generic {@link ForecastAdvisor} contract; when the evidence contains no
+ * series features it can fall back to {@link heuristicAdvisorPlan}.
+ */
+export class LearnedRouterAdvisor implements ForecastAdvisor {
+  private readonly model: LearnedRouterModel;
+  private readonly options: LearnedRouterAdvisorOptions;
+  private readonly mode: 'select' | 'blend';
+  private readonly temperature: number;
+  private readonly topK: number;
+
+  constructor(model: LearnedRouterModel, options: LearnedRouterAdvisorOptions = {}) {
+    if (
+      !model ||
+      typeof model.predict !== 'function' ||
+      typeof model.choose !== 'function' ||
+      typeof model.weights !== 'function'
+    ) {
+      throw new ConfigValidationError('LearnedRouterAdvisor requires a fitted LearnedRouterModel.');
+    }
+    const mode = options.mode ?? 'select';
+    if (mode !== 'select' && mode !== 'blend') {
+      throw new ConfigValidationError(
+        `Learned router mode must be "select" or "blend", got ${JSON.stringify(mode)}.`,
+      );
+    }
+    const temperature = options.temperature ?? 0.1;
+    if (!Number.isFinite(temperature) || temperature <= 0) {
+      throw new ConfigValidationError(
+        `Learned router temperature must be a positive finite number, got ${String(temperature)}.`,
+      );
+    }
+    const topK = options.topK ?? 3;
+    if (!Number.isInteger(topK) || topK < 1) {
+      throw new ConfigValidationError(
+        `Learned router topK must be a positive integer, got ${String(topK)}.`,
+      );
+    }
+    this.model = model;
+    this.options = options;
+    this.mode = mode;
+    this.temperature = temperature;
+    this.topK = topK;
+  }
+
+  /** Metric this advisor evaluates recommendations with. */
+  get metric(): AdvisorMetric {
+    return this.options.metric ?? 'wql';
+  }
+
+  /**
+   * Produce a per-series recommendation plan from label-free series features.
+   *
+   * @throws {ConfigValidationError} when no series evidence is present and
+   *         fallback is disabled.
+   */
+  async recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan> {
+    const metric = metricOverride ?? this.options.metric ?? input.metric;
+    const series = input.series;
+    if (!series || series.length === 0) {
+      if (this.options.allowFallback === false) {
+        throw new ConfigValidationError(
+          'Learned router requires series evidence; provide input.series or enable fallback.',
+        );
+      }
+      const plan = heuristicAdvisorPlan(input, metric, this.options.fallback);
+      return {
+        ...plan,
+        rationale: `${plan.rationale} (learned router unavailable: no series features)`,
+      };
+    }
+    const overallBest = finiteBestModel(input.overall, this.model.modelNames, metric);
+    const defaultModel = overallBest?.model ?? this.model.modelNames[0]!;
+    const decisions: AdvisorDecision[] = [];
+    for (const entry of series) {
+      const predicted = this.model.predict(entry.features);
+      const ranked = this.model.modelNames
+        .map((name, order) => ({ name, value: predicted[name]!, order }))
+        .sort((a, b) => a.value - b.value || a.order - b.order);
+      const best = ranked[0]!;
+      const runnerUp = ranked[1]?.value ?? null;
+      const confidence =
+        runnerUp !== null && Math.abs(runnerUp) > 1e-12
+          ? Math.max(0, Math.min(1, (runnerUp - best.value) / Math.max(Math.abs(runnerUp), 1e-12)))
+          : 1;
+      if (this.mode === 'blend') {
+        const weights = this.model.weights(entry.features, {
+          temperature: this.temperature,
+          topK: this.topK,
+        });
+        decisions.push({
+          seriesId: entry.id,
+          groupId: entry.groupId,
+          mode: 'ensemble',
+          weights,
+          confidence,
+          rationale:
+            `learned router blended ${Object.keys(weights).length} models for ${entry.id} ` +
+            `(best predicted ${best.name} ${best.value.toFixed(6)})`,
+        });
+      } else {
+        decisions.push({
+          seriesId: entry.id,
+          groupId: entry.groupId,
+          mode: 'select',
+          model: best.name,
+          confidence,
+          rationale:
+            `learned router selected ${best.name} for ${entry.id} ` +
+            `(predicted log-loss ${best.value.toFixed(6)})`,
+        });
+      }
+    }
+    return {
+      source: 'learned',
+      metric,
+      defaultModel,
+      decisions,
+      rationale:
+        `learned router: ${decisions.length}/${series.length} series routed across ` +
+        `${this.model.modelNames.length} models (${this.model.featureCount} features, alpha=${this.model.alpha})`,
+      model: 'learned-router-v1',
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // End-to-end pipeline
 // ---------------------------------------------------------------------------
 
@@ -1535,7 +1863,21 @@ export async function orchestrateForecasts(
       ...(options.cache !== undefined ? { cache: options.cache } : {}),
     });
     const backtestInput = buildAdvisorInput(backtestRun, windows, metric);
-    input = backtestInput;
+    const groupMetricsByGroup: Record<string, Readonly<Record<string, MetricSummary>>> = {};
+    for (const group of backtestInput.groups) groupMetricsByGroup[group.id] = group.metrics;
+    // Group evidence comes from the backtest, while per-series router
+    // features are computed on the production run so series-scoped decisions
+    // align with the series being recommended.
+    input = {
+      ...backtestInput,
+      series: buildAdvisorSeriesEvidence(
+        run,
+        options.series,
+        run.modelNames,
+        groupMetricsByGroup,
+        metric,
+      ),
+    };
     backtest = {
       windows: windows.length,
       seriesCount: options.series.length,

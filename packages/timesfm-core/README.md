@@ -11,16 +11,16 @@
 
 `@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages:
 
-| Capability                | Import path                              | Key exports                                                                                                          |
-| ------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Core forecasting          | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                              |
-| Determinism & lifecycle   | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`           |
-| XReg covariates           | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                            |
-| Hierarchical              | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                                 |
-| Multivariate              | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                              |
-| Benchmarks                | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics         |
-| Multi-model orchestration | `@agentix-e/timesfm-core`                | `runParallelOrchestration`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `applyAdvisorPlan`, `orchestrateForecasts` |
-| Root re-export            | `@agentix-e/timesfm-core`                | All of the above                                                                                                     |
+| Capability                | Import path                              | Key exports                                                                                                                                  |
+| ------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core forecasting          | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                                                      |
+| Determinism & lifecycle   | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`                                   |
+| XReg covariates           | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                                                    |
+| Hierarchical              | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                                                         |
+| Multivariate              | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                                                      |
+| Benchmarks                | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics                                 |
+| Multi-model orchestration | `@agentix-e/timesfm-core`                | `runParallelOrchestration`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `applyAdvisorPlan`, `orchestrateForecasts` |
+| Root re-export            | `@agentix-e/timesfm-core`                | All of the above                                                                                                                             |
 
 ### Architecture
 
@@ -83,7 +83,8 @@ Key exports:
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
 - Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble`, `FeatureGatedCombiner` — weighted quantile averaging (Vincentization), online Hedge weights and softmax feature gates for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
 - Forecasting advisor: `profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`, `isDailyOrCoarserFrequency` — history profiling and memory-aware planning (context cap, cross-learning, trend differencing, batch size) encoding the measured GIFT-Eval ablations
-- Multi-model orchestration: `runParallelOrchestration`, `buildAdvisorInput`, `createRollingOriginSeries` (causal backtest windows), `heuristicAdvisorPlan` (`policy: 'select' | 'blend'`, `temperature`, `topK`; top-K softmax ensemble reaches 0.6537 holdout normMASE on the 97-config GIFT-Eval split), `ForecastAdvisor`, `createForecastAdvisor`, `LlmForecastAdvisor`, `createOpenAiCompatibleAdvisorClient`, `parseAdvisorPlan`, `applyAdvisorPlan`, `orchestrateForecasts` (`heuristic` options), `normalizedMaseForForecasts`, `LlmAdvisorError` — parallel runs, aggregate evidence, injectable custom/LLM routing or ensembles with fallback, custom prompt/parser hooks and provider-agnostic clients; see [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md)
+- Multi-model orchestration: `runParallelOrchestration`, `buildAdvisorInput`, `buildAdvisorSeriesEvidence`, `createRollingOriginSeries` (causal backtest windows), `heuristicAdvisorPlan` (`policy: 'select' | 'blend'`, `temperature`, `topK`; on the 97-config × 50-window holdout the best fixed Small leads at 0.6815 normMASE / 0.0683 WQL / 764.63 MAE, selection reaches 0.6819 and the blend 0.6821 with WQL 0.0678), `ForecastAdvisor`, `createForecastAdvisor`, `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `createOpenAiCompatibleAdvisorClient`, `parseAdvisorPlan`, `applyAdvisorPlan`, `orchestrateForecasts` (`heuristic` options), `normalizedMaseForForecasts`, `LlmAdvisorError` — parallel runs, aggregate evidence, injectable custom/LLM/learned routing or ensembles with fallback, custom prompt/parser hooks and provider-agnostic clients; see [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md)
+- Learned router: `extractRouterFeatures`, `routerFeatureCount`, `fitLearnedRouter`, `LearnedRouterModel` (`predict`, `choose`, `weights`, `toJSON`/`fromJSON`), `buildLearnedRouterSamples` — dependency-free deterministic ridge routing over 48 + 3K label-free features, per-series `select`/`blend` decisions and portable JSON weights (no pre-fitted weights shipped; 50-window holdout WQL objective 0.6811 normMASE / 0.0707 WQL / 851.52 MAE, MASE objective 0.6843 / 0.0736 / 933.61)
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 
 ## Deterministic Forecasting & Host Integration
@@ -310,6 +311,24 @@ const advisor = new LlmForecastAdvisor(
   { metric: 'wql', allowFallback: true },
 );
 const advised = await orchestrateForecasts({ models, series, advisor });
+
+// Optional learned router: train on a labeled backtest, then route per series
+import {
+  LearnedRouterAdvisor,
+  buildLearnedRouterSamples,
+  fitLearnedRouter,
+} from '@agentix-e/timesfm-core';
+
+const dataset = buildLearnedRouterSamples(backtestRun, backtestSeries, 'wql');
+const router = fitLearnedRouter(dataset.samples, {
+  alpha: 100,
+  models: dataset.modelNames,
+});
+const learned = await orchestrateForecasts({
+  models,
+  series,
+  advisor: new LearnedRouterAdvisor(router, { metric: 'wql', mode: 'select' }),
+});
 ```
 
 `orchestrateForecasts` runs every model over every series with bounded
@@ -318,10 +337,13 @@ aggregate metrics and label-free series profiles (either labeled validation
 windows or causal rolling-origin windows cut from each history with
 `createRollingOriginSeries` / the `backtest` option, which needs no labels),
 obtains a plan from the deterministic heuristic (select or top-K softmax
-blend, configurable via `heuristic`) or the optional LLM advisor, applies it
-(select or weighted ensemble via `combineQuantileForecasts`, skipping failed
-members and renormalizing weights) and scores the recommendation with
-GIFT-Eval metrics and seasonal-naive-normalized geometric MASE. The plan
+blend, configurable via `heuristic`), the optional LLM advisor or the
+trainable ridge `LearnedRouterAdvisor` (label-free per-series features,
+portable JSON model, series decisions take precedence over group decisions),
+applies it (select or weighted ensemble via `combineQuantileForecasts`,
+skipping failed members and renormalizing weights) and scores the
+recommendation with GIFT-Eval metrics and seasonal-naive-normalized geometric
+MASE. The plan
 itself stores only group/model/weight choices and can be saved and applied to
 new unlabeled series by group id. See
 [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md) for semantics, prompt

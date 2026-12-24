@@ -33,8 +33,11 @@ import { parseArgs } from 'node:util';
 import {
   applyAdvisorPlan,
   buildAdvisorInput,
+  buildAdvisorSeriesEvidence,
+  buildLearnedRouterSamples,
   createOpenAiCompatibleAdvisorClient,
   heuristicAdvisorPlan,
+  LearnedRouterAdvisor,
   LlmForecastAdvisor,
   normalizedMaseForForecasts,
   scoreOrchestrationForecasts,
@@ -44,6 +47,10 @@ import {
   type OrchestrationRunResult,
   type OrchestrationSeries,
 } from '../packages/timesfm-core/src/orchestration.ts';
+import {
+  fitLearnedRouter,
+  type LearnedRouterSample,
+} from '../packages/timesfm-core/src/learned-router.ts';
 import type { GiftEvalForecast } from '../packages/timesfm-core/src/benchmarks/gift-eval.ts';
 import { readForecastCache } from './lib/forecast-cache.mts';
 
@@ -62,6 +69,11 @@ const { values } = parseArgs({
     'llm-max-tokens': { type: 'string' },
     'blend-temperature': { type: 'string', default: '0.2' },
     'blend-top-k': { type: 'string', default: '3' },
+    'learned-router': { type: 'boolean', default: false },
+    'learned-alpha': { type: 'string', default: 'auto' },
+    'learned-mode': { type: 'string', default: 'select' },
+    'learned-temperature': { type: 'string', default: '0.1' },
+    'learned-top-k': { type: 'string', default: '3' },
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: false,
@@ -84,6 +96,11 @@ if (values.help) {
       --llm-max-tokens <n>   Optional completion token cap for the LLM request
       --blend-temperature <n> Softmax temperature for the heuristic blend (default: 0.2)
       --blend-top-k <n>      Models mixed by the heuristic blend (default: 3)
+      --learned-router       Evaluate a ridge-regression learned router trained on validation windows
+      --learned-alpha <n>    Ridge penalty, or "auto" for grouped CV on validation configs (default: auto)
+      --learned-mode <name>  select or blend (default: select)
+      --learned-temperature <n> Softmax temperature for learned blend mode (default: 0.1)
+      --learned-top-k <n>    Models mixed by learned blend mode (default: 3)
   -h, --help                 Show help`,
   );
   process.exit(0);
@@ -163,6 +180,50 @@ async function loadWindows(dataPath: string, signatures: readonly string[]): Pro
     }
     return row;
   });
+}
+
+function selectLearnedAlpha(
+  samples: readonly LearnedRouterSample[],
+  groups: readonly string[],
+  modelNames: readonly string[],
+  alphas: readonly number[],
+): number {
+  const uniqueGroups = [...new Set(groups)];
+  const folds = Math.min(5, uniqueGroups.length);
+  if (folds < 2) return alphas[0] ?? 1;
+  const foldOf = new Map(uniqueGroups.map((group, index) => [group, index % folds]));
+  let bestAlpha = alphas[0] ?? 1;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const alpha of alphas) {
+    let ratioSum = 0;
+    let count = 0;
+    for (let fold = 0; fold < folds; fold++) {
+      const train: LearnedRouterSample[] = [];
+      const test: LearnedRouterSample[] = [];
+      for (let index = 0; index < samples.length; index++) {
+        if (foldOf.get(groups[index]!) === fold) test.push(samples[index]!);
+        else train.push(samples[index]!);
+      }
+      if (train.length === 0 || test.length === 0) continue;
+      const model = fitLearnedRouter(train, { alpha, models: modelNames });
+      for (const sample of test) {
+        const predicted = model.predict(sample.features);
+        const finiteModels = modelNames.filter((name) => Number.isFinite(sample.losses[name]));
+        if (finiteModels.length === 0) continue;
+        const chosen = [...finiteModels].sort((a, b) => predicted[a]! - predicted[b]!)[0]!;
+        const chosenLoss = sample.losses[chosen]!;
+        const bestLoss = Math.min(...finiteModels.map((name) => sample.losses[name]!));
+        ratioSum += chosenLoss / Math.max(bestLoss, 1e-8);
+        count += 1;
+      }
+    }
+    const score = count > 0 ? ratioSum / count : Number.POSITIVE_INFINITY;
+    if (score < bestScore) {
+      bestScore = score;
+      bestAlpha = alpha;
+    }
+  }
+  return bestAlpha;
 }
 
 async function main(): Promise<void> {
@@ -312,6 +373,67 @@ async function main(): Promise<void> {
       blendPlan,
     ),
   ];
+
+  if (values['learned-router']) {
+    const dataset = buildLearnedRouterSamples(validation.run, validation.series, metric);
+    const groups = validation.series.map((item) => item.group ?? 'default');
+    let alpha: number;
+    if (values['learned-alpha'] === 'auto') {
+      alpha = selectLearnedAlpha(
+        dataset.samples,
+        groups,
+        dataset.modelNames,
+        [0.1, 1, 10, 100, 1000],
+      );
+    } else {
+      alpha = Number(values['learned-alpha']);
+      if (!Number.isFinite(alpha) || alpha <= 0) {
+        throw new Error(
+          `--learned-alpha must be a positive number, got ${values['learned-alpha']}`,
+        );
+      }
+    }
+    const mode = values['learned-mode'];
+    if (mode !== 'select' && mode !== 'blend') {
+      throw new Error(`--learned-mode must be select or blend, got ${mode}`);
+    }
+    const learnedTemperature = Number(values['learned-temperature']);
+    if (!Number.isFinite(learnedTemperature) || learnedTemperature <= 0) {
+      throw new Error(
+        `--learned-temperature must be a positive number, got ${values['learned-temperature']}`,
+      );
+    }
+    const learnedTopK = Number(values['learned-top-k']);
+    if (!Number.isInteger(learnedTopK) || learnedTopK < 1) {
+      throw new Error(`--learned-top-k must be a positive integer, got ${values['learned-top-k']}`);
+    }
+    const router = fitLearnedRouter(dataset.samples, {
+      alpha,
+      models: dataset.modelNames,
+    });
+    const groupMetricsByGroup: Record<string, Record<string, MetricSummary>> = {};
+    for (const group of evidence.groups) groupMetricsByGroup[group.id] = { ...group.metrics };
+    const holdoutInput = {
+      ...evidence,
+      series: buildAdvisorSeriesEvidence(
+        holdout.run,
+        holdout.series,
+        modelNames,
+        groupMetricsByGroup,
+        metric,
+      ),
+    };
+    const advisor = new LearnedRouterAdvisor(router, {
+      metric,
+      mode,
+      temperature: learnedTemperature,
+      topK: learnedTopK,
+    });
+    const learnedPlan = await advisor.recommend(holdoutInput, metric);
+    plans.push(
+      evaluatePlan('learned-router', `Learned router (${mode}, alpha=${alpha})`, learnedPlan),
+    );
+  }
 
   if (values.llm) {
     const baseUrl =

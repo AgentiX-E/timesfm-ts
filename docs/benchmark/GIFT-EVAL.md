@@ -342,6 +342,8 @@ table above; plan ranking is the valid comparison.
 | Heuristic per-config blend (MASE, T=0.2 K=3) |     0.0678 |         0.6821 |     791.33 |        97 |
 | Heuristic per-config selection (WQL)         |     0.0685 |         0.6885 |     767.34 |        97 |
 | Heuristic per-config blend (WQL, T=0.2 K=3)  | **0.0677** |         0.6829 |     779.46 |        97 |
+| Learned router (WQL, select, alpha=1000)     |     0.0707 |         0.6811 |     851.52 |      2068 |
+| Learned router (MASE, select, alpha=100)     |     0.0736 |         0.6843 |     933.61 |      2068 |
 
 With 25 validation windows per configuration, the best fixed model
 (Chronos-3 Small, selected on validation) remains the best plan on normalized
@@ -363,6 +365,25 @@ relative to the best single model. The deterministic heuristics remain
 available (`policy: 'select'` is the backward-compatible default;
 `policy: 'blend'` is a WQL-leaning trade-off), and the library does not
 overfit defaults to either split.
+
+The built-in ridge learned router (`--learned-router`, 60 label-free features
+per series, 2068 per-series decisions, ridge penalty chosen by 5-fold grouped
+cross-validation on validation windows) does not beat the best fixed model
+either. On the WQL objective (`alpha=1000`) it reaches normMASE 0.6811 (0.0004
+below Small) but WQL 0.0707 and MAE 851.52; on the MASE objective (`alpha=100`)
+it reaches 0.6843 / 0.0736 / 933.61. Per-series freedom overfits 25-window
+validation evidence: the series/regime features are weakly predictive and the
+heuristic's implicit default to Small is a stronger prior. Offline experiments
+with a 155-feature set confirm the ceiling: ridge reached 0.6802 (WQL
+objective) / 0.6828 (MASE objective), compact 60-feature ridge 0.6812 / 0.6849
+and group-only ridge 0.6835 / 0.6845; grouped-CV tuned XGBoost reached 0.6779
+/ WQL 0.0668 / MAE 761.81 (WQL objective) and 0.6798 / 0.0683 / 764.84 (MASE
+objective), with paired bootstrap intervals crossing zero against Small
+(delta -0.0035, 95% interval [-0.0123, +0.0015], P(better) 0.771; delta
+-0.0016, 95% interval [-0.0047, +0.0007], P(better) 0.873). The library ships
+the trainable, serializable router (`LearnedRouterModel`,
+`LearnedRouterAdvisor`, `buildLearnedRouterSamples`) but no pre-fitted weights;
+hosts train on their own backtests and inject it via `ForecastAdvisor`.
 
 On the full 50-window sample an in-sample per-configuration oracle over the
 five checkpoints reaches normalized MASE **0.6598** (macro WQL 0.1967, MAE
@@ -731,7 +752,11 @@ with the five checkpoints available here. On the 97-configuration 50-window
 split the best single model is Chronos-3 Small (0.6815 holdout); deterministic
 per-config selection (0.6819) and the softmax blend (0.6821 MASE evidence /
 0.6829 WQL evidence) do not beat it on normalized MASE, and the blend buys
-only 0.0005–0.0006 WQL at a 15–27 MAE cost. The holdout per-configuration
+only 0.0005–0.0006 WQL at a 15–27 MAE cost. The built-in ridge learned router
+is also behind on WQL/MAE (WQL objective 0.6811 / 0.0707 / 851.52; MASE
+objective 0.6843 / 0.0736 / 933.61), as is the best XGBoost research variant
+(0.6779 / 0.0668 / 761.81, bootstrap interval against Small crossing zero).
+The holdout per-configuration
 oracle is 0.6634 (2.7 % relative) and the per-window oracle 0.6206 (8.9 %
 relative); the config-level bound sits inside FairAMO's `< 6 %` ceiling. On
 the earlier 10-window split with 5 validation windows per configuration the
@@ -741,8 +766,9 @@ needs stronger or more complementary candidates (Chronos-3 Base/Large, Toto-2,
 TiRex-2) and/or light fine-tuning of the experts (TW3Cast-style) or an
 agentic layer with external tools, not a different combiner over the same five
 checkpoints; the library exposes `ForecastAdvisor` /
-`createForecastAdvisor` so hosts with such experts or a learned router can
-plug them in without changing the pipeline.
+`createForecastAdvisor` and the trainable `LearnedRouterAdvisor` so hosts with
+such experts or a learned router can plug them in without changing the
+pipeline.
 
 ### Third-party ONNX checkpoints: licence survey and TiRex-2
 
@@ -1049,12 +1075,16 @@ Notes on interpreting the numbers:
      matches the leaderboard (Small 0.6744, Mini 0.6861, Tiny 0.6951,
      Chronos-2 0.7017, TimesFM 0.7133). The library ships the agentic
      orchestration layer (`runParallelOrchestration`, `heuristicAdvisorPlan`,
-     `LlmForecastAdvisor`, `orchestrateForecasts`, `scripts/benchmark-advisor.mts`);
+     `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `orchestrateForecasts`,
+     `scripts/benchmark-advisor.mts`);
      per-configuration winner diversity gives an in-sample oracle bound of
      0.6598, and on the 25/25 (2077/2068) validation/holdout split the best
      fixed Small model stays best on normalized MASE/MAE (0.6815 / 764.63),
      selection reaches 0.6819, and the softmax blend trades 0.0014 normalized
-     MASE / 27 MAE for a 0.0005 WQL reduction (0.0678); the holdout
+     MASE / 27 MAE for a 0.0005 WQL reduction (0.0678); the built-in ridge
+     learned router reaches 0.6811 / 0.0707 / 851.52 on the WQL objective and
+     0.6843 / 0.0736 / 933.61 on the MASE objective (no pre-fitted weights
+     shipped); the holdout
      per-configuration oracle is 0.6634 and per-window oracle 0.6206. The
      streaming schema 4 NDJSON cache made the 97×50 run resumable after the
      earlier single-document serializer hit V8's string limit.
@@ -1147,16 +1177,23 @@ Notes on interpreting the numbers:
   oracle 0.6206 (the 10-window split's values were 0.6268 / 0.6061). Scoring
   uses the full observed history for MASE scaling and the seasonal-naive
   baseline even though cached forecasts were generated from the context-capped
-  series. A label-free learned-router pilot on the 10-window split (155
-  series/forecast features plus 20 validation-evidence features, five-seed
-  gradient-boosted regression) reached 0.6478–0.6523 holdout normMASE on the
-  WQL objective (seed spread 0.6465–0.6572 across objectives), only 0.004–0.008
-  below the heuristic's 0.6562 with a bootstrap interval that crosses zero, so
-  no pre-fitted router weights are shipped and the pilot was not recomputed on
-  the 50-window split because the full-split deterministic heuristics already
-  show no reliable gain over the best fixed model; the generic
-  `ForecastAdvisor` contract remains the integration point for hosts that
-  train their own router.
+  series. On the 50-window split the built-in ridge learned router (60
+  label-free features, 2068 per-series decisions, grouped-CV alpha) reached
+  0.6811 / WQL 0.0707 / MAE 851.52 on the WQL objective (alpha=1000) and
+  0.6843 / 0.0736 / 933.61 on the MASE objective (alpha=100); offline
+  155-feature ridge reached 0.6802 / 0.6828, and grouped-CV XGBoost reached
+  0.6779 / WQL 0.0668 / MAE 761.81 (WQL objective) and 0.6798 / 0.0683 /
+  764.84 (MASE objective) with bootstrap intervals crossing zero against Small
+  (delta -0.0035 [-0.0123, +0.0015] P 0.771; delta -0.0016 [-0.0047, +0.0007]
+  P 0.873). The earlier 10-window pilot (155 series/forecast features plus 20
+  validation-evidence features, five-seed gradient-boosted regression)
+  reached 0.6478–0.6523 holdout normMASE on the WQL objective (seed spread
+  0.6465–0.6572 across objectives), only 0.004–0.008 below the heuristic's
+  0.6562 with a bootstrap interval that also crosses zero. No pre-fitted
+  router weights are shipped; the library provides the trainable,
+  serializable `LearnedRouterModel` / `LearnedRouterAdvisor` and
+  `buildLearnedRouterSamples`, and the generic `ForecastAdvisor` contract
+  remains the integration point for hosts that train their own router.
   `scripts/benchmark-advisor.mts` reports the orchestration scorer's pooled
   WQL (not macro-over-config WQL), so its absolute WQL values are not
   comparable to the benchmark table; plan rankings and normalized MASE are.
