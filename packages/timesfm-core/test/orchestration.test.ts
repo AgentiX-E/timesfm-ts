@@ -637,6 +637,117 @@ describe('heuristicAdvisorPlan', () => {
   });
 });
 
+describe('heuristicAdvisorPlan blend policy', () => {
+  function blendEvidence(losses: Record<string, number>, modelNames?: string[]): AdvisorInput {
+    const names = modelNames ?? Object.keys(losses);
+    return evidenceFixture({
+      modelNames: names,
+      overall: Object.fromEntries(names.map((name) => [name, metricSummary(losses[name]!)])),
+      groups: [
+        {
+          ...evidenceFixture().groups[0]!,
+          metrics: Object.fromEntries(names.map((name) => [name, metricSummary(losses[name]!)])),
+        },
+      ],
+    });
+  }
+
+  it('mixes the top-K models with scale-free softmax weights', () => {
+    const input = blendEvidence({ m1: 0.2, m2: 0.4, m3: 0.6 });
+    const plan = heuristicAdvisorPlan(input, 'mase', {
+      policy: 'blend',
+      temperature: 0.2,
+      topK: 3,
+    });
+    const decision = plan.decisions[0]!;
+    expect(decision.mode).toBe('ensemble');
+    expect(decision.model).toBeUndefined();
+    const weights = decision.weights!;
+    expect(Object.keys(weights).sort()).toEqual(['m1', 'm2', 'm3']);
+    const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+    expect(total).toBeCloseTo(1, 12);
+    expect(weights.m1).toBeGreaterThan(weights.m2!);
+    expect(weights.m2).toBeGreaterThan(weights.m3!);
+    // exp(0) / (exp(0) + exp(-5) + exp(-10))
+    const denominator = 1 + Math.exp(-5) + Math.exp(-10);
+    expect(weights.m1).toBeCloseTo(1 / denominator, 10);
+    expect(weights.m2).toBeCloseTo(Math.exp(-5) / denominator, 10);
+    expect(decision.confidence).toBeCloseTo(0.5, 10);
+    expect(decision.rationale).toContain('softmax blend of 3 models');
+    expect(plan.rationale).toContain('heuristic blend by mase');
+  });
+
+  it('respects topK and scales the temperature with the best loss', () => {
+    const input = blendEvidence({ m1: 0.2, m2: 0.4, m3: 0.6 });
+    const plan = heuristicAdvisorPlan(input, 'mase', { policy: 'blend', topK: 2 });
+    const weights = plan.decisions[0]!.weights!;
+    expect(Object.keys(weights).sort()).toEqual(['m1', 'm2']);
+    expect(plan.decisions[0]!.rationale).toContain('K=2');
+    // A larger temperature flattens the weights.
+    const warm = heuristicAdvisorPlan(input, 'mase', {
+      policy: 'blend',
+      temperature: 1,
+      topK: 3,
+    });
+    expect(warm.decisions[0]!.weights!.m2!).toBeGreaterThan(weights.m2!);
+  });
+
+  it('falls back to selection for a single model, topK=1 or a zero best loss', () => {
+    const single = heuristicAdvisorPlan(blendEvidence({ m1: 0.3 }), 'mase', { policy: 'blend' });
+    expect(single.decisions[0]!.mode).toBe('select');
+    expect(single.decisions[0]!.model).toBe('m1');
+    const topOne = heuristicAdvisorPlan(blendEvidence({ m1: 0.2, m2: 0.4 }), 'mase', {
+      policy: 'blend',
+      topK: 1,
+    });
+    expect(topOne.decisions[0]!.mode).toBe('select');
+    const zero = heuristicAdvisorPlan(blendEvidence({ m1: 0, m2: 0.2 }), 'mase', {
+      policy: 'blend',
+    });
+    expect(zero.decisions[0]!.mode).toBe('select');
+    expect(zero.decisions[0]!.confidence).toBe(1);
+  });
+
+  it('rankings keep declaration order on ties regardless of metric key order', () => {
+    const input = evidenceFixture({
+      modelNames: ['m2', 'm1', 'm3'],
+      overall: {},
+      groups: [
+        {
+          ...evidenceFixture().groups[0]!,
+          metrics: {
+            m3: metricSummary(0.1),
+            m1: metricSummary(0.1),
+            m2: metricSummary(0.5),
+          },
+        },
+      ],
+    });
+    const plan = heuristicAdvisorPlan(input, 'wql', { policy: 'blend', topK: 3 });
+    // m1 and m3 tie at loss 0.1 and m1 is declared before m3.
+    expect(Object.keys(plan.decisions[0]!.weights!)).toEqual(['m1', 'm3', 'm2']);
+  });
+
+  it('validates policy, temperature and topK options', () => {
+    const input = blendEvidence({ m1: 0.2, m2: 0.4 });
+    expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'hedge' as never })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'blend', temperature: 0 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() =>
+      heuristicAdvisorPlan(input, 'wql', { policy: 'blend', temperature: Number.NaN }),
+    ).toThrow(ConfigValidationError);
+    expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'blend', topK: 0 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'blend', topK: 1.5 })).toThrow(
+      ConfigValidationError,
+    );
+  });
+});
+
 describe('resolveAdvisorDecision', () => {
   const plan: AdvisorPlan = {
     source: 'heuristic',
@@ -1434,6 +1545,26 @@ describe('orchestrateForecasts', () => {
     expect(outcome.recommendedMetrics).not.toBeNull();
     expect(outcome.recommendedMetrics!.windows).toBe(2);
     expect(outcome.recommendedNormalizedMase).toBe(0);
+  });
+
+  it('applies the heuristic blend policy when requested', async () => {
+    const series = [
+      seriesFixture({ id: 'a', group: 'g1' }),
+      seriesFixture({ id: 'b', group: 'g1' }),
+    ];
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series,
+      heuristic: { policy: 'blend', temperature: 0.5, topK: 2 },
+    });
+    expect(outcome.plan.source).toBe('heuristic');
+    expect(outcome.plan.rationale).toContain('heuristic blend');
+    expect(outcome.plan.decisions[0]!.mode).toBe('ensemble');
+    const weights = outcome.plan.decisions[0]!.weights!;
+    expect(weights.m2).toBeGreaterThan(weights.m1!);
+    expect(outcome.application.errors).toEqual([]);
+    expect(outcome.application.choices.every((choice) => choice.mode === 'ensemble')).toBe(true);
+    expect(outcome.application.choices[0]!.weights).toEqual(weights);
   });
 
   it('uses the advisor metric when no pipeline metric is given', async () => {

@@ -454,8 +454,9 @@ winner is spread across models (Small 44/97, TimesFM 2.5 16, Chronos-2 13,
 Mini 13, Tiny 11), giving an in-sample per-configuration oracle bound of
 0.6431. The offline advisor (`benchmark-advisor.mts`, validation/holdout
 split 471/468 windows) is within 0.0002 of Chronos-3 Small's held-out normMASE
-with per-config selection (0.6562 vs 0.6560) and reaches the best holdout MAE
-(159.41).
+with per-config selection (0.6562 vs 0.6560) and reaches a 159.41 holdout MAE;
+its deterministic softmax blend policy (`policy: 'blend'`, evidence metric
+MASE) improves all three metrics to 0.6537 normMASE / 0.0506 WQL / 157.42 MAE.
 
 On the 21-configuration short-term ablation subset (940 windows) Chronos-3
 cross-learning group attention (dynamic-batch `group_ids`, verified against

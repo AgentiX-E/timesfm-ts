@@ -307,6 +307,7 @@ export type {
   FetchLike,
   ForecastAdvisor,
   FunctionAdvisorOptions,
+  HeuristicAdvisorOptions,
   LlmForecastAdvisorOptions,
   MetricSummary,
   ModelRunSummary,

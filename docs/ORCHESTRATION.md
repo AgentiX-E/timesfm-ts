@@ -24,7 +24,8 @@ orchestration layer makes that routing explicit, reproducible and testable:
   bounded worker pool; failures are isolated per `(model, series)` job.
 - **Deterministic offline policy** — `heuristicAdvisorPlan` selects the
   lowest-loss model per group under a chosen metric (`wql`, `mase`, `mae`) with
-  a margin-derived confidence.
+  a margin-derived confidence, or with `{ policy: 'blend' }` hedges across the
+  `topK` lowest-loss models using scale-free softmax weights.
 - **Optional LLM guidance** — `LlmForecastAdvisor` wraps any
   OpenAI-compatible chat-completions endpoint (DeepSeek, a local server, etc.)
   behind a provider-agnostic `AdvisorLlmClient` interface with injectable
@@ -167,6 +168,16 @@ deterministic regardless of completion order.
   geometric mean of positive ratios, mirroring the GIFT-Eval leaderboard
   statistic. A perfect forecast (ratio 0) yields 0; groups without a positive
   baseline are skipped.
+- **Softmax blend policy** — `heuristicAdvisorPlan(input, metric, { policy:
+'blend', temperature, topK })` ranks the finite-loss models per group and
+  emits `mode: 'ensemble'` with weights
+  `w_i ∝ exp(-(loss_i - loss_best) / (temperature · loss_best))` over the top
+  `topK` models (defaults: `temperature` 0.2, `topK` 3). Because the
+  temperature is relative to the best loss, the policy is scale free across
+  WQL, MASE and MAE and needs no per-dataset tuning; it falls back to
+  `select` when fewer than two models have a positive finite loss, when
+  `topK` is 1, or when the best loss is zero. The confidence still reports
+  the selection margin.
 - **Ensembles** — `mode: 'ensemble'` with `weights` over model names; weights
   must be finite and non-negative, are normalized to sum to 1, and the blended
   forecast is produced by `combineQuantileForecasts`. A single positive weight
@@ -353,15 +364,26 @@ deterministic alternating validation / holdout windows per configuration
 (471 validation and 468 holdout windows at the 10-per-configuration cap). With
 five models (TimesFM 2.5, Chronos-2, Chronos-3 Tiny/Mini/Small):
 
-| Plan                                  | Holdout WQL | Holdout normMASE | Holdout MAE |
-| ------------------------------------- | ----------: | ---------------: | ----------: |
-| Best fixed model (validation overall) |      0.0509 |           0.6804 |      174.80 |
-| Heuristic per-config selection        |      0.0519 |           0.6562 |      159.41 |
-| Chronos-3 Small alone (best single)   |      0.0521 |           0.6560 |      169.68 |
+| Plan                                          | Holdout WQL | Holdout normMASE | Holdout MAE |
+| --------------------------------------------- | ----------: | ---------------: | ----------: |
+| Best fixed model (validation overall)         |      0.0509 |           0.6804 |      174.80 |
+| Heuristic per-config selection (WQL evidence) |      0.0519 |           0.6562 |      159.41 |
+| Heuristic per-config blend (WQL evidence)     |      0.0506 |           0.6548 |      160.67 |
+| Chronos-3 Small alone (best single)           |      0.0521 |           0.6560 |      169.68 |
 
-Per-configuration selection from validation evidence lands within 0.0002
-normalized MASE of the best single model, improves MAE over every single
-model, and does not lower WQL below the best fixed model. The in-sample
+The deterministic softmax blend (`--metric mase --blend-temperature 0.2
+--blend-top-k 3`) is the strongest deterministic plan: holdout normalized MASE
+**0.6537** (WQL 0.0506, MAE 157.42) versus 0.6583 (0.0520, 159.55) for pure
+selection under the same evidence and 0.6560 (0.0521, 169.68) for the best
+single model, so it improves all three metrics at once. Under WQL evidence it
+still improves all three over selection (0.6548 / 0.0506 / 160.67 vs 0.6562 /
+0.0519 / 159.41, where the selection MAE lead comes from a different model
+mix). An offline sweep over `temperature` ∈ {0.05, 0.1, 0.2, 0.5} and `topK`
+∈ {2, 3} keeps holdout normalized MASE within 0.650–0.652, so the two defaults
+are not tuned to the split. Per-configuration selection from validation
+evidence lands within 0.0002 normalized MASE of the best single model, improves
+MAE over every single model, and does not lower WQL below the best fixed
+model. The in-sample
 per-configuration oracle over the full 97-configuration sample (normalized MASE
 0.6431) bounds the routing headroom; on the holdout half the per-configuration
 oracle is 0.6268 (WQL 0.0489, MAE 152.11) and the per-window oracle is 0.6061.

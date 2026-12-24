@@ -59,6 +59,8 @@ const { values } = parseArgs({
     'llm-model': { type: 'string' },
     'llm-timeout-ms': { type: 'string', default: '60000' },
     'llm-max-tokens': { type: 'string' },
+    'blend-temperature': { type: 'string', default: '0.2' },
+    'blend-top-k': { type: 'string', default: '3' },
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: false,
@@ -79,6 +81,8 @@ if (values.help) {
       --llm-model <model>    Model identifier
       --llm-timeout-ms <n>   Per-request timeout in ms (default 60000)
       --llm-max-tokens <n>   Optional completion token cap for the LLM request
+      --blend-temperature <n> Softmax temperature for the heuristic blend (default: 0.2)
+      --blend-top-k <n>      Models mixed by the heuristic blend (default: 3)
   -h, --help                 Show help`,
   );
   process.exit(0);
@@ -259,7 +263,22 @@ async function main(): Promise<void> {
     ),
   }));
 
+  const blendTemperature = Number(values['blend-temperature']);
+  if (!Number.isFinite(blendTemperature) || blendTemperature <= 0) {
+    throw new Error(
+      `--blend-temperature must be a positive number, got ${values['blend-temperature']}`,
+    );
+  }
+  const blendTopK = Number(values['blend-top-k']);
+  if (!Number.isInteger(blendTopK) || blendTopK < 1) {
+    throw new Error(`--blend-top-k must be a positive integer, got ${values['blend-top-k']}`);
+  }
   const heuristicPlan = heuristicAdvisorPlan(evidence, metric);
+  const blendPlan = heuristicAdvisorPlan(evidence, metric, {
+    policy: 'blend',
+    temperature: blendTemperature,
+    topK: blendTopK,
+  });
   const fixedPlan: AdvisorPlan = {
     source: 'heuristic',
     metric,
@@ -294,6 +313,11 @@ async function main(): Promise<void> {
   const plans: PlanEvaluation[] = [
     evaluatePlan('best-fixed', 'Best fixed model (validation overall)', fixedPlan),
     evaluatePlan('heuristic', 'Heuristic per-config selection', heuristicPlan),
+    evaluatePlan(
+      'heuristic-blend',
+      `Heuristic per-config softmax blend (T=${blendTemperature}, K=${blendTopK})`,
+      blendPlan,
+    ),
   ];
 
   if (values.llm) {

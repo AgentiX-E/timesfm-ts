@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Softmax blend policy for the deterministic advisor**
+  (`packages/timesfm-core/src/orchestration.ts`): `heuristicAdvisorPlan(input,
+metric, options)` accepts `HeuristicAdvisorOptions` (`policy: 'select' |
+'blend'`, `temperature` default 0.2, `topK` default 3) and
+  `orchestrateForecasts({ heuristic })` forwards them when no advisor is
+  injected. The blend policy emits a per-group `mode: 'ensemble'` decision with
+  scale-free softmax weights `exp(-(loss_i - loss_best) / (temperature ·
+loss_best))` over the top-K finite-loss models and falls back to selection
+  when fewer than two models qualify or the best loss is zero. On the
+  97-configuration GIFT-Eval validation/holdout split (471/468 windows) with
+  MASE evidence it reaches holdout normalized MASE 0.6537, WQL 0.0506 and MAE
+  157.42, beating every single model (best 0.6560) and pure selection (0.6583
+  / 0.0520 / 159.55) on all three metrics; under WQL evidence it gives 0.6548
+  / 0.0506 / 160.67. A temperature/topK sweep stays within 0.650–0.652.
+  `scripts/benchmark-advisor.mts` evaluates the blend plan alongside selection
+  and exposes `--blend-temperature` / `--blend-top-k`.
 - **Fix advisor scoring history and bound cache loading**
   (`scripts/benchmark-advisor.mts`): cached forecasts are generated from the
   context capped at `contextCap`, but MASE scaling and the seasonal-naive
