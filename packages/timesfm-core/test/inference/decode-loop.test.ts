@@ -2,7 +2,7 @@
  * Comprehensive tests for the autoregressive decode loop.
  *
  * Uses DeterministicInferenceEngine to test all decode paths without
- * requiring the 885 MB ONNX model.  Covers:
+ * requiring the 928.5 MB ONNX model.  Covers:
  *   - Phase 1: Prefill (forward → RevIN denorm → trim → QS extract)
  *   - Phase 2: AR decode (seed extraction → sub-patch → forward → loop)
  *   - Edge cases: zero decode steps, single step, long horizons

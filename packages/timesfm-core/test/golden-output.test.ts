@@ -6,7 +6,7 @@
  * forecasts.  Numerical equivalence is verified within tolerance bounds.
  *
  * **Requirements**:
- *   - ONNX model file (885 MB) — set via TIMESFM_TEST_MODEL env var
+ *   - ONNX model file (928.5 MB) — set via TIMESFM_TEST_MODEL env var
  *   - Golden outputs fixture — packages/timesfm-core/test/golden-outputs.json
  *
  * **Generation**:

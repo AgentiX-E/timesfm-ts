@@ -1,7 +1,7 @@
 {
   "name": "@agentix-e/timesfm-web",
   "version": "2.0.1",
-  "description": "TimesFM time-series forecasting for the browser — WebAssembly inference with the complete backend-agnostic API surface",
+  "description": "Browser inference engine for TimesFM 2.5, Chronos-2 and Chronos-3 — WebAssembly, WebGPU and WebGL forecasting with the complete backend-agnostic API surface",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -54,7 +54,11 @@
     "pretrained-model",
     "google-research",
     "nodejs",
-    "npm-package"
+    "npm-package",
+    "chronos-2",
+    "chronos-3",
+    "webgpu",
+    "wasm"
   ],
   "license": "Apache-2.0",
   "repository": {

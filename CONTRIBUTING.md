@@ -8,17 +8,17 @@ cd timesfm-ts
 pnpm install && pnpm build
 ```
 
-**Prerequisites**: Node.js ≥ 22.x, pnpm ≥ 10.x
+**Prerequisites**: Node.js ≥ 22.x, pnpm ≥ 12.x
 
 ## Project Structure
 
 ```
 timesfm-ts/
 ├── packages/
-│   ├── timesfm-core/           # Core engine + XReg, hierarchical, multivariate, benchmark adapters
-│   ├── timesfm-node/           # Node.js ONNX Runtime engine + Chronos-2 backend & downloader
-│   ├── timesfm-web/            # Browser inference engine (WASM/WebGPU/WebGL)
-│   └── timesfm-cli/            # CLI tool
+│   ├── timesfm-core/           # Core engine + Chronos-2/3 forecasters, XReg, hierarchical, multivariate, ensemble, orchestration/advisor, benchmark adapters
+│   ├── timesfm-node/           # Node.js ONNX Runtime engine + Chronos-2/Chronos-3 backends & downloaders
+│   ├── timesfm-web/            # Browser inference engine (WASM/WebGPU/WebGL) + Chronos-2/3 loaders
+│   └── timesfm-cli/            # CLI tool (model setup, forecast, multi-model orchestrate)
 ├── docs/                   # Documentation
 ├── scripts/                # Pipeline/export scripts
 ├── .github/workflows/      # CI/CD automation
@@ -88,7 +88,7 @@ Before submitting a PR, ensure:
 
 ### Setting Up the ONNX Model Locally
 
-For integration tests and benchmarks, you need the ~885 MB TimesFM 2.5 ONNX model:
+For integration tests and benchmarks, you need the 928.5 MB TimesFM 2.5 ONNX model (858.8 MB release zip, FP32 only):
 
 ```bash
 # Option A: One-click pipeline (exports model, runs tests, runs benchmarks)
@@ -103,13 +103,23 @@ node -e "const {downloadModel}=require('@agentix-e/timesfm-core');downloadModel(
 
 The model file is gitignored — it should be at `models/timesfm-2.5.onnx` for local development.
 
-For the optional Chronos-2 integration tests, download and verify the external Chronos-2 ONNX graph (~478 MB):
+For the optional Chronos-2 integration tests, download and verify the external Chronos-2 ONNX graph (478.5 MB, 448.3 MB release zip):
 
 ```bash
 pnpm download:chronos2-model --output models/chronos-2.onnx
 # Then run integration tests with:
 TIMESFM_CHRONOS2_MODEL=models/chronos-2.onnx pnpm test:coverage
 ```
+
+For the optional Chronos-3 integration tests, download a checkpoint (`tiny|mini|small|base|large`, default `small`; `large` is an int8 CPU graph) or export it locally:
+
+```bash
+pnpm download:chronos3-model -- --size small   # -> ~/.cache/timesfm-ts/chronos-3-small.onnx
+python3 scripts/export-chronos3-onnx.py --model amazon/chronos-3-small --output models/chronos-3-small.onnx
+TIMESFM_CHRONOS3_MODEL=models/chronos-3-small.onnx pnpm test:coverage
+```
+
+Toto-2.0 (4M / 22M / 313M, Apache-2.0) is export-only — `pnpm export:toto2 -- --size 313m` and `pnpm benchmark:toto2` produce and score its ONNX graph; no TypeScript runtime loader is shipped.
 
 ### Pre-commit Hook
 

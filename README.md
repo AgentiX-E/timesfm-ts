@@ -1,6 +1,6 @@
 # timesfm-ts
 
-> Node.js/TypeScript reimplementation of Google Research's TimesFM — a decoder-only foundation model for zero-shot time-series forecasting.
+> Multi-model time-series forecasting in TypeScript/Node.js — Google's TimesFM 2.5 (200M) plus native Chronos-2 (120M) and Chronos-3 (25M–1.5B) backends, verified model downloads, ensembling and agentic orchestration.
 
 [![CI](https://github.com/AgentiX-E/timesfm-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/AgentiX-E/timesfm-ts/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/)
@@ -12,9 +12,22 @@
 
 ## Overview
 
-**timesfm-ts** brings Google's TimesFM 2.5 (200M parameters, decoder-only transformer) to the Node.js ecosystem. It provides zero-shot time series forecasting — feed it any univariate time series and get point forecasts with calibrated prediction intervals, no training required.
+**timesfm-ts** is a multi-model time-series forecasting runtime for Node.js and the browser. It brings Google's **TimesFM 2.5** (200M-parameter decoder-only transformer) to TypeScript with a line-for-line ONNX Runtime pipeline, and adds native, optional backends for Amazon's **Chronos-2** (120M, multivariate with known-future covariates) and **Chronos-3** (25M Tiny / 46M Mini / 156M Small / 473M Base / 1.5B Large, univariate with cross-learning and official pipeline enhancements). A **Toto-2.0** (4M / 22M / 313M, Apache-2.0) export and benchmark pipeline ships as an evaluated, export-only path (no runtime loader yet). Every backend produces calibrated quantile forecasts without training; on top, an ensembling and orchestration layer selects, blends or routes across models offline, through a trainable ridge router, an LLM advisor or a tool-using agentic advisor.
 
-The monorepo ships **four packages**. `@agentix-e/timesfm-core` contains the model plus every runtime-agnostic capability: exogenous covariates (XReg), hierarchical reconciliation, a joint multivariate residual dependence layer, and benchmark protocol adapters for fev-bench, GIFT-Eval and ProbTS. `@agentix-e/timesfm-node` and `@agentix-e/timesfm-web` re-export the complete core API and add their respective inference backends — Node.js bundles the native Chronos-2/Chronos-3 ONNX loaders and the verified Chronos-2 model downloader, while the web package runs the same Chronos forecasters over `onnxruntime-web`. `@agentix-e/timesfm-cli` exposes the command-line tool.
+The monorepo ships **four packages**. `@agentix-e/timesfm-core` contains the model-independent forecasters plus every runtime-agnostic capability: exogenous covariates (XReg), hierarchical reconciliation, a joint multivariate residual dependence layer, forecast ensembling, multi-model orchestration and benchmark protocol adapters for fev-bench, GIFT-Eval and ProbTS. `@agentix-e/timesfm-node` and `@agentix-e/timesfm-web` re-export the complete core API and add their respective inference backends — Node.js bundles the native Chronos-2/Chronos-3 ONNX loaders and the verified model downloaders, while the web package runs the same Chronos forecasters over `onnxruntime-web`. `@agentix-e/timesfm-cli` exposes the command-line tool (`setup`, `chronos2 setup`, `chronos3 setup`, `forecast`, `orchestrate`, `info`).
+
+### Model zoo
+
+| Model family               | Checkpoints                                     | Parameters                     | Runtime support                                                          | Release asset (rolling tag)                                                                           |
+| -------------------------- | ----------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| **TimesFM 2.5**            | `google/timesfm-2.5-200m-pytorch`               | 200M                           | Native (Node.js, browser, CLI; FP32 only)                                | `timesfm-latest/timesfm-onnx-2.5.zip` (858.8 MB)                                                      |
+| **Chronos-2**              | `OpenSTEF/chronos-2-onnx` (Amazon weights)      | 120M                           | Native multivariate forecaster (Node.js, browser)                        | `chronos2-latest/chronos-2-onnx.zip` (448.3 MB)                                                       |
+| **Chronos-3**              | `amazon/chronos-3-{tiny,mini,small,base,large}` | 25M / 46M / 156M / 473M / 1.5B | Native univariate forecaster (Node.js, browser); Large as int8 CPU graph | `chronos3-<size>-latest/chronos-3-<size>-onnx.zip` (43.4 MB / 84.4 MB / 309.3 MB / 1.01 GB / 1.26 GB) |
+| **Toto-2.0** (export-only) | `Datadog/Toto-2.0-{4m,22m,313m}`                | 4M / 22M / 313M                | Python export + ONNX CPU benchmark only (no TypeScript loader)           | `toto2-<size>-latest/toto-2.0-<size>-onnx.zip` (22.1 MB / 92.5 MB / 1.21 GB)                          |
+
+Model files are never bundled in npm tarballs. Each archive carries the ONNX
+graph and a descriptor with SHA-256 and byte sizes; the shared download engine
+verifies both before atomically caching the model.
 
 ### Architecture
 
@@ -36,6 +49,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 - **Joint multivariate forecasting** — residual copula/VAR dependence layer over TimesFM marginals (deterministic joint samples, aggregate quantiles, event probabilities) and a native Chronos-2 ONNX backend with joint attention and known-future covariates (with a verified model downloader and CI cache)
 - **Forecast ensembling and advisor** — `combineQuantileForecasts` (weighted quantile averaging / Vincentization), `AdaptiveEnsemble` (online Hedge weights with optional floor) and `FeatureGatedCombiner` (softmax feature gate) for blending probabilistic backends, plus an agentic planning layer (`profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`) encoding the measured GIFT-Eval ablations; equal-weight TimesFM 2.5 + Chronos-2 blending reaches 21-configuration GIFT-Eval subset WQL **0.1822** (vs 0.1913 TimesFM / 0.1799 Chronos-2) and improves normalized MASE 0.6765 → **0.6580**, while Chronos-2 + Chronos-3 Tiny (cross-learning) reaches normMASE **0.6484**; Chronos-3 Small with cross-learning is the strongest CPU checkpoint (normMASE **0.6153**, WQL **0.1725**); no pre-fitted learned combiner is shipped because leave-one-config-out gating degraded WQL
 - **Multi-model orchestration and offline adaptive recommendation** — `runParallelOrchestration`, `buildAdvisorInput`, `createRollingOriginSeries`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `AgenticAdvisor`, `createForecastAdvisor`, `applyAdvisorPlan` and `orchestrateForecasts` run configurable named backends in parallel over the same series with per-job error isolation and caching, derive per-group routing or weighted-ensemble plans (including top-K softmax blends) from aggregate validation evidence or from causal rolling-origin windows cut from each series' own history (`backtest` option; works on unlabeled series), accept any host-supplied `ForecastAdvisor` (or the built-in provider-agnostic OpenAI-compatible LLM advisor with injectable client, prompt builder and parser hooks; DeepSeek / Zhipu / local server; credentials only from `TIMESFM_LLM_*` env vars, strict JSON validation, deterministic heuristic fallback), include a bounded tool-using agentic advisor (`AgentTool` registry, deterministic CPU and LLM policies, reserved `submit_plan`, audit `trace`, validation-run candidate evaluation and paired bootstrap screening), a dependency-free trainable ridge router (`extractRouterFeatures`, `fitLearnedRouter`, `LearnedRouterModel`, `buildLearnedRouterSamples`, `buildAdvisorSeriesEvidence`; label-free 60-feature per-series decisions, portable JSON weights, no pre-fitted weights shipped) and score the recommendation with GIFT-Eval metrics and seasonal-naive-normalized geometric MASE; plans contain only group/model/weight choices and can be applied later to new unlabeled series by group id. See [`docs/ORCHESTRATION.md`](./docs/ORCHESTRATION.md)
+- **Verified multi-model downloads** — TimesFM 2.5 (928.5 MB ONNX; FP32 only), Chronos-2 (478.5 MB ONNX, Hugging Face fallback), Chronos-3 (tiny–large, including an int8 CPU graph for Large) and Toto-2.0 export assets; proxy cascade, transient-only retries, streaming SHA-256 + byte verification and integrity sidecars
 - **Benchmark protocol adapters** — fev-bench, GIFT-Eval and ProbTS loaders, metrics, joint scoring rules and bootstrap suite evaluation
 - **Production-grade** — built on ONNX Runtime's native C++ backend (CPU, CUDA, DirectML)
 - **Deterministic mode** — optional single-thread ONNX execution, output rounding, canonical JSON serialization and FNV-1a fingerprints
@@ -48,13 +62,13 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 | Package                   | npm                                                                                                                              | Description                                                                                                                                                                                                |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@agentix-e/timesfm-core` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-core) | Pure TypeScript core: model, `IInferenceEngine` abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark adapters & protocols |
-| `@agentix-e/timesfm-node` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-node?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-node) | **Node.js** ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader; re-exports the full core API                                                                    |
+| `@agentix-e/timesfm-node` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-node?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-node) | **Node.js** ONNX Runtime engine (`onnxruntime-node`) + Chronos-2/Chronos-3 ONNX backends & verified model downloaders; re-exports the full core API                                                        |
 | `@agentix-e/timesfm-web`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web) | **Browser** engine (`onnxruntime-web`: WASM / WebGPU / WebGL) + Chronos-2/Chronos-3 browser forecasters; re-exports the full core API                                                                      |
-| `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `forecast` / `orchestrate` / `info`, CSV I/O, multi-model routing)                                                                                                             |
+| `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `chronos2 setup` / `chronos3 setup` / `forecast` / `orchestrate` / `info`, CSV I/O, multi-model routing)                                                                       |
 
 Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/browser` (browser-safe entry without Node built-ins), `/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
 
-> **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback; Chronos-3: `chronos3-<size>-latest/chronos-3-<size>-onnx.zip`; Toto-2: `toto2-<size>-latest/toto-2.0-<size>-onnx.zip`) and downloaded on demand through one shared download engine.
+> **Layered strategy**: npm packages contain only code (~150 KB); model weights are hosted as verified GitHub Release assets (TimesFM: `timesfm-latest/timesfm-onnx-2.5.zip`; Chronos-2: `chronos2-latest/chronos-2-onnx.zip`, with a Hugging Face fallback; Chronos-3: `chronos3-<size>-latest/chronos-3-<size>-onnx.zip`; Toto-2.0 export-only assets: `toto2-<size>-latest/toto-2.0-<size>-onnx.zip`) and downloaded on demand through one shared download engine.
 
 ## Quick Start
 
@@ -63,8 +77,12 @@ Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/
 ```bash
 npm install @agentix-e/timesfm-cli
 
-# Auto download model ~885 MB (first time only)
+# Auto download TimesFM 2.5 (858.8 MB zip → 928.5 MB ONNX, first time only)
 npx timesfm setup
+
+# Optional models
+npx timesfm chronos2 setup          # 448.3 MB zip → 478.5 MB ONNX
+npx timesfm chronos3 setup --size small   # or tiny | mini | base | large (int8 CPU graph)
 
 # Forecast
 npx timesfm forecast --horizon 24 data.csv
@@ -218,8 +236,9 @@ const result = await forecaster.forecast({ targets: [salesDE], horizon: 24 });
 await forecaster.dispose();
 ```
 
-Chronos-3 (`amazon/chronos-3-tiny`, 25M, Apache-2.0) is exported locally to a
-fp32 dynamic ONNX graph (univariate path, dynamic batch) with:
+Chronos-3 (`amazon/chronos-3-{tiny,mini,small,base,large}`, 25M / 46M / 156M /
+473M / 1.5B, Apache-2.0) is exported locally to a fp32 dynamic ONNX graph
+(univariate path, dynamic batch) with:
 
 ```bash
 pnpm export:chronos3
@@ -243,9 +262,10 @@ covariates are outside the exported graph's contract. The graph is not bundled
 with npm packages; the same exporter accepts other Apache-2.0 Chronos-3
 checkpoint sizes.
 
-Chronos-3 Large (1.1B) uses a two-step CPU path because its float32 weights
-exceed 8 GB: export with `--dtype float16` (~1.0 GB load, 31 MiB graph +
-2.90 GB fp16 data), then run
+Chronos-3 Large (1.5B) uses a two-step CPU path because a float32 export
+exceeds 8 GB RAM (the checkpoint alone is ~6 GB in fp32 and the export is
+killed); export with `--dtype float16` (~1.0 GB load, 31 MiB graph + 2.90 GB
+fp16 data), then run
 
 ```bash
 python3 scripts/quantize-chronos3-onnx.py \
@@ -279,12 +299,23 @@ Toto-2.0 (`Datadog/Toto-2.0-*`, Apache-2.0) is exported by
 `target_mask`, `series_ids`, `future_placeholder` → `quantiles [9,B,1,H]`,
 patch size 32, levels 0.1–0.9). The exporter verifies PyTorch vs ONNX Runtime
 parity on CPU and casts `GatherND` indices to int64 for the CPU provider.
-`Toto-2 Model Release` publishes `toto2-<size>-<sha>` and
+`Toto-2 Model Release` publishes `toto2-<size>-<commit>` and
 `toto2-<size>-latest` assets for 4m/22m/313m; 1B/2.5B exceed the 2 GiB
-release-asset limit on GitHub-hosted runners. On the 940-window GIFT-Eval
-subset, Toto-2 313m at its native 4096 context scores normMASE 0.6415 / WQL
-0.1803 / MAE 150.96 (vs Chronos-3 Small cross-learning 0.6153 / 0.1725 /
-142.70), so it remains an evaluated export rather than a runtime backend.
+release-asset limit on GitHub-hosted runners.
+
+```bash
+# Export (Python ≥ 3.12, pip install toto-2 torch onnx onnxruntime onnxscript numpy)
+pnpm export:toto2 -- --size 313m --output models/toto-2.0-313m.onnx
+
+# Score the exported graph on the 940-window GIFT-Eval subset (ONNX Runtime CPU + numpy)
+pnpm benchmark:toto2 -- --model models/toto-2.0-313m.onnx \
+  --data ~/.cache/tsfm-bench/gifteval-subset-50.jsonl --context 4096 --batch-size 4
+```
+
+On the 940-window GIFT-Eval subset, Toto-2 313m at its native 4096 context
+scores normMASE 0.6415 / WQL 0.1803 / MAE 150.96 (vs Chronos-3 Small
+cross-learning 0.6153 / 0.1725 / 142.70), so it remains an evaluated export
+rather than a runtime backend (no TypeScript loader is shipped).
 
 The same forecasters run in the browser through `@agentix-e/timesfm-web`,
 which wires the engine-agnostic core implementations to `onnxruntime-web`:
@@ -314,7 +345,7 @@ macro-over-config aggregation, Tiny (25M, cross-learning) reaches WQL
 independent WQL 0.1774 / normMASE 0.6448 / MAE 149.59 (cross-learning 0.1756 /
 0.6398 / 145.13), Small (156M) independent WQL 0.1747 / MASE 3.051 / normMASE
 0.6422 and cross-learning **0.1725** / **2.933** / **0.6153** / 142.70, and
-Base (383M) cross-learning WQL 0.1756 / normMASE 0.6492; Small at native
+Base (473M) cross-learning WQL 0.1756 / normMASE 0.6492; Small at native
 context is 0.6407 independent and 0.6164 with cross-learning (cross-learning
 at 2048 remains best); see
 [`docs/benchmark/GIFT-EVAL.md`](./docs/benchmark/GIFT-EVAL.md).
@@ -478,7 +509,7 @@ independent Small from 0.6422 / 0.1747 / 151.51 to **0.6153** / **0.1725** /
 **142.70**; the best equal-weight subset ensemble is Ch2+Ch3 (0.6484 /
 0.1776), Small cross-learning remains the best CPU point (0.6153 / 0.1725),
 native-context Small reaches 0.6407 independent and 0.6164 cross-learning,
-Base cross-learning reaches 0.6492, and Chronos-3 Large (1.1B) via float16
+Base cross-learning reaches 0.6492, and Chronos-3 Large (1.5B) via float16
 export + int8 quantization reaches 0.6237 / 0.1749 / 145.89 with 8-row
 batches. The third-party survey (TiRex-2 Apache-2.0 ONNX 0.6672 raw / 0.6623
 with its official post-processor) confirms that no portable Apache-2.0
@@ -593,7 +624,7 @@ Short series are **not** rejected by default: the pipeline left-pads them with a
 
 ### Model lifecycle and caching
 
-- **Load once, share**: construct one `TimesFMModel` per process, compile once at startup, and reuse it. A loaded model holds ~1.5 GB of RAM (885 MB ONNX weights plus activations) — never build one per request.
+- **Load once, share**: construct one `TimesFMModel` per process, compile once at startup, and reuse it. A loaded model holds ~1.5 GB of RAM (928.5 MB ONNX weights plus activations) — never build one per request.
 - **Process and thread safety**: ONNX Runtime sessions are process-local. Hosts with multiple replicas or worker processes must create one model per process; there is no cross-process session sharing. Inside one process, concurrent `forecast()` calls are safe, while `compile()` mutates shared configuration and should only run during startup.
 - **`createTimesfmForecaster({ model, seed })`**: thin lifecycle wrapper. `dispose()` is idempotent and releases only wrapper state by default; set `ownsModel: true` to dispose the underlying model as well. Using a disposed forecaster throws `ForecasterDisposedError`.
 - **Fail fast on paths**: `TimesFMModel.fromPretrained` with an empty/missing path raises `ModelNotFoundError`, and `TimesFMNodeEngine.load()` validates the file existence before creating an ONNX session.
@@ -647,6 +678,7 @@ timesfm-ts/
 │   │   │   ├── index.ts            # Public API (re-exports every capability)
 │   │   │   ├── browser.ts          # Browser-safe entry (subpath ./browser)
 │   │   │   ├── model.ts            # TimesFMModel class
+│   │   │   ├── model-descriptor.ts # Descriptor schema, validation, precision default
 │   │   │   ├── config.ts           # Configuration management
 │   │   │   ├── validation.ts       # Request validation (context/horizon gates)
 │   │   │   ├── deterministic.ts    # Rounding, canonical JSON, fingerprints
@@ -655,19 +687,22 @@ timesfm-ts/
 │   │   │   ├── onnx-session.ts     # Engine-agnostic ONNX session abstraction
 │   │   │   ├── chronos2.ts         # Engine-agnostic Chronos-2 forecaster
 │   │   │   ├── chronos3.ts         # Engine-agnostic Chronos-3 forecaster
-│   │   │   ├── forecast-advisor.ts # Agentic plan advisor + feature-gated combiner
-│   │   │   ├── orchestration.ts    # Multi-model parallel run, LLM/heuristic routing, ensembles
+│   │   │   ├── ensemble.ts         # Quantile averaging, Hedge, feature-gated combiner
+│   │   │   ├── forecast-advisor.ts # Series profiling, plan recommendation, feature-gated combiner
+│   │   │   ├── orchestration.ts    # Multi-model parallel run, LLM/heuristic routing, ensembles, learned-router training
+│   │   │   ├── agentic.ts          # Bounded tool-using agentic advisor (deterministic + LLM policies)
 │   │   │   ├── learned-router.ts   # Label-free feature extraction, ridge router, portable JSON
 │   │   │   ├── preprocessor.ts     # Data preprocessing
 │   │   │   ├── postprocessor.ts    # Output postprocessing
 │   │   │   ├── downloader.ts       # Shared download engine (proxy, retries, hashing, zip)
-│   │   │   ├── model-downloader.ts # TimesFM downloader + source selection + cache
+│   │   │   ├── model-downloader.ts # TimesFM 2.5 downloader + source selection + cache
 │   │   │   ├── inference/decode-loop.ts
 │   │   │   ├── utils/              # NaN handling, RevIN, stats, tensor ops
 │   │   │   ├── xreg/               # XReg engine + OneHotEncoder (subpath ./xreg)
 │   │   │   ├── hierarchical/       # Summing matrix, reconciliation, orchestration (subpath ./hierarchical)
 │   │   │   ├── multivariate/       # Copula/VAR dependence layer, joint sampling, scoring (subpath ./multivariate)
-│   │   │   └── benchmarks/         # fev-bench / GIFT-Eval (97-config catalogue) / ProbTS adapters, metrics, runner (subpath ./benchmarks)
+│   │   │   ├── benchmarks/         # fev-bench / GIFT-Eval (97-config catalogue) / ProbTS adapters, metrics, runner (subpath ./benchmarks)
+│   │   │   └── types/              # Ambient type declarations
 │   │   └── test/                   # Unit + integration test suites
 │   ├── timesfm-node/               # Node.js engine + Chronos-2/Chronos-3 backends
 │   │   ├── src/
@@ -675,7 +710,8 @@ timesfm-ts/
 │   │   │   ├── node-engine.ts      # TimesFMNodeEngine (onnxruntime-node)
 │   │   │   ├── chronos2.ts         # Chronos-2 Node loader + re-exports
 │   │   │   ├── chronos3.ts         # Chronos-3 Node loader + re-exports
-│   │   │   ├── chronos2-downloader.ts # Verified downloader + cache helpers
+│   │   │   ├── chronos2-downloader.ts # Verified Chronos-2 downloader + cache helpers
+│   │   │   ├── chronos3-downloader.ts # Verified Chronos-3 downloader (tiny..large) + cache helpers
 │   │   │   └── benchmarks.ts       # ./benchmarks subpath re-export
 │   │   └── test/
 │   ├── timesfm-web/                # Browser engine
@@ -693,9 +729,11 @@ timesfm-ts/
 │       └── test/
 ├── benchmarks/multivariate/        # Evaluation protocols (fev-bench, GIFT-Eval, ProbTS)
 ├── docs/                           # Guides, architecture, ADRs, benchmark reports
-├── scripts/                        # Pipeline, export/quantization, benchmark, download scripts
-├── .github/workflows/              # CI/CD automation
-└── models/                         # Model descriptors + local ONNX models (onnx gitignored)
+├── scripts/                        # Pipeline, export/quantization (TimesFM/Chronos-3/Toto-2),
+│                                   #   benchmark (accuracy/GIFT-Eval/advisor/gate stability/Toto-2),
+│                                   #   download and publish scripts
+├── .github/workflows/              # CI/CD + four model-release workflows
+└── models/                         # Model descriptors (tracked) + local ONNX models (gitignored)
 ```
 
 ## Development
@@ -727,8 +765,16 @@ pnpm run download:chronos2-model -- --source auto
 # Download & verify a published Chronos-3 release package (tiny..large)
 pnpm run download:chronos3-model -- --size small
 
-# Export a Toto-2.0 checkpoint (Python >= 3.12, pip install toto-2)
+# Export a Toto-2.0 checkpoint (Python >= 3.12, pip install toto-2 torch onnx onnxruntime onnxscript numpy)
 pnpm run export:toto2 -- --size 313m --output models/toto-2.0-313m.onnx
+
+# Score the exported Toto-2 graph on the GIFT-Eval subset (ONNX Runtime CPU)
+pnpm run benchmark:toto2 -- --model models/toto-2.0-313m.onnx \
+  --data ~/.cache/tsfm-bench/gifteval-subset-50.jsonl --context 4096
+
+# Advisor ablations and confidence-gate stability study
+pnpm run benchmark:advisor
+pnpm run benchmark:gate-stability
 
 # Export the optional Chronos-3 ONNX graph (Apache-2.0 weights; needs Python deps)
 # Defaults to Tiny; pass --model amazon/chronos-3-mini|small|base|large --output models/chronos-3-<size>.onnx
@@ -750,9 +796,10 @@ pnpm run check:latest
 - **Original Project**: [google-research/timesfm](https://github.com/google-research/timesfm)
 - **ONNX Runtime**: [onnxruntime.ai](https://onnxruntime.ai/)
 - **HuggingFace Models**: [google/timesfm-2.5-200m-pytorch](https://huggingface.co/google/timesfm-2.5-200m-pytorch)
-- **Chronos-2**: [amazon/chronos-2](https://github.com/amazon/chronos-2) / [OpenSTEF/chronos-2-onnx](https://github.com/OpenSTEF/chronos-2-onnx)
-- **Chronos-3**: [amazon/chronos-3](https://huggingface.co/amazon/chronos-3-tiny) (Apache-2.0; local ONNX export via `scripts/export-chronos3-onnx.py`)
-- **Third-party survey**: TiRex-2 (Apache-2.0 ONNX, measured 0.6672 raw / 0.6623 post-processed on the subset) and Toto-2 (Apache-2.0, next export candidate); ChakraTS (non-commercial), PDM-Nano (API only), Acto-Agent-1 (agentic) and TimesFM-3 (restricted) are not usable; details in `docs/benchmark/GIFT-EVAL.md`
+- **Chronos-2**: [amazon/chronos-2](https://huggingface.co/amazon/chronos-2) (120M, Apache-2.0) / [OpenSTEF/chronos-2-onnx](https://huggingface.co/OpenSTEF/chronos-2-onnx) / [amazon-science/chronos-forecasting](https://github.com/amazon-science/chronos-forecasting)
+- **Chronos-3**: [amazon/chronos-3-tiny](https://huggingface.co/amazon/chronos-3-tiny) (family: tiny 25M / mini 46M / small 156M / base 473M / large 1.5B; Apache-2.0; local ONNX export or download via `timesfm chronos3 setup`)
+- **Toto-2.0**: [Datadog/Toto-2.0-313m](https://huggingface.co/Datadog/Toto-2.0-313m) (Apache-2.0; export-only ONNX pipeline, measured 0.6415 normMASE on the 940-window subset)
+- **Third-party survey**: TiRex-2 (Apache-2.0 ONNX, measured 0.6672 raw / 0.6623 post-processed on the subset); ChakraTS (non-commercial), PDM-Nano (API only), Acto-Agent-1 (agentic) and TimesFM-3 (restricted) are not usable; details in `docs/benchmark/GIFT-EVAL.md`
 - **Multivariate evaluation**: [fev-bench](https://github.com/autogluon/fev), [GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval), [ProbTS](https://github.com/microsoft/ProbTS)
 - **Scoring rules**: Gneiting & Raftery (2007, JASA); Scheuerer & Hamill (2015, MWR)
 
@@ -760,11 +807,11 @@ pnpm run check:latest
 
 - **Joint multivariate forecasting is a layer/backend, not part of TimesFM 2.5**: the base model forecasts each series independently. Use `forecastJoint` / `calibrateDependence` from `@agentix-e/timesfm-core` (also re-exported by `timesfm-node` and `timesfm-web`) for a residual dependence layer (no extra model download; couples marginals via copula/VAR) or supply an external Chronos-2 ONNX graph to `Chronos2Forecaster` in `@agentix-e/timesfm-node` for native cross-series attention and known-future covariates.
 - **Chronos-2 model weights are not bundled**: `downloadChronos2Model` / `timesfm chronos2 setup` / `pnpm download:chronos2-model` fetch the external graph from the verified GitHub Release asset (`chronos2-latest/chronos-2-onnx.zip`) or the upstream Hugging Face export (`source: 'huggingface'`) with shared streaming SHA-256 + byte verification and sidecar-backed cache reuse.
-- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exporter also supports `-mini` (46M), `-small` (156M), `-base` (383M, via a low-memory dynamo + external-data path) and `-large` (1.1B, exported in float16 and converted with `scripts/quantize-chronos3-onnx.py` to fp32 or per-channel int8 because float32 exceeds 8 GB and ONNX Runtime CPU has no fp16 MatMul kernel; the Large fp16 graph needs the conversion step). The exported graph covers the univariate path with optional cross-learning groups (`group_ids`), but not text steering, aggregation heads or future covariates.
-- **TimesFM-3 is intentionally unsupported**: its license restricts redistribution and use in this project; no TimesFM-3 export/loader path or weights are shipped.
-- **Model version**: Currently supports TimesFM 2.5 200M. Support for TimesFM 1.0 / 2.0 and other checkpoint variants is not yet available.
-- **No fine-tuning API**: The model runs in zero-shot mode. On-device fine-tuning or adapter-based adaptation is planned but not yet implemented.
-- **Browser memory**: The 885 MB model must fit in browser WASM memory (~4 GB limit). WebGPU improves throughput but requires Chrome 113+ / Edge 113+.
+- **Chronos-3 model weights are not bundled**: `pnpm export:chronos3` exports the Apache-2.0 weights locally to `models/chronos-3-tiny.onnx`; the exporter also supports `-mini` (46M), `-small` (156M), `-base` (473M, via a low-memory dynamo + external-data path) and `-large` (1.5B, exported in float16 and converted with `scripts/quantize-chronos3-onnx.py` to fp32 or per-channel int8 because a float32 export exceeds 8 GB RAM and ONNX Runtime CPU has no fp16 MatMul kernel; the Large fp16 graph needs the conversion step). Published sizes are also downloadable through `timesfm chronos3 setup --size <size>` (default `small`). The exported graph covers the univariate path with optional cross-learning groups (`group_ids`), but not text steering, aggregation heads or future covariates.
+- **Toto-2.0 is export-only**: `pnpm export:toto2` and `pnpm benchmark:toto2` reproduce the ONNX parity checks and GIFT-Eval subset scores, and release assets are published under `toto2-<size>-latest`; no TypeScript runtime loader is shipped because Toto-2 313m trails Chronos-3 Small cross-learning on every accuracy-per-cost metric (see `docs/benchmark/GIFT-EVAL.md`).
+- **Model families**: TimesFM 2.5 200M (FP32), Chronos-2 120M, Chronos-3 25M–1.5B and Toto-2.0 4M–313M (export-only). TimesFM 1.0 / 2.0 checkpoints and TimesFM-3 are not supported; TimesFM-3 is intentionally unsupported because its license restricts redistribution and use in this project.
+- **No fine-tuning API**: All backends run in zero-shot mode. On-device fine-tuning or adapter-based adaptation is planned but not yet implemented.
+- **Browser memory**: The 928.5 MB TimesFM 2.5 ONNX model (and the Chronos-2/Chronos-3 graphs, up to the 1.5B Large int8 graph) must fit in browser WASM memory (~4 GB limit). WebGPU improves throughput but requires Chrome 113+ / Edge 113+.
 
 ## Documentation & Reports
 
@@ -781,23 +828,24 @@ pnpm run check:latest
 
 ## System Requirements
 
-| Component             | Minimum                 | Recommended                        |
-| --------------------- | ----------------------- | ---------------------------------- |
-| **OS**                | Linux / macOS / Windows | Linux (production)                 |
-| **Node.js**           | ≥ 22.x                  | ≥ 22.x                             |
-| **RAM**               | 4 GB                    | 8 GB+                              |
-| **Disk (code)**       | 10 MB                   | —                                  |
-| **Disk (model)**      | 2 GB                    | SSD                                |
-| **GPU** (optional)    | 2 GB VRAM               | 4 GB+ VRAM (CUDA)                  |
-| **Python** (optional) | ≥ 3.10                  | Only needed for HuggingFace export |
+| Component             | Minimum                 | Recommended                                  |
+| --------------------- | ----------------------- | -------------------------------------------- |
+| **OS**                | Linux / macOS / Windows | Linux (production)                           |
+| **Node.js**           | ≥ 22.x                  | ≥ 22.x                                       |
+| **RAM**               | 4 GB                    | 8 GB+                                        |
+| **Disk (code)**       | 10 MB                   | —                                            |
+| **Disk (model)**      | 2 GB                    | SSD                                          |
+| **GPU** (optional)    | 2 GB VRAM               | 4 GB+ VRAM (CUDA)                            |
+| **Python** (optional) | ≥ 3.10                  | Export only; Toto-2.0 requires Python ≥ 3.12 |
 
 ### Pre-install dependencies
 
-| Usage method                          | Requires pre-install                                                  |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| **npm install + auto model download** | Node.js ≥ 22 only                                                     |
-| **Export model from HuggingFace**     | Python ≥ 3.10 + `pip install "timesfm[torch]" onnx onnxruntime torch` |
-| **Build from source**                 | Node.js ≥ 22 + pnpm                                                   |
+| Usage method                           | Requires pre-install                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **npm install + auto model download**  | Node.js ≥ 22 only                                                                                                               |
+| **Export TimesFM / Chronos-3 locally** | Python ≥ 3.10 + `pip install "timesfm[torch]" onnx onnxruntime torch` or `pip install "chronos-forecasting==3.0.0" torch numpy` |
+| **Export Toto-2.0 locally**            | Python ≥ 3.12 + `pip install toto-2 torch onnx onnxruntime onnxscript numpy`                                                    |
+| **Build from source**                  | Node.js ≥ 22 + pnpm ≥ 12                                                                                                        |
 
 > `onnxruntime-node` includes prebuilt C++ native modules, supports Linux x64 / arm64, macOS x64 / arm64 (Apple Silicon), Windows x64. **No additional system packages required**.
 
@@ -805,18 +853,22 @@ pnpm run check:latest
 
 ```bash
 # Download model
-timesfm setup                              # Default: ~/.cache/timesfm-ts/
+timesfm setup                              # TimesFM 2.5 FP32 (858.8 MB zip → 928.5 MB ONNX); cache: ~/.cache/timesfm-ts/
 timesfm setup -o ./models/my-model.onnx    # Custom path
 timesfm setup -f                           # Force re-download
-timesfm setup --precision int8             # Download INT8 quantized model
 timesfm setup --source github              # GitHub Release asset (default)
 timesfm setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
 
-# Optional Chronos-2 backend model (~478 MB, GitHub Release zip or raw ONNX)
+# Optional Chronos-2 backend model (448.3 MB zip → 478.5 MB ONNX)
 timesfm chronos2 setup                     # auto: GitHub Release → Hugging Face fallback
 timesfm chronos2 setup --source huggingface
 timesfm chronos2 setup --source custom --url ./local/chronos-2.onnx
 timesfm chronos2 setup -o ./models/chronos-2.onnx -f
+
+# Optional Chronos-3 backend model (tiny | mini | small | base | large; default small)
+timesfm chronos3 setup --size small        # 309.3 MB release zip
+timesfm chronos3 setup --size large        # 1.26 GB zip → int8 CPU graph
+timesfm chronos3 setup --source custom --url https://mirror.internal/chronos-3-large-onnx.zip
 
 # Model info
 timesfm info                               # Show model metadata + system info
@@ -849,6 +901,8 @@ timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
   --metric wql --output forecasts.json data.csv
 timesfm orchestrate --horizon 24 --models timesfm,chronos2 \
   --advisor learned --router-model router.json --learned-mode blend data.csv
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --advisor agentic --agentic-gate 0.05 --agentic-max-steps 8 data.csv
 
 # Model path resolution priority: ① --model ② $TIMESFM_MODEL_PATH ③ default cache ④ auto download
 ```
@@ -867,13 +921,14 @@ This project is open source under [Apache 2.0](LICENSE).
 
 ### License compatibility
 
-| Component                          | License                      | Description                                                                         |
-| ---------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
-| timesfm-ts code                    | Apache 2.0                   | Fully original                                                                      |
-| TimesFM model weights              | Apache 2.0 (Google)          | HuggingFace hosted                                                                  |
-| Chronos-2 model weights (optional) | Apache 2.0 (Amazon)          | External ONNX export; not bundled with npm packages                                 |
-| Chronos-3 model weights (optional) | Apache 2.0 (Amazon)          | Local ONNX export via `pnpm export:chronos3`; not bundled with npm packages         |
-| GIFT-Eval / fev-bench / ProbTS     | See upstream repos           | External evaluation protocols only; no data bundled                                 |
-| TiRex-2 / Toto-2 (surveyed)        | Apache 2.0 (NX-AI / Datadog) | Not bundled; only surveyed for ONNX portability (see `docs/benchmark/GIFT-EVAL.md`) |
-| ONNX Runtime                       | MIT (Microsoft)              | npm dependency                                                                      |
-| ml-matrix                          | MIT                          | npm dependency                                                                      |
+| Component                            | License              | Description                                                                              |
+| ------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------- |
+| timesfm-ts code                      | Apache 2.0           | Fully original                                                                           |
+| TimesFM model weights                | Apache 2.0 (Google)  | HuggingFace hosted                                                                       |
+| Chronos-2 model weights (optional)   | Apache 2.0 (Amazon)  | External ONNX export (release asset or Hugging Face); not bundled with npm packages      |
+| Chronos-3 model weights (optional)   | Apache 2.0 (Amazon)  | Release assets (`chronos3-<size>-latest`) or local export; not bundled with npm packages |
+| Toto-2.0 model weights (export-only) | Apache 2.0 (Datadog) | Release assets (`toto2-<size>-latest`) or local export; no TypeScript runtime loader     |
+| GIFT-Eval / fev-bench / ProbTS       | See upstream repos   | External evaluation protocols only; no data bundled                                      |
+| TiRex-2 (surveyed)                   | Apache 2.0 (NX-AI)   | Not bundled; only surveyed for ONNX portability (see `docs/benchmark/GIFT-EVAL.md`)      |
+| ONNX Runtime                         | MIT (Microsoft)      | npm dependency                                                                           |
+| ml-matrix                            | MIT                  | npm dependency                                                                           |

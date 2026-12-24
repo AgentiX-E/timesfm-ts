@@ -3,7 +3,7 @@
 This document defines how `timesfm-ts` reproduces the public
 [GIFT-Eval](https://github.com/SalesforceAIResearch/gift-eval) protocol on real
 `Salesforce/GiftEvalParquet` windows and compares the three shipped ONNX
-backends (TimesFM 2.5 200M, Chronos-2 28M and Chronos-3 Tiny 25M / Mini 46M /
+backends (TimesFM 2.5 200M, Chronos-2 120M and Chronos-3 Tiny 25M / Mini 46M /
 Small 156M) under identical conditions. The primary study covers **all 97
 GIFT-Eval configurations** (short, medium and long terms; 4145 windows at 50
 per configuration, 4128–4129 scored with finite futures, context capped at
@@ -110,7 +110,7 @@ python3 scripts/prepare-gift-eval-subset.py \
 #                 (requires `pip install "chronos-forecasting==3.0.0" torch numpy`;
 #                  pass amazon/chronos-3-mini or amazon/chronos-3-small and a
 #                  matching --output/--chronos3-model path for size scaling)
-#    Chronos-3 Large (1.1B, 3.0 GB fp16 weights) needs a two-step CPU path:
+#    Chronos-3 Large (1.5B, 3.02 GB fp16 weights) needs a two-step CPU path:
 #    export in float16, then promote/quantize for onnxruntime-node:
 python3 scripts/export-chronos3-onnx.py --model amazon/chronos-3-large \
   --dtype float16 --output models/chronos-3-large-fp16.onnx --skip-verify
@@ -720,7 +720,7 @@ RSS per single-row pass:
 | Mini       |        |            | on   |     145.13 | 181.12 |     3.048 |     0.1756 |        0.833 |         0.6398 |
 | Small      |   156M |  459.7 MiB | off  |     151.51 | 186.62 |     3.051 | **0.1747** |        0.860 |         0.6422 |
 | Small      |        |            | on   | **142.70** | 176.26 | **2.933** | **0.1725** |        0.834 |     **0.6153** |
-| Base       |   383M | 1463.1 MiB | off  |     163.67 | 201.40 |     3.510 |     0.1763 |        0.855 |         0.6608 |
+| Base       |   473M | 1463.1 MiB | off  |     163.67 | 201.40 |     3.510 |     0.1763 |        0.855 |         0.6608 |
 | Base       |        |            | on   |     164.80 | 203.98 |     3.411 |     0.1756 |        0.823 |         0.6492 |
 
 Independent capacity improves the probabilistic metrics with checkpoint size
@@ -731,7 +731,7 @@ same CPU for 940 windows at the 2048-step cap. Cross-learning preserves the
 ordering—Small (0.6153) < Mini (0.6398) < Base (0.6492) < Tiny (0.6520)—and
 Small with cross-learning is the best single configuration in the study. Base
 at the shared 2048-step cap shows the cost of truncation: long-history trend
-configurations (notably `m4_daily`) lose most of the context the 383M model was
+configurations (notably `m4_daily`) lose most of the context the 473M model was
 trained on, so its MAE/MASE and normalized MASE regress despite a competitive
 WQL; the native-context ablation below isolates this protocol effect.
 
@@ -784,7 +784,7 @@ batches at 2048 and shrinks to 2 rows at 32768 through the
 `CHRONOS3_CROSS_LEARNING_PATCH_BUDGET` row·patch² limit (override with
 `--chronos3-batch-size`).
 
-### Chronos-3 Large (1.1B) on CPU: float16 export and int8 quantization
+### Chronos-3 Large (1.5B) on CPU: float16 export and int8 quantization
 
 Chronos-3 Large (`amazon/chronos-3-large`, Apache-2.0; 36 layers, `d_model`
 1536, 24 heads, 32768-step native context, 3.02 GB of fp16 safetensors) is the
@@ -844,8 +844,8 @@ normMASE **0.6197**, so shrinking the group costs Small 0.0044 normMASE and
 0.0003 WQL. At matched batch size Large int8 is still 0.0040 normMASE above
 Small, so the remaining gap comes from int8 weight error (0.45% relative) and
 from truncating Large's 32768-step native context to the shared 2048 cap (the
-native context cannot be run at 1.1B parameters inside 8 GB). The result
-confirms that the CPU path scales to the 1.1B checkpoint, while Small
+native context cannot be run at 1.5B parameters inside 8 GB). The result
+confirms that the CPU path scales to the 1.5B checkpoint, while Small
 cross-learning remains the best accuracy-per-memory point in this study
 (156M weights, 460 MiB fp32 graph, ~105 s for 940 windows vs 949 s and
 ~3.3 GB RSS for Large int8).
@@ -1186,7 +1186,7 @@ Notes on interpreting the numbers:
 - Paths to close the remaining accuracy gap:
   1. **Done (Mini/Small/Base + trend differencing + cross-learning +
      native-context ablation)**: exported and measured Mini (46M), Small
-     (156M) and Base (383M); implemented official trend differencing and
+     (156M) and Base (473M); implemented official trend differencing and
      cross-learning group attention (dynamic-batch `group_ids` export,
      ONNX↔PyTorch parity on Tiny and Small) and quantified both ablations.
      Small with cross-learning is the best CPU point (normMASE **0.6153**,
@@ -1208,7 +1208,7 @@ Notes on interpreting the numbers:
      0.1725. The library therefore ships generic combiner and advisor tools
      (`profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`,
      `FeatureGatedCombiner`) without pre-fitted weights.
-  4. **Done (Large on CPU)**: Chronos-3 Large (1.1B) exported in float16 and
+  4. **Done (Large on CPU)**: Chronos-3 Large (1.5B) exported in float16 and
      converted by `scripts/quantize-chronos3-onnx.py` to an int8 CPU graph;
      cross-learning with 8-row batches reaches normMASE 0.6237 / WQL 0.1749 /
      MAE 145.89 (949 s, ~3.3 GB RSS). Small with matched 8-row batches reaches

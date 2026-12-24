@@ -4,17 +4,21 @@
  * TimesFM CLI — command-line time-series forecasting.
  *
  * Usage:
- *   # First time: download model
+ *   # First time: download model (TimesFM 2.5 FP32: 858.8 MB zip → 928.5 MB ONNX)
  *   timesfm setup
  *
  *   # Choose a download source (config or CLI)
  *   TIMESFM_DOWNLOAD_SOURCE=github timesfm setup
  *   timesfm setup --source custom --url https://mirror.internal/timesfm-onnx-2.5.zip
  *
- *   # Optional native Chronos-2 backend model (~478 MB)
+ *   # Optional native Chronos-2 backend model (448.3 MB zip → 478.5 MB ONNX)
  *   timesfm chronos2 setup
  *   timesfm chronos2 setup --source huggingface
  *   timesfm chronos2 setup --source custom --url ./local/chronos-2.onnx
+ *
+ *   # Optional Chronos-3 univariate backend (tiny|mini|small|base|large; default small)
+ *   timesfm chronos3 setup --size small
+ *   timesfm chronos3 setup --size large --source github   # int8 CPU graph
  *
  *   # With proxy (corporate network)
  *   timesfm setup --proxy-url http://proxy.company.com:8080
@@ -114,7 +118,7 @@ let _lastSetupPath: string | null = null;
 
 program
   .command('setup')
-  .description('Download the TimesFM 2.5 200M ONNX model (~885 MB)')
+  .description('Download the TimesFM 2.5 200M ONNX model (FP32: 928.5 MB ONNX, 858.8 MB zip)')
   .option('-f, --force', 'Force re-download even if already cached')
   .option(
     '-o, --output <path>',
@@ -123,7 +127,6 @@ program
   .option('--proxy-url <url>', 'Proxy URL for downloading through corporate firewall')
   .option('--proxy-username <user>', 'Proxy authentication username')
   .option('--proxy-password <pass>', 'Proxy authentication password (prefer env variable)')
-  .option('--precision <fp32|int8>', 'Model precision variant (default: fp32)')
   .option(
     '--source <github|custom>',
     'Download source (env: TIMESFM_DOWNLOAD_SOURCE; default: github)',
@@ -146,25 +149,15 @@ program
         ? { url: proxyUrl, username: proxyUsername, password: proxyPassword }
         : undefined;
 
-      const prec = (options.precision as string) || process.env.TIMESFM_PRECISION || 'fp32';
-      if (prec !== 'fp32' && prec !== 'int8') {
-        console.error(`Error: Unknown precision "${prec}". Supported: fp32, int8`);
-        process.exit(1);
-      }
-
       const dest = await core.downloadModel({
         force: options.force === true,
         dest: options.output as string | undefined,
         url: options.url as string | undefined,
         source: options.source as TimesFMDownloadSource | undefined,
         proxy: proxyConfig,
-        precision: prec,
       });
       _lastSetupPath = dest;
       console.log(`\nModel ready: ${dest}`);
-      if (prec !== 'fp32') {
-        console.log(`Precision:   ${prec}`);
-      }
       console.log(`   Run: timesfm forecast --horizon 24 your-data.csv`);
     } catch (err) {
       console.error('Error:', err instanceof Error ? err.message : String(err));
@@ -180,7 +173,7 @@ const chronos2 = program
 
 chronos2
   .command('setup')
-  .description('Download the Chronos-2 ONNX model (~478 MB)')
+  .description('Download the Chronos-2 ONNX model (478.5 MB ONNX, 448.3 MB zip)')
   .option('-f, --force', 'Force re-download even if already cached')
   .option('-o, --output <path>', 'Custom output path (default: ~/.cache/timesfm-ts/chronos-2.onnx)')
   .option(

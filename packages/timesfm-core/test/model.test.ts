@@ -2,7 +2,7 @@
  * End-to-end model tests using the real TimesFM 2.5 200M ONNX model.
  *
  * Shares a single model instance across all tests to avoid
- * reloading the 885 MB model repeatedly.
+ * reloading the 928.5 MB model repeatedly.
  *
  * Tests cover:
  *   1. Basic functionality (load, compile, forecast, dispose)

@@ -1,7 +1,7 @@
 /**
  * Web engine integration tests — real TimesFM ONNX model via onnxruntime-web WASM.
  *
- * These tests use the actual 885 MB TimesFM 2.5 ONNX model with the
+ * These tests use the actual 928.5 MB TimesFM 2.5 ONNX model with the
  * onnxruntime-web WASM backend running in Node.js.
  *
  * Requires: TIMESFM_WEB_TEST_MODEL environment variable pointing to the ONNX file.

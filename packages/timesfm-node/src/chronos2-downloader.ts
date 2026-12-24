@@ -2,7 +2,7 @@
  * Downloader and cache manager for the Chronos-2 ONNX model
  * (OpenSTEF/chronos-2-onnx dynamic fp32 export, Apache-2.0 weights).
  *
- * The package is code-only; this helper fetches the 478 MB model once,
+ * The package is code-only; this helper fetches the 478.5 MB model once,
  * verifies its SHA-256 checksum, and stores it in a user cache directory
  * (`$XDG_CACHE_HOME/timesfm-ts/chronos-2.onnx`, falling back to
  * `~/.cache/timesfm-ts/chronos-2.onnx`).  Repeated calls reuse the cached

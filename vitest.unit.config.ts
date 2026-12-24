@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { resolve } from 'path';
 
 /**
- * Unit test configuration — runs tests that do NOT require the 885 MB ONNX model.
+ * Unit test configuration — runs tests that do NOT require the 928.5 MB ONNX model.
  *
  * These tests are fast, lightweight, and suitable for CI pre-merge checks.
  * They cover all pure-logic modules: NaN handling, tensor ops, config validation,
@@ -14,7 +14,7 @@ import { resolve } from 'path';
  * **Local/CI Parity**: This config mirrors the CI unit-test job exactly.
  * Run `pnpm test:unit:coverage` locally to get the same results as CI.
  *
- * ─── Model-dependent tests (require 885 MB ONNX model) ───────────────────
+ * ─── Model-dependent tests (require 928.5 MB ONNX model) ───────────────────
  * Excluded from unit test tier but covered by integration tests with
  * the real TimesFM model via `vitest.config.ts` (run: `pnpm test:coverage`).
  * Both configs target ≥95% on all four coverage metrics.
@@ -46,7 +46,7 @@ export default defineConfig({
     environment: 'node',
     include: ['packages/*/test/**/*.test.ts'],
     exclude: [
-      // These tests require the 885 MB ONNX model — covered by integration tier (vitest.config.ts)
+      // These tests require the 928.5 MB ONNX model — covered by integration tier (vitest.config.ts)
       '**/model.test.ts',
       '**/engine.test.ts',
       '**/web-integration.test.ts',
@@ -63,7 +63,7 @@ export default defineConfig({
     // ─── Unit-tier coverage ──────────────────────────────────────────────
     //
     // Same thresholds as integration tier (≥95% across all metrics).
-    // The unit tier runs without the 885 MB ONNX model, so only modules that
+    // The unit tier runs without the 928.5 MB ONNX model, so only modules that
     // inherently require the real model or every real model-backed module are
     // excluded here; they are measured and gated by the integration tier:
     //   • model.ts / node-engine.ts / xreg-engine.ts / hierarchical.ts

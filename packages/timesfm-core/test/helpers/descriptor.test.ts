@@ -442,12 +442,16 @@ describe('resolveModelConfig', () => {
     expect(windowsResult.config).toBe(TIMESFM_25_CONFIG);
   });
 
-  it('strips long runs of trailing slashes from the model path in linear time', async () => {
-    const modelPath = `${path.join(os.tmpdir(), 'missing-model.onnx')}${'/'.repeat(100_000)}`;
-    const result = await resolveModelConfig(modelPath);
-    expect(result.descriptor).toBeNull();
-    expect(result.config).toBe(TIMESFM_25_CONFIG);
-  });
+  it(
+    'strips long runs of trailing slashes from the model path in linear time',
+    withTempDir(async (dir) => {
+      // Isolated directory — os.tmpdir() itself may legitimately contain a descriptor.
+      const modelPath = `${path.join(dir, 'missing-model.onnx')}${'/'.repeat(100_000)}`;
+      const result = await resolveModelConfig(modelPath);
+      expect(result.descriptor).toBeNull();
+      expect(result.config).toBe(TIMESFM_25_CONFIG);
+    }),
+  );
 });
 
 describe('dynamic sequence descriptor support', () => {

@@ -10,7 +10,7 @@
  * session.run() calls are safe and produce identical results regardless
  * of concurrency level.
  *
- * This test REQUIRES the 885 MB TimesFM ONNX model (set TIMESFM_TEST_MODEL
+ * This test REQUIRES the 928.5 MB TimesFM ONNX model (set TIMESFM_TEST_MODEL
  * or TIMESFM_MODEL_PATH).  It runs in the integration test suite only.
  */
 

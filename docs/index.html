@@ -7,15 +7,16 @@
 
     <!-- ── Primary SEO ── -->
     <title>
-      timesfm-ts — TypeScript/Node.js Time Series Forecasting with TimesFM 2.5 + ONNX Runtime
+      timesfm-ts — Multi-Model Time Series Forecasting in TypeScript/Node.js: TimesFM 2.5,
+      Chronos-2, Chronos-3 + ONNX Runtime
     </title>
     <meta
       name="description"
-      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only foundation model) for zero-shot time-series forecasting. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-web, @agentix-e/timesfm-cli — covering XReg covariates, hierarchical reconciliation, joint multivariate forecasting (residual copula/VAR layer + Chronos-2 and Chronos-3 ONNX backends) and fev-bench/GIFT-Eval/ProbTS benchmark protocols."
+      content="Production-grade multi-model TypeScript/Node.js time-series forecasting runtime: a ground-up reimplementation of Google Research's TimesFM 2.5 (200M) with native verified ONNX backends for Amazon's Chronos-2 (120M) and Chronos-3 (25M–1.5B), plus an evaluated export-only Toto-2.0 (4M–313M) pipeline. Built on ONNX Runtime with CPU, CUDA, DirectML, WASM, and WebGPU backends. npm packages: @agentix-e/timesfm-core, @agentix-e/timesfm-node, @agentix-e/timesfm-web, @agentix-e/timesfm-cli — covering XReg covariates, hierarchical reconciliation, joint multivariate forecasting, quantile ensembling, multi-model orchestration with heuristic/learned-router/LLM/agentic advisors, and fev-bench/GIFT-Eval/ProbTS benchmark protocols."
     />
     <meta
       name="keywords"
-      content="timesfm, time series forecasting, zero-shot forecasting, foundation model, transformer, ONNX Runtime, TypeScript, Node.js, npm, machine learning, deep learning, pretrained model, Google Research, decoder-only, WASM, WebGPU, CUDA, DirectML"
+      content="timesfm, timesfm 2.5, chronos-2, chronos-3, toto-2, time series forecasting, zero-shot forecasting, foundation model, transformer, ONNX Runtime, TypeScript, Node.js, npm, machine learning, deep learning, pretrained model, Google Research, Amazon Chronos, decoder-only, WASM, WebGPU, CUDA, DirectML, ensembling, orchestration, agentic advisor"
     />
     <meta name="author" content="AgentiX-E" />
     <meta
@@ -29,11 +30,11 @@
     <meta property="og:url" content="https://agentix-e.github.io/timesfm-ts/" />
     <meta
       property="og:title"
-      content="timesfm-ts — TypeScript TimesFM 2.5 for Zero-Shot Time Series Forecasting"
+      content="timesfm-ts — Multi-Model Time Series Forecasting: TimesFM 2.5, Chronos-2, Chronos-3"
     />
     <meta
       property="og:description"
-      content="Production-grade Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5. Zero-shot forecasting, ONNX Runtime, 4 npm packages, ≥95% gated test coverage."
+      content="Production-grade multi-model Node.js/TypeScript forecasting runtime: TimesFM 2.5, Chronos-2 and Chronos-3 ONNX backends, ensembling and agentic orchestration. ONNX Runtime, 4 npm packages, ≥95% gated test coverage."
     />
     <meta property="og:site_name" content="timesfm-ts" />
     <meta property="og:locale" content="en_US" />
@@ -42,11 +43,11 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content="timesfm-ts — TypeScript TimesFM 2.5 for Zero-Shot Forecasting"
+      content="timesfm-ts — TimesFM 2.5, Chronos-2 and Chronos-3 in TypeScript"
     />
     <meta
       name="twitter:description"
-      content="Production-grade TypeScript/Node.js reimplementation of Google Research's TimesFM. ONNX Runtime, 4 npm packages, ≥95% gated coverage."
+      content="Production-grade multi-model TypeScript/Node.js forecasting runtime: TimesFM 2.5, Chronos-2, Chronos-3. ONNX Runtime, 4 npm packages, ≥95% gated coverage."
     />
 
     <!-- ── Schema.org structured data (Google rich results) ── -->
@@ -55,7 +56,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         "name": "timesfm-ts",
-        "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM 2.5 — a decoder-only foundation model for zero-shot time-series forecasting.",
+        "description": "Multi-model Node.js/TypeScript time-series forecasting runtime: a reimplementation of Google Research's TimesFM 2.5 plus native ONNX backends for Amazon Chronos-2 and Chronos-3, with ensembling, orchestration and interval calibration.",
         "url": "https://github.com/AgentiX-E/timesfm-ts",
         "codeRepository": "https://github.com/AgentiX-E/timesfm-ts",
         "programmingLanguage": "TypeScript",
@@ -69,8 +70,8 @@
         "applicationCategory": "Machine Learning",
         "operatingSystem": "Linux, macOS, Windows",
         "version": "2.0.1",
-        "keywords": "timesfm, time-series, forecasting, foundation-model, transformer, onnx, zero-shot, typescript, machine-learning, deep-learning",
-        "dateModified": "2026-12-23",
+        "keywords": "timesfm, chronos-2, chronos-3, toto-2, time-series, forecasting, foundation-model, transformer, onnx, zero-shot, typescript, machine-learning, deep-learning, ensembling, orchestration",
+        "dateModified": "2026-12-24",
         "softwareVersion": "2.0.1"
       }
     </script>
@@ -173,9 +174,11 @@
   <body>
     <h1>🚀 timesfm-ts</h1>
     <p class="meta">
-      Production-grade <strong>TypeScript/Node.js</strong> reimplementation of
-      <strong>Google Research's TimesFM 2.5</strong> — a 200M-parameter decoder-only foundation
-      model for zero-shot time series forecasting.
+      Production-grade <strong>TypeScript/Node.js</strong> multi-model time-series forecasting
+      runtime: a ground-up reimplementation of <strong>Google Research's TimesFM 2.5</strong> (200M)
+      plus native verified ONNX backends for <strong>Amazon's Chronos-2</strong> (120M) and
+      <strong>Chronos-3</strong> (25M–1.5B), quantile ensembling and multi-model orchestration —
+      with an evaluated export-only <strong>Toto-2.0</strong> pipeline.
     </p>
 
     <div class="badges">
@@ -201,9 +204,11 @@
     <p class="section-desc">
       <strong>Quick install:</strong>
       <code>npm install @agentix-e/timesfm-cli && npx timesfm setup</code>
-      &nbsp;·&nbsp;
-      <code>npx timesfm chronos2 setup</code> (GitHub Release zip with Hugging Face fallback)
-      &nbsp;·&nbsp; <code>pnpm export:chronos3</code> (Apache-2.0 Chronos-3 ONNX export)
+      (TimesFM 2.5: 858.8 MB zip → 928.5 MB ONNX) &nbsp;·&nbsp;
+      <code>npx timesfm chronos2 setup</code> (Chronos-2: 448.3 MB zip → 478.5 MB ONNX, Hugging Face
+      fallback) &nbsp;·&nbsp; <code>npx timesfm chronos3 setup --size small</code> (Chronos-3:
+      tiny..large, default small) &nbsp;·&nbsp; <code>pnpm export:chronos3</code> (local Apache-2.0
+      Chronos-3 ONNX export) &nbsp;·&nbsp; <code>pnpm export:toto2</code> (Toto-2.0 export-only)
       &nbsp;·&nbsp;
       <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a>
       &nbsp;·&nbsp;
@@ -214,8 +219,9 @@
       <h2>📚 <a href="api/">API Documentation</a></h2>
       <p>
         Full TypeDoc reference for all 4 packages: timesfm-core, timesfm-node, timesfm-web and
-        timesfm-cli (including Chronos-2/Chronos-3 forecasters for Node.js and the browser, XReg,
-        hierarchical reconciliation, multivariate forecasting and benchmark protocol APIs).
+        timesfm-cli (including TimesFM 2.5, Chronos-2 and Chronos-3 forecasters for Node.js and the
+        browser, XReg, hierarchical reconciliation, multivariate forecasting, ensembling,
+        orchestration/advisor APIs and benchmark protocols).
       </p>
     </div>
 
@@ -223,8 +229,9 @@
       <h2>📊 <a href="benchmark/">Benchmark Reports — Node.js vs WASM</a></h2>
       <p>
         Inference latency, throughput, and prediction accuracy (Scaled MAE &lt; 1.0). Combined
-        Node.js native ONNX + browser WASM comparison. Generated by CI on every release and weekly
-        schedule.
+        Node.js native ONNX + browser WASM comparison, plus GIFT-Eval head-to-head results for
+        TimesFM 2.5, Chronos-2 and Chronos-3 (97 configurations). Generated by CI on every release
+        and weekly schedule.
       </p>
     </div>
 
@@ -232,8 +239,8 @@
       <h2>📈 <a href="coverage/">Test Coverage — ≥95% on All Metrics</a></h2>
       <p>
         Line, branch, function &amp; statement coverage with zero mock models. Real ONNX model
-        integration tests with golden output cross-validation against the Python reference
-        implementation.
+        integration tests (TimesFM 2.5, Chronos-2 and Chronos-3) with golden output cross-validation
+        against the Python reference implementation.
       </p>
     </div>
 
@@ -305,7 +312,10 @@
       <strong>timesfm-ts v2.0.1</strong> ·
       <a href="https://github.com/AgentiX-E/timesfm-ts">GitHub</a> ·
       <a href="https://www.npmjs.com/search?q=%40agentix-e%2Ftimesfm">npm</a> ·
-      <a href="https://arxiv.org/abs/2310.10688">Paper (ICML 2024)</a>
+      <a href="https://arxiv.org/abs/2310.10688">TimesFM Paper (ICML 2024)</a> ·
+      <a href="https://huggingface.co/amazon/chronos-2">Chronos-2</a> ·
+      <a href="https://huggingface.co/amazon/chronos-3-small">Chronos-3</a> ·
+      <a href="https://huggingface.co/Datadog/Toto-2.0-313m">Toto-2.0</a>
     </footer>
   </body>
 </html>

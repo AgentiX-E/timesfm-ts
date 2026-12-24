@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-core
 
-> Core inference engine and runtime-agnostic capabilities for TimesFM — zero-shot forecasting, XReg covariates, hierarchical reconciliation, joint multivariate dependence forecasting, and benchmark protocol adapters.
+> Core inference engine and runtime-agnostic capabilities for TimesFM 2.5, Chronos-2 and Chronos-3 — zero-shot forecasting, forecast ensembling, multi-model orchestration and advisors, XReg covariates, hierarchical reconciliation, joint multivariate dependence forecasting, and benchmark protocol adapters.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-core)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-core.html)
@@ -9,18 +9,19 @@
 
 ## Overview
 
-`@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade Node.js/TypeScript implementation of Google Research's TimesFM 2.5 (200M parameter decoder-only transformer). It provides zero-shot univariate time-series forecasting with calibrated prediction intervals, no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages:
+`@agentix-e/timesfm-core` is the heart of timesfm-ts — a production-grade multi-model Node.js/TypeScript time-series forecasting runtime. It contains the ground-up implementation of Google Research's TimesFM 2.5 (200M-parameter decoder-only transformer) and the engine-agnostic `Chronos2Forecaster` / `Chronos3Forecaster` pipelines, providing zero-shot forecasting with calibrated prediction intervals and no training required, and hosts every runtime-agnostic capability shared by the Node.js and browser packages (model weights for Chronos-2, Chronos-3 and Toto-2.0 are not bundled):
 
-| Capability                | Import path                              | Key exports                                                                                                                                  |
-| ------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core forecasting          | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                                                      |
-| Determinism & lifecycle   | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`                                   |
-| XReg covariates           | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                                                    |
-| Hierarchical              | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                                                         |
-| Multivariate              | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                                                      |
-| Benchmarks                | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics                                 |
-| Multi-model orchestration | `@agentix-e/timesfm-core`                | `runParallelOrchestration`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `applyAdvisorPlan`, `orchestrateForecasts` |
-| Root re-export            | `@agentix-e/timesfm-core`                | All of the above                                                                                                                             |
+| Capability                | Import path                              | Key exports                                                                                                                                                                                                |
+| ------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core forecasting          | `@agentix-e/timesfm-core`                | `TimesFMModel`, `downloadModel`, `createForecastConfig`                                                                                                                                                    |
+| Determinism & lifecycle   | `@agentix-e/timesfm-core`                | `createTimesfmForecaster`, `assertForecastable`, `serializeForecast`, `forecastFingerprint`, `ERROR_CODES`                                                                                                 |
+| XReg covariates           | `@agentix-e/timesfm-core/xreg` (or root) | `forecastWithCovariates`, `OneHotEncoder`                                                                                                                                                                  |
+| Hierarchical              | `@agentix-e/timesfm-core/hierarchical`   | `reconcileForecast`, `buildSummingMatrix`, `computeProjectionMatrix`                                                                                                                                       |
+| Multivariate              | `@agentix-e/timesfm-core/multivariate`   | `calibrateDependence`, `forecastJoint`, `generateJointSamples`, scoring                                                                                                                                    |
+| Benchmarks                | `@agentix-e/timesfm-core/benchmarks`     | `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, metrics                                                                                               |
+| Ensembling & policy       | `@agentix-e/timesfm-core`                | `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble`, `FeatureGatedCombiner`, `profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`                                       |
+| Multi-model orchestration | `@agentix-e/timesfm-core`                | `runParallelOrchestration`, `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `LearnedRouterAdvisor`, `AgenticAdvisor`, `ForecastAdvisor`, `createForecastAdvisor`, `applyAdvisorPlan`, `orchestrateForecasts` |
+| Root re-export            | `@agentix-e/timesfm-core`                | All of the above                                                                                                                                                                                           |
 
 ### Architecture
 
@@ -43,7 +44,7 @@ Requires Node.js ≥ 22.
 ```typescript
 import { TimesFMModel, downloadModel, createForecastConfig } from '@agentix-e/timesfm-core';
 
-// Auto-download model (~885 MB, first time only, cached thereafter)
+// Auto-download TimesFM 2.5 (858.8 MB zip -> 928.5 MB ONNX, FP32 only; first time only, cached thereafter)
 const modelPath = await downloadModel();
 
 const model = await TimesFMModel.fromPretrained({ modelPath });
@@ -72,7 +73,7 @@ Key exports:
 - `TimesFMError` hierarchy + `ERROR_CODES`, `isTimesFMError` — Stable machine-readable error codes for host integrations
 - `IInferenceEngine`, `RawModelOutput` — Engine abstraction (implementations: `@agentix-e/timesfm-node`, `@agentix-e/timesfm-web`)
 - Chronos native backends (engine-agnostic, shared by Node.js and browser): `Chronos2Forecaster` (joint attention, covariates), `Chronos3Forecaster` (official pipeline enhancements) and the `OnnxSessionLike` / `wrapOrtSession` abstraction; runtime loaders live in `timesfm-node` (`onnxruntime-node`) and `timesfm-web` (`onnxruntime-web`)
-- `downloadModel` / `defaultModelPath` / `isModelCached` — Model download & cache management
+- `downloadModel` / `defaultModelPath` / `isModelCached` — TimesFM 2.5 model download & cache management (FP32 only, 928.5 MB ONNX from the 858.8 MB release zip; no int8 TimesFM asset exists)
 - `createForecastConfig` / `validateAndNormalizeConfig` — Configuration builder
 - `preprocess` / `postProcess` — Preprocessing & postprocessing pipelines
 - `decode` — Autoregressive decode loop
@@ -123,7 +124,7 @@ await forecaster.dispose();
 
 Validation: `assertForecastable({ horizon, inputs }, { maxHorizon, minContextLength, minContextPerHorizon })` throws `InvalidHorizonError`, `HorizonExceededError` or `InvalidContextError`; `validateForecastRequest` returns all issues with stable codes (`ERR_*`). Short series are left-padded by default (recommended context: 32; recommended `minContextPerHorizon: 4`). `serializeForecast` excludes wall-clock fields (`predictedAt`, `generatedAt`, `createdAt`, `updatedAt`, `timestamp`, `serverTime`) unless `excludeWallClock: false`; stable fields across processes are `pointForecast`, `quantileForecast` and `backcast`.
 
-Lifecycle: load and compile one model per process (~1.5 GB RAM), share it across requests/forecasters, and dispose at shutdown. `forecaster.dispose()` is idempotent and leaves the shared model usable unless `ownsModel: true`. All errors extend `TimesFMError` and expose a stable `code` (`ERROR_CODES`); `isTimesFMError` works across realms.
+Lifecycle: load and compile one model per process (~1.5 GB RAM: 928.5 MB ONNX + activations), share it across requests/forecasters, and dispose at shutdown. `forecaster.dispose()` is idempotent and leaves the shared model usable unless `ownsModel: true`. All errors extend `TimesFMError` and expose a stable `code` (`ERROR_CODES`); `isTimesFMError` works across realms.
 
 ## XReg Covariates
 
@@ -235,8 +236,10 @@ equal-weight TimesFM 2.5 + Chronos-2 blending reaches macro WQL **0.1822** (vs
 0.1913 TimesFM, 0.1799 Chronos-2) and normalized MASE **0.6580** (vs 0.6765 /
 0.6621); Chronos-2 + Chronos-3 Tiny (cross-learning) reaches **0.6484** and
 Chronos-3 Small with cross-learning alone reaches **0.6153** (WQL **0.1725**;
-Mini 0.6398, Base 0.6492, Large int8 0.6237 with 8-row batches, Small with the
-same 8-row batches 0.6197). Causal Hedge, per-config oracles and
+Mini 0.6398, Base 0.6492, Large int8 (1.5B) 0.6237 with 8-row batches, Small
+with the same 8-row batches 0.6197); the export-only Toto-2.0 313m benchmark at
+its native 4096 context reaches normMASE 0.6415 / WQL 0.1803 / MAE 150.96 and
+is not shipped as a runtime backend. Causal Hedge, per-config oracles and
 leave-one-config-out feature gating do not beat Small alone, so
 `FeatureGatedCombiner` ships no fitted weights; see
 [`docs/benchmark/GIFT-EVAL.md`](../../docs/benchmark/GIFT-EVAL.md).
@@ -331,7 +334,11 @@ const learned = await orchestrateForecasts({
 });
 ```
 
-`orchestrateForecasts` runs every model over every series with bounded
+The `ForecastAdvisor` contract is open to host implementations:
+`createForecastAdvisor(fn, { metric? })` wraps any custom function and
+`AgenticAdvisor` runs a bounded, auditable ReAct tool loop (deterministic CPU
+policy or LLM policy) over label-free evidence. `orchestrateForecasts` runs
+every model over every series with bounded
 concurrency and per-job error isolation, derives per-group evidence from
 aggregate metrics and label-free series profiles (either labeled validation
 windows or causal rolling-origin windows cut from each history with
@@ -379,9 +386,10 @@ All adapters emit strictly causal `CanonicalEpisode` windows; protocol metrics f
 
 ## Model Download
 
-`@agentix-e/timesfm-core` ships the shared download engine used by both the
-TimesFM 2.5 downloader (`downloadModel`) and the Chronos-2 downloader in
-`@agentix-e/timesfm-node` (`downloadChronos2Model`). It provides proxy
+`@agentix-e/timesfm-core` ships the shared download engine used by the
+TimesFM 2.5 downloader (`downloadModel`) and the Chronos-2 / Chronos-3
+downloaders in `@agentix-e/timesfm-node` (`downloadChronos2Model`,
+`downloadChronos3Model`). It provides proxy
 resolution (undici `ProxyAgent` tunneling through a real CONNECT proxy),
 streaming with backpressure, retries that only repeat transient failures
 (network errors, 5xx, 408, 429) while failing fast on 4xx and integrity
@@ -389,7 +397,7 @@ mismatches, identity-encoded transfers, SHA-256 + byte verification, cross-platf
 zip extraction, `replaceFile` for safe overwrites on Windows, and an integrity
 sidecar that avoids re-hashing large cached models on every run.
 
-Both downloaders accept `maxAttempts` (default `3`) and `retryDelayMs`
+All downloaders accept `maxAttempts` (default `3`) and `retryDelayMs`
 (default `1000`) to tune retry behaviour.
 
 ```typescript
@@ -413,20 +421,23 @@ const proxied = await downloadModel({
 
 ### Download sources
 
-| Source        | Behaviour                                                               |
-| ------------- | ----------------------------------------------------------------------- |
-| `github`      | GitHub Release zip (`timesfm-latest` / `timesfm-latest-int8`) — default |
-| `custom`      | Explicit `url` mirror; requires `url`                                   |
-| `auto`        | Alias for `github`                                                      |
-| `huggingface` | Rejected: TimesFM ONNX graphs are published as GitHub Releases          |
+| Source        | Behaviour                                                                       |
+| ------------- | ------------------------------------------------------------------------------- |
+| `github`      | GitHub Release zip (`timesfm-latest/timesfm-onnx-2.5.zip`) — default; FP32 only |
+| `custom`      | Explicit `url` mirror; requires `url`                                           |
+| `auto`        | Alias for `github`                                                              |
+| `huggingface` | Rejected: TimesFM ONNX graphs are published as GitHub Releases                  |
 
 Pass `source` programmatically, via `--source` on the CLI, or with the
 `TIMESFM_DOWNLOAD_SOURCE` environment variable (option wins over environment).
 The Chronos-2 downloader supports `auto` (GitHub Release with Hugging Face
 fallback), `github`, `huggingface` and `custom`, with the matching
-`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE` environment variable.
+`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE` environment variable. The Chronos-3
+downloader supports `auto`/`github` (release zips for sizes `tiny|mini|small|base|large`,
+default `small`) and `custom` (URL), with `TIMESFM_CHRONOS3_DOWNLOAD_SOURCE` and
+`TIMESFM_CHRONOS3_MODEL_SIZE`; `large` is the published int8 CPU graph.
 
-Proxy can also be configured via environment variables (shared by both models):
+Proxy can also be configured via environment variables (shared by all models):
 
 - `TIMESFM_PROXY_URL` / `TIMESFM_PROXY_USERNAME` / `TIMESFM_PROXY_PASSWORD`
 - `TIMESFM_PROXY_PASSWORD_FILE` — read password from a file (Docker/K8s secrets)

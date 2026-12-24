@@ -2,7 +2,7 @@
   "name": "@agentix-e/timesfm-cli",
   "version": "2.0.1",
   "type": "module",
-  "description": "Command-line interface for TimesFM time-series forecasting",
+  "description": "Command-line interface for TimesFM, Chronos-2 and Chronos-3 — verified model downloads, CSV forecasting and multi-model orchestration",
   "main": "./dist/cli.js",
   "bin": {
     "timesfm": "dist/cli.js"
@@ -44,7 +44,11 @@
     "pretrained-model",
     "google-research",
     "nodejs",
-    "npm-package"
+    "npm-package",
+    "chronos-2",
+    "chronos-3",
+    "orchestration",
+    "agentic"
   ],
   "license": "Apache-2.0",
   "repository": {

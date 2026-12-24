@@ -211,7 +211,7 @@ custom runtimes be injected; `loadChronos2Session` lazily imports
   rejected: raw levels are non-stationary with arbitrary marginals; coupling
   residual copulas on top of calibrated marginals is more robust and matches
   the TimesFM output contract.
-- **Chronos-2 only** — rejected as the sole solution: it requires a 478 MB
+- **Chronos-2 only** — rejected as the sole solution: it requires a 478.5 MB
   model download and does not help existing TimesFM users; kept as an opt-in
   native joint backend.
 

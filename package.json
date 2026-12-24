@@ -2,7 +2,7 @@
   "name": "timesfm-ts",
   "version": "2.0.1",
   "private": true,
-  "description": "Node.js/TypeScript reimplementation of Google Research's TimesFM — a decoder-only foundation model for zero-shot time-series forecasting",
+  "description": "TypeScript/Node.js forecasting runtime for TimesFM 2.5, Chronos-2 and Chronos-3 — zero-shot time-series forecasting on ONNX Runtime with ensembling and agentic model orchestration",
   "scripts": {
     "build": "tsc -b packages/timesfm-core packages/timesfm-node packages/timesfm-web packages/timesfm-cli && node scripts/check-dist-runtime.mjs",
     "build:core": "tsc -b packages/timesfm-core",
@@ -35,8 +35,7 @@
     "ci:full": "pnpm build && pnpm lint && pnpm format:check && pnpm test:unit:coverage && pnpm test:coverage",
     "precommit": "pnpm lint && pnpm format:check",
     "docs:generate": "typedoc",
-    "publish:all": "pnpm -r --filter './packages/*' publish --access public",
-    "release": "node scripts/pipeline.js && gh release create v$(node -p \"require('./package.json').version\") models/timesfm-2.5.onnx --title \"TimesFM 2.5 200M ONNX\" --notes \"Pre-exported TimesFM 2.5 200M ONNX model for timesfm-ts.\"",
+    "publish:all": "node scripts/publish-packages.mjs",
     "prepare": "husky",
     "benchmark:multivariate": "tsx scripts/multivariate-benchmark.mts",
     "benchmark:accuracy": "tsx scripts/accuracy-benchmark.mts",
@@ -74,7 +73,7 @@
   },
   "engines": {
     "node": ">=22.0.0",
-    "pnpm": ">=10.0.0"
+    "pnpm": ">=12.0.0"
   },
   "license": "Apache-2.0",
   "lint-staged": {
@@ -98,6 +97,11 @@
     "transformer",
     "onnx",
     "zero-shot",
-    "typescript"
+    "typescript",
+    "chronos-2",
+    "chronos-3",
+    "agentic",
+    "ensemble",
+    "orchestration"
   ]
 }

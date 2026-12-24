@@ -51,7 +51,7 @@ export interface ProxyConfig {
 }
 
 /**
- * Download source selector shared by both model downloaders.
+ * Download source selector shared by all model downloaders (TimesFM, Chronos-2, Chronos-3).
  *
  * - `github`: GitHub Release asset hosted by this repository.
  * - `huggingface`: upstream file served directly by Hugging Face.

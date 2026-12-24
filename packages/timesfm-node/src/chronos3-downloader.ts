@@ -14,8 +14,8 @@
  *   asset `chronos-3-<size>-onnx.zip` containing `chronos-3-<size>.onnx`
  *         and `chronos-3-<size>-descriptor.json`
  *
- * Sizes: tiny (25M), mini (46M), small (156M, default), base (383M),
- * large (1.1B, int8 quantized ONNX graph for CPU).
+ * Sizes: tiny (25M), mini (46M), small (156M, default), base (473M),
+ * large (1.5B, int8 quantized ONNX graph for CPU).
  *
  * Sources (select with `source` or `TIMESFM_CHRONOS3_DOWNLOAD_SOURCE`):
  *   - `auto` (default): GitHub Release asset

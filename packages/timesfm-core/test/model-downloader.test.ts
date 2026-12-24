@@ -1206,31 +1206,12 @@ describe('model-downloader — extended coverage', () => {
     }
   });
 
-  it('falls back to FP32 paths for unknown precision names', async () => {
-    expect(defaultModelPath('unknown-precision')).toContain('timesfm-2.5.onnx');
-    const tmpDir = createTempDir();
-    const dest = path.join(tmpDir, 'timesfm-2.5.onnx');
-    nock('https://github.com').get(githubPath).reply(404);
-    try {
-      await expect(
-        downloadModel({
-          dest,
-          force: true,
-          logger: () => {},
-          precision: 'unknown-precision',
-        }),
-      ).rejects.toThrow(DownloadError);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
   it('detects cached FP32 models via getCachedModelPath and isModelCached', () => {
     const originalXdg = process.env.XDG_CACHE_HOME;
     const tmpCache = createTempDir();
     process.env.XDG_CACHE_HOME = tmpCache;
     try {
-      const cachedPath = defaultModelPath('fp32');
+      const cachedPath = defaultModelPath();
       fs.mkdirSync(path.dirname(cachedPath), { recursive: true });
       const fd = fs.openSync(cachedPath, 'w');
       fs.ftruncateSync(fd, 800 * 1024 * 1024);
@@ -1387,24 +1368,9 @@ describe('model-downloader — final branch coverage', () => {
       });
       expect(fs.readFileSync(dest).equals(onnxContent)).toBe(true);
       expect(totals.length).toBeGreaterThan(0);
-      expect(totals.every((total) => total === 885)).toBe(true);
+      expect(totals.every((total) => Math.abs(total - 858.824468) < 0.001)).toBe(true);
     } finally {
       await server.close();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('supports int8 precision downloads', async () => {
-    const tmpDir = createTempDir();
-    const dest = path.join(tmpDir, 'timesfm-2.5-int8.onnx');
-    nock('https://github.com')
-      .get('/AgentiX-E/timesfm-ts/releases/download/timesfm-latest-int8/timesfm-onnx-2.5-int8.zip')
-      .reply(404);
-    try {
-      await expect(
-        downloadModel({ dest, force: true, precision: 'int8', logger: () => {} }),
-      ).rejects.toThrow(DownloadError);
-    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

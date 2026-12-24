@@ -21,7 +21,10 @@
     "npm-package",
     "chronos-2",
     "multivariate",
-    "covariates"
+    "covariates",
+    "chronos-3",
+    "agentic",
+    "ensemble"
   ],
   "license": "Apache-2.0",
   "main": "./dist/index.js",

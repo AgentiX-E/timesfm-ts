@@ -9,7 +9,7 @@
 
 ## Overview
 
-`@agentix-e/timesfm-web` enables TimesFM, Chronos-2 and Chronos-3 inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 885 MB TimesFM ONNX model via `fetch()` with streaming. The package re-exports the browser-safe `@agentix-e/timesfm-core/browser` entry (model, Chronos-2/Chronos-3 forecasters, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters) with **no Node-only imports**, so bundlers such as esbuild, Vite and webpack never pull in `fs`, `os`, `path` or the downloader's HTTP stack. The `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools.
+`@agentix-e/timesfm-web` enables TimesFM 2.5, Chronos-2 and Chronos-3 inference directly in the browser using `onnxruntime-web`. It supports multiple backends (WASM, WebGPU, WebGL) and loads the 928.5 MB TimesFM ONNX model via `fetch()` with streaming. The package re-exports the browser-safe `@agentix-e/timesfm-core/browser` entry (model, Chronos-2/Chronos-3 forecasters, XReg covariates, hierarchical reconciliation, multivariate dependence layer and benchmark adapters) with **no Node-only imports**, so bundlers such as esbuild, Vite and webpack never pull in `fs`, `os`, `path` or the downloader's HTTP stack. The `@agentix-e/timesfm-web/benchmarks` subpath exposes the benchmark protocol tools. Toto-2.0 is export-only (Python/Node export and ONNX benchmark scripts) and has no browser runtime loader.
 
 ### Backend Support
 
@@ -19,7 +19,7 @@
 | WASM    | All modern browsers    | ✅ Default  |
 | WebGL   | Fallback               | ⚠️ Slow     |
 
-> **Memory note**: The 885 MB model must fit in browser WASM memory (~4 GB limit).
+> **Memory note**: The 928.5 MB TimesFM 2.5 model must fit in browser WASM memory (~4 GB limit). Chronos-2 (478.5 MB) and Chronos-3 checkpoints (tiny 25M, mini 46M, small 156M, base 473M; large 1.5B is a local int8 CPU graph) are loaded the same way.
 
 WASM inference uses the single-threaded provider by default; threaded WASM
 (`ort-wasm-simd-threaded`) requires cross-origin isolation (`Cross-Origin-Opener-Policy:
@@ -150,7 +150,7 @@ JSON-round-trips a `LearnedRouterModel` and runs `orchestrateForecasts` with
 rolling-origin backtest evidence entirely inside Chromium, proving the
 orchestration and learned-router surface ships browser-safe. Set
 `TIMESFM_WEB_E2E_MODEL=/path/to/timesfm-2.5.onnx`
-to also load and forecast with the full 885 MB model inside Chromium.
+to also load and forecast with the full 928.5 MB model inside Chromium.
 
 ## API Documentation
 

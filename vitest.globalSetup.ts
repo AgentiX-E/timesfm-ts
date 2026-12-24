@@ -5,7 +5,7 @@
  * If the model is not found, sets VITEST_SKIP_ONNX_TESTS=true so
  * individual test files can conditionally skip ONNX-dependent tests.
  * This prevents the test suite from crashing in environments without
- * the 885 MB model (e.g., fresh clones, CI without model cache).
+ * the 928.5 MB model (e.g., fresh clones, CI without model cache).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';

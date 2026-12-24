@@ -3,13 +3,15 @@
  *
  * Downloads the pre-exported TimesFM 2.5 200M ONNX model from:
  *   1. GitHub Releases (default, `source: 'github'`) —
- *      timesfm-latest/timesfm-onnx-2.5.zip (plus `timesfm-latest-int8`)
+ *      timesfm-latest/timesfm-onnx-2.5.zip
  *   2. A custom mirror (`source: 'custom'` with an explicit `url`)
  *
- * The npm packages are code-only (~100 KB).  The 885 MB model is stored
- * as a GitHub Release asset under the timesfm-latest channel and fetched
- * on first use.  The model is packaged as a zip containing the ONNX file
- * and model-descriptor.json for integrity verification.
+ * The npm packages are code-only (~100 KB).  The 928.5 MB ONNX model
+ * (shipped as an 858.8 MB release zip) is stored as a GitHub Release
+ * asset under the timesfm-latest channel and fetched on first use.  The
+ * zip contains the ONNX file and model-descriptor.json for integrity
+ * verification.  TimesFM 2.5 is published in FP32 only; no quantized
+ * TimesFM release asset exists.
  *
  * The transport (proxy handling, streaming, retries, progress throttling,
  * atomic cleanup, SHA-256 and zip extraction) is shared with the Chronos-2
@@ -77,54 +79,18 @@ const REPO = 'AgentiX-E/timesfm-ts';
 const DESCRIPTOR_FILENAME = 'model-descriptor.json';
 const DOWNLOAD_SOURCE_ENV = 'TIMESFM_DOWNLOAD_SOURCE';
 
-/** Precision-specific download profile. */
-interface PrecisionProfile {
-  /** Suffix appended to ONNX filename, e.g. '' for fp32, '-int8' for int8. */
-  readonly suffix: string;
-  /** Zip filename for the given precision. */
-  readonly zipFilename: string;
-  /** ONNX filename for the given precision. */
-  readonly onnxFilename: string;
-  /** Expected zip size in bytes. */
-  readonly expectedZipSize: number;
-  /** Minimum size for a valid cached model. */
-  readonly minCachedSize: number;
-}
-
-const PRECISION_PROFILES: Readonly<Record<string, PrecisionProfile>> = Object.freeze({
-  fp32: {
-    suffix: '',
-    zipFilename: 'timesfm-onnx-2.5.zip',
-    onnxFilename: 'timesfm-2.5.onnx',
-    expectedZipSize: 885 * 1024 * 1024,
-    minCachedSize: 800 * 1024 * 1024,
-  },
-  int8: {
-    suffix: '-int8',
-    zipFilename: 'timesfm-onnx-2.5-int8.zip',
-    onnxFilename: 'timesfm-2.5-int8.onnx',
-    expectedZipSize: 230 * 1024 * 1024,
-    minCachedSize: 200 * 1024 * 1024,
-  },
-});
-
-/** Default precision for download when none specified. */
-const DOWNLOAD_DEFAULT_PRECISION = 'fp32';
+const ZIP_FILENAME = 'timesfm-onnx-2.5.zip';
+const ONNX_FILENAME = 'timesfm-2.5.onnx';
+/** Exact byte size of the published `timesfm-latest/timesfm-onnx-2.5.zip` asset (858.8 MB). */
+const EXPECTED_ZIP_BYTES = 858_824_468;
+/** Minimum size of a valid extracted ONNX model (the published FP32 ONNX is 928.5 MB). */
+const MIN_CACHED_BYTES = 800 * 1024 * 1024;
 
 /** Supported download sources for the TimesFM ONNX model. */
 export type TimesFMDownloadSource = 'github' | 'custom';
 
-function precisionProfile(precision: string = DOWNLOAD_DEFAULT_PRECISION): PrecisionProfile {
-  return PRECISION_PROFILES[precision] ?? PRECISION_PROFILES[DOWNLOAD_DEFAULT_PRECISION]!;
-}
-
-function releaseUrl(precision: string): string {
-  const canonicalPrecision =
-    precision in PRECISION_PROFILES ? precision : DOWNLOAD_DEFAULT_PRECISION;
-  const profile = PRECISION_PROFILES[canonicalPrecision]!;
-  const channel =
-    canonicalPrecision === 'fp32' ? 'timesfm-latest' : `timesfm-latest-${canonicalPrecision}`;
-  return `https://github.com/${REPO}/releases/download/${channel}/${profile.zipFilename}`;
+function releaseUrl(): string {
+  return `https://github.com/${REPO}/releases/download/timesfm-latest/${ZIP_FILENAME}`;
 }
 
 /** Default cache directory (platform-aware). */
@@ -134,17 +100,14 @@ function defaultCacheDir(): string {
 }
 
 /** Default model path. */
-export function defaultModelPath(precision?: string): string {
-  return path.join(defaultCacheDir(), precisionProfile(precision).onnxFilename);
+export function defaultModelPath(): string {
+  return path.join(defaultCacheDir(), ONNX_FILENAME);
 }
 
-/** Backward-compatible: check both FP32 and INT8 cache. */
+/** Return the default cache path when it holds a valid model, otherwise `null`. */
 export function getCachedModelPath(): string | null {
-  for (const prec of ['fp32', 'int8'] as const) {
-    const p = defaultModelPath(prec);
-    if (isModelCachedAtPath(p, precisionProfile(prec).minCachedSize)) return p;
-  }
-  return null;
+  const p = defaultModelPath();
+  return isModelCachedAtPath(p) ? p : null;
 }
 
 // ─── Download Options ───────────────────────────────────────────────────────
@@ -162,8 +125,6 @@ export interface DownloadOptions {
   logger?: (msg: string) => void;
   /** Proxy configuration for restricted network environments */
   proxy?: ProxyConfig;
-  /** Precision variant to download. Default 'fp32'. 'int8' for quantized models. */
-  precision?: string;
   /** Total download attempts (including the first). Default `3`. */
   maxAttempts?: number;
   /** Delay between retry attempts in milliseconds. Default `1000`. */
@@ -273,33 +234,29 @@ function buildDownloadMessages(dest: string): DownloadMessageBuilders {
  * the zip deleted.
  */
 export async function downloadModel(options: DownloadOptions = {}): Promise<string> {
-  const prec = options.precision ?? DOWNLOAD_DEFAULT_PRECISION;
-  const profile = precisionProfile(prec);
-  const dest = path.resolve(options.dest ?? defaultModelPath(prec));
+  const dest = path.resolve(options.dest ?? defaultModelPath());
   const force = options.force ?? false;
   const log = options.logger ?? ((msg: string) => console.error(msg));
   const source = resolveTimesFmSource(options);
 
   // Already have a valid cached model?
-  if (!force && isModelCachedAtPath(dest, profile.minCachedSize)) {
+  if (!force && isModelCachedAtPath(dest)) {
     return dest;
   }
 
   const cacheDir = path.dirname(dest);
   fs.mkdirSync(cacheDir, { recursive: true });
 
-  const url = options.url ?? releaseUrl(prec);
-  const zipDest = path.join(cacheDir, profile.zipFilename);
+  const url = options.url ?? releaseUrl();
+  const zipDest = path.join(cacheDir, ZIP_FILENAME);
   const tmpZip = zipDest + '.tmp';
 
-  log(
-    `Downloading TimesFM 2.5 200M model (${(profile.expectedZipSize / 1024 / 1024).toFixed(0)} MB)...`,
-  );
+  const MB = 1_000_000;
+  log(`Downloading TimesFM 2.5 200M model (${(EXPECTED_ZIP_BYTES / MB).toFixed(0)} MB zip)...`);
   log(`  From: ${url} (${source})`);
   log(`  To:   ${dest}`);
 
   const startTime = Date.now();
-  const MB = 1024 * 1024;
 
   const { receivedBytes } = await downloadFile({
     url,
@@ -309,13 +266,13 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
     proxy: resolveProxyConfig({ proxy: options.proxy, url }),
     headers: { Accept: 'application/octet-stream' },
     verifyContentLength: true,
-    fallbackTotalBytes: profile.expectedZipSize,
+    fallbackTotalBytes: EXPECTED_ZIP_BYTES,
     maxAttempts: Math.max(1, Math.floor(options.maxAttempts ?? 3)),
     retryDelayMs: Math.max(0, options.retryDelayMs ?? 1000),
     logEveryBytes: 50 * MB,
     onProgress: options.onProgress
       ? (received, total, speed) =>
-          options.onProgress!(received / MB, (total ?? profile.expectedZipSize) / MB, speed / MB)
+          options.onProgress!(received / MB, (total ?? EXPECTED_ZIP_BYTES) / MB, speed / MB)
       : undefined,
     formatProgressLog: (received, total, speed) => {
       const receivedMB = received / MB;
@@ -336,7 +293,7 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   }
 
   // Honour a custom destination filename when it differs from the archive entry.
-  const extractedOnnx = path.join(cacheDir, profile.onnxFilename);
+  const extractedOnnx = path.join(cacheDir, ONNX_FILENAME);
   if (extractedOnnx !== dest) {
     if (fs.existsSync(extractedOnnx)) {
       await replaceFile(extractedOnnx, dest);
@@ -344,10 +301,10 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   }
 
   if (!fs.existsSync(dest)) {
-    cleanupPartial(dest, profile);
+    cleanupPartial(dest);
     fs.rmSync(tmpZip, { force: true });
     throw new DownloadError(
-      `Downloaded archive did not contain ${path.basename(dest)} (expected ${profile.onnxFilename}).`,
+      `Downloaded archive did not contain ${path.basename(dest)} (expected ${ONNX_FILENAME}).`,
       0,
     );
   }
@@ -367,7 +324,7 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
   if (expectedSha256) {
     const actualSha256 = await sha256File(dest);
     if (actualSha256 !== expectedSha256) {
-      cleanupPartial(dest, profile);
+      cleanupPartial(dest);
       fs.rmSync(tmpZip, { force: true });
       throw new ChecksumMismatchError(
         `Checksum mismatch!\n  Expected: ${expectedSha256}\n  Got:      ${actualSha256}`,
@@ -385,11 +342,11 @@ export async function downloadModel(options: DownloadOptions = {}): Promise<stri
 }
 
 /** Clean up partial extraction artifacts. */
-function cleanupPartial(dest: string, profile: PrecisionProfile): void {
+function cleanupPartial(dest: string): void {
   const dir = path.dirname(dest);
   fs.rmSync(dest, { force: true });
   fs.rmSync(path.join(dir, DESCRIPTOR_FILENAME), { force: true });
-  const extractedOnnx = path.join(dir, profile.onnxFilename);
+  const extractedOnnx = path.join(dir, ONNX_FILENAME);
   if (extractedOnnx !== dest) fs.rmSync(extractedOnnx, { force: true });
 }
 
@@ -397,14 +354,15 @@ function cleanupPartial(dest: string, profile: PrecisionProfile): void {
 
 /**
  * Check if a valid model exists at the given path.
- * Uses the expected model size (885 MB ± tolerance) rather than
- * a loose 100 MB heuristic.  When an integrity sidecar exists, it must
- * describe the current file size and mtime (detects post-download edits).
+ * Uses the extracted-model size floor (800 MiB, well below the 928.5 MB
+ * FP32 ONNX) rather than a loose 100 MB heuristic.  When an integrity
+ * sidecar exists, it must describe the current file size and mtime
+ * (detects post-download edits).
  */
-function isModelCachedAtPath(p: string, minSize: number): boolean {
+function isModelCachedAtPath(p: string): boolean {
   try {
     const stat = fs.statSync(p);
-    if (stat.size < minSize) return false;
+    if (stat.size < MIN_CACHED_BYTES) return false;
     const sidecar = readIntegrityRecordSync(p);
     if (sidecar && (sidecar.size !== stat.size || sidecar.mtimeMs !== stat.mtimeMs)) {
       return false;

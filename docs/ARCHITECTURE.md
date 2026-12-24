@@ -1,6 +1,6 @@
 # Architecture
 
-> `timesfm-ts` — A TypeScript/Node.js implementation of Google's TimesFM 2.5 decoder-only time-series foundation model.
+> `timesfm-ts` — A multi-model TypeScript/Node.js time-series forecasting runtime: Google's TimesFM 2.5 (200M) plus native Chronos-2 (120M) and Chronos-3 (25M–1.5B) ONNX backends, ensembling, model orchestration and an evaluated Toto-2.0 export.
 
 ---
 
@@ -9,7 +9,8 @@
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                    @agentix-e/timesfm-cli                         │
-│  Commander-based CLI: setup (model download) + forecast + info    │
+│  Commander-based CLI: setup / chronos2 / chronos3 / forecast /    │
+│  orchestrate / info                                               │
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ uses
 ┌───────────────────────────────▼──────────────────────────────────┐
@@ -42,9 +43,9 @@
 │      @agentix-e/timesfm-node      │ │     @agentix-e/timesfm-web   │
 │  TimesFMNodeEngine (onnxruntime-  │ │  TimesFMWebInferenceEngine   │
 │  node; CPU/CUDA/DirectML)         │ │  (onnxruntime-web; WASM/     │
-│  Chronos2Forecaster + verified    │ │  WebGPU/WebGL)               │
-│  model downloader                │ │  + full core re-export       │
-│  + full core re-export            │ │                              │
+│  Chronos-2/Chronos-3 forecasters  │ │  WebGPU/WebGL)               │
+│  + verified model downloaders     │ │  + Chronos-2/Chronos-3       │
+│  + full core re-export            │ │  forecasters + full core     │
 └──────────────────────────────────┘ └──────────────────────────────┘
 ```
 
@@ -154,16 +155,19 @@ see the [Custom Engine Guide](CUSTOM-ENGINE.md).
 
 **Files**: `packages/timesfm-core/src/downloader.ts` (shared engine),
 `packages/timesfm-core/src/model-downloader.ts` (TimesFM 2.5 adapter),
-`packages/timesfm-node/src/chronos2-downloader.ts` (Chronos-2 adapter); Chronos-3 has no hosted downloader — it is exported locally by `scripts/export-chronos3-onnx.py`
+`packages/timesfm-node/src/chronos2-downloader.ts` (Chronos-2 adapter),
+`packages/timesfm-node/src/chronos3-downloader.ts` (Chronos-3 adapter for `tiny..large`).
+Toto-2.0 is exported by `scripts/export-toto2-onnx.py` and benchmarked by
+`scripts/benchmark-toto2-onnx.py`; it has no TypeScript downloader or runtime loader.
 
-Both models use one transport engine:
+All three TypeScript downloaders use one transport engine:
 
-- **Streaming download**: Node.js `fetch` reader → file `writeStream` (no 885 MB heap buffer) with backpressure handling, response-reader cancellation on failure, `Accept-Encoding: identity` and `Content-Length` verification only for identity bodies; supports pluggable model-specific error builders, retry budgets (transient network/5xx/408/429 only; 4xx and integrity mismatches fail fast) and progress throttling
+- **Streaming download**: Node.js `fetch` reader → file `writeStream` (no full-model heap buffer) with backpressure handling, response-reader cancellation on failure, `Accept-Encoding: identity` and `Content-Length` verification only for identity bodies; supports pluggable model-specific error builders, retry budgets (transient network/5xx/408/429 only; 4xx and integrity mismatches fail fast) and progress throttling
 - **Proxy support**: 3-tier cascade (`proxy` option → `TIMESFM_PROXY_*` including `PASSWORD_FILE` → `HTTPS_PROXY`/`HTTP_PROXY` with `NO_PROXY` exclusions supporting wildcards, leading dots, suffix hosts and bracketed IPv6). Uses the bundled `undici` `ProxyAgent` for real CONNECT tunneling, with an env-var fallback (all four proxy variables restored afterwards) when the agent cannot be constructed
 - **Integrity**: SHA-256 (streamed during download or over the extracted ONNX) + optional exact byte length; integrity sidecar (`*.integrity.json`) caches verified checksum + size + mtime so 478–928 MB models are not re-hashed on every invocation
 - **Cache management**: Platform-aware cache directory (`XDG_CACHE_HOME` → `~/.cache/timesfm-ts`), unique `.partial` staging files, private extraction directories and `replaceFile` atomic replacement (removes the destination first on Windows)
 - **Cross-platform extraction**: Tries `unzip`, `7z`, and PowerShell `Expand-Archive` backends for release zips
-- **Source selection**: `github` / `huggingface` / `custom` / `auto` via option, CLI flag or environment variable (`TIMESFM_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`)
+- **Source selection**: `github` / `huggingface` / `custom` / `auto` via option, CLI flag or environment variable (`TIMESFM_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS3_DOWNLOAD_SOURCE`, `TIMESFM_CHRONOS3_MODEL_SIZE`)
 - **Error hierarchy**: `ProxyAuthError` (HTTP 407), `DownloadError`, `ChecksumMismatchError`
 
 ### 7. XReg Engine
@@ -193,7 +197,7 @@ Browser-compatible inference via onnxruntime-web:
 - **Serialized session runs**: `forward()` and warm-up calls are chained through a per-engine promise queue because onnxruntime-web's WASM backend rejects concurrent `session.run()` calls on one session; this matters when `forceFlipInvariance` runs the main and mirrored decodes together.
 - **CDN WASM**: Falls back to jsdelivr CDN using the runtime's own `ort.env.version` (overridable via the constructor's `cdnVersion`) so JS and WASM artifacts stay version-matched
 - **Chronos-2/Chronos-3 in the browser**: the forecasters are engine-agnostic and live in `@agentix-e/timesfm-core/browser`; `web-onnx.ts` loads graphs with onnxruntime-web (same provider fallback and WASM configuration as the TimesFM engine, serialized `session.run()`), and `createChronos2Forecaster` / `createChronos3Forecaster` in `chronos.ts` return the same forecaster classes used by Node.js.
-- **Real-browser E2E**: `packages/timesfm-web/test-e2e/browser-e2e.test.ts` (config `vitest.e2e.config.ts`, `pnpm test:e2e`) bundles the built packages with esbuild for `platform: browser`, serves them with COOP/COEP headers, and drives headless Chromium. A deterministic tiny ONNX fixture verifies the full preprocessing → tokenization → ONNX → postprocessing pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, provider fallback and structured `InferenceError`s; deterministic Chronos-2/Chronos-3 fixtures verify browser joint inference, the Chronos-3 enhancement pipeline (symmetric averaging, upsampling, quantile spread) and trend differencing; a synthetic multi-model test trains a `LearnedRouterModel`, round-trips it through JSON and runs `orchestrateForecasts` with rolling-origin backtest evidence to verify the orchestration and learned-router surface inside the browser bundle; `TIMESFM_WEB_E2E_MODEL` enables the full 885 MB model test.
+- **Real-browser E2E**: `packages/timesfm-web/test-e2e/browser-e2e.test.ts` (config `vitest.e2e.config.ts`, `pnpm test:e2e`) bundles the built packages with esbuild for `platform: browser`, serves them with COOP/COEP headers, and drives headless Chromium. A deterministic tiny ONNX fixture verifies the full preprocessing → tokenization → ONNX → postprocessing pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, provider fallback and structured `InferenceError`s; deterministic Chronos-2/Chronos-3 fixtures verify browser joint inference, the Chronos-3 enhancement pipeline (symmetric averaging, upsampling, quantile spread) and trend differencing; a synthetic multi-model test trains a `LearnedRouterModel`, round-trips it through JSON and runs `orchestrateForecasts` with rolling-origin backtest evidence to verify the orchestration and learned-router surface inside the browser bundle; `TIMESFM_WEB_E2E_MODEL` enables the full 928.5 MB model test.
 
 ### 9. Hierarchical Reconciliation Engine
 
@@ -259,7 +263,7 @@ confidence intervals per metric.
 
 ### 12. Chronos-2 and Chronos-3 Backends and Model Downloader
 
-**Files**: `packages/timesfm-core/src/{onnx-session.ts,chronos2.ts,chronos3.ts,forecast-advisor.ts}`, `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts}`, `packages/timesfm-web/src/{web-onnx.ts,chronos.ts}`, `scripts/{export-chronos3-onnx.py,quantize-chronos3-onnx.py}`
+**Files**: `packages/timesfm-core/src/{onnx-session.ts,chronos2.ts,chronos3.ts}`, `packages/timesfm-node/src/{chronos2.ts,chronos2-downloader.ts,chronos3.ts,chronos3-downloader.ts}`, `packages/timesfm-web/src/{web-onnx.ts,chronos.ts}`, `scripts/{export-chronos3-onnx.py,quantize-chronos3-onnx.py,export-toto2-onnx.py,benchmark-toto2-onnx.py}`
 
 An optional native multivariate backend wrapping a dynamic Chronos-2 ONNX
 graph (`quantile_preds [B,21,H]`). Targets and covariates are rows of one
@@ -313,9 +317,9 @@ forecasters are engine-agnostic: `packages/timesfm-node/src/chronos*.ts` add
 `onnxruntime-node` loaders while `packages/timesfm-web/src/chronos.ts` adds
 `onnxruntime-web` equivalents for browser execution.
 The exporter and loader are size-agnostic; Tiny (25M), Mini (46M), Small
-(156M), Base (383M, low-memory dynamo export) and Large (1.1B) all run on CPU
-with the same code path. Large cannot be exported or loaded in fp32 inside
-8 GB, so `scripts/export-chronos3-onnx.py --dtype float16` writes a 31 MiB
+(156M), Base (473M, low-memory dynamo export) and Large (1.5B) all run on CPU
+with the same code path. A float32 export of Large exceeds 8 GB RAM (the
+checkpoint is ~6 GB in fp32), so `scripts/export-chronos3-onnx.py --dtype float16` writes a 31 MiB
 fp16 graph + 2.90 GB external data and `scripts/quantize-chronos3-onnx.py`
 streams it to fp32 or per-output-channel int8 (`DynamicQuantizeLinear` +
 `MatMulInteger`; 31 MiB + 1.52 GB, 0.34 s per 2048-step CPU row, 0.45% weight
@@ -324,6 +328,17 @@ cross-learning reaches normMASE 0.6237 / WQL 0.1749 / MAE 145.89 with 8-row
 batches; Small cross-learning (0.6153) remains the best CPU point and Small
 with matched 8-row batches scores 0.6197. `docs/benchmark/GIFT-EVAL.md`
 tabulates the measured size scaling.
+Chronos-3 packages are published as `chronos3-<size>-<commit>` plus the rolling
+`chronos3-<size>-latest` release (`chronos-3-<size>-onnx.zip`); the downloader
+verifies the packaged descriptor, optional external-data file and caller
+checksum before atomically caching the graph.
+Toto-2.0 (4M/22M/313M, Apache-2.0) is exported to a dynamic univariate ONNX
+graph (`target`, `target_mask`, `series_ids`, `future_placeholder` →
+`quantiles [9,B,1,H]`, patch size 32), verified against PyTorch on CPU and
+scored on the GIFT-Eval subset (313m at 4096 context: normMASE 0.6415 / WQL
+0.1803 / MAE 150.96, behind Chronos-3 Small cross-learning 0.6153 / 0.1725 /
+142.70); release assets are published as `toto2-<size>-<commit>` /
+`toto2-<size>-latest`, but no TypeScript runtime loader is shipped.
 TimesFM-3 is intentionally not integrated due to license restrictions.
 
 ### 13. Validation, Deterministic Output, Forecaster Lifecycle and Error Taxonomy
@@ -549,6 +564,8 @@ TimesFMError     — typed error base with stable machine-readable code
 | `@agentix-e/timesfm-web`  | ~10 KB    | `@agentix-e/timesfm-core`, `onnxruntime-web` (peer)                                             |
 | `@agentix-e/timesfm-cli`  | ~15 KB    | `@agentix-e/timesfm-core`, `@agentix-e/timesfm-node`, `commander`, `csv-parse`, `csv-stringify` |
 
-Model weights (885 MB) are downloaded separately from GitHub Releases; the
-optional Chronos-2 ONNX graph (~478 MB) is downloaded from its upstream release
-and verified by SHA-256.
+Model weights are downloaded separately from GitHub Releases and verified by
+SHA-256: TimesFM 2.5 ONNX (928.5 MB; 858.8 MB zip, FP32 only), Chronos-2 ONNX
+(478.5 MB; 448.3 MB zip, Hugging Face fallback) and Chronos-3 ONNX packages
+(43.4 MB–1.26 GB zips for tiny..large; Large is an int8 CPU graph). Toto-2.0
+export packages (22.1 MB–1.21 GB zips) are published for offline evaluation.

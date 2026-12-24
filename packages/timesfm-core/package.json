@@ -2,7 +2,7 @@
   "name": "@agentix-e/timesfm-core",
   "version": "2.0.1",
   "type": "module",
-  "description": "Core inference engine and backend-agnostic capabilities for TimesFM — zero-shot, XReg covariates, hierarchical reconciliation, and multivariate dependence forecasting",
+  "description": "Core inference engine and runtime-agnostic capabilities for TimesFM 2.5, Chronos-2 and Chronos-3 — zero-shot forecasting, XReg covariates, hierarchical reconciliation, multivariate dependence, ensembling and model orchestration",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -77,7 +77,12 @@
     "xreg",
     "hierarchical",
     "reconciliation",
-    "multivariate"
+    "multivariate",
+    "chronos-2",
+    "chronos-3",
+    "agentic",
+    "ensemble",
+    "orchestration"
   ],
   "license": "Apache-2.0",
   "repository": {

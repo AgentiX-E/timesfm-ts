@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Documentation and package metadata accuracy** (`README.md`,
+  `docs/ARCHITECTURE.md`, `docs/GETTING-STARTED.md`, `docs/MODEL-UPDATE.md`,
+  `docs/benchmark/GIFT-EVAL.md`, `docs/llms.txt`, `docs/llms-full.txt`,
+  `docs/index.html`, package READMEs, `package.json`,
+  `packages/timesfm-core/src/model-downloader.ts`,
+  `packages/timesfm-cli/src/cli.ts`): rewrote the product documentation for
+  the multi-model runtime (TimesFM 2.5 200M, Chronos-2 120M, Chronos-3
+  25M–1.5B, Toto-2.0 export-only) and corrected every quoted model fact to
+  verified release values (TimesFM ONNX 928,507,482 bytes from the 858,824,468
+  byte zip, FP32 only; Chronos-2 478,545,310 bytes from the 448,286,652 byte
+  zip, 120M parameters; Chronos-3 Base 473M and Large 1.5B; Toto-2.0 313m
+  0.6415 normMASE on the 940-window subset). Removed the phantom TimesFM int8
+  path (int8 precision profiles, `--precision`, `TIMESFM_PRECISION` and its
+  tests) because no int8 release asset exists and dynamic int8 quantization
+  degraded accuracy. Fixed `publish:all` to stage packages through
+  `scripts/publish-packages.mjs` (rewriting `workspace:*`, validating
+  contents and publishing with provenance), deleted the stale `release` script
+  that contradicted the OIDC release workflow, raised the pnpm engine to
+  `>=12`, and documented the four model-release workflows, their tags and
+  asset names in `docs/MODEL-UPDATE.md`.
 - **Agentic advisor layer** (`packages/timesfm-core/src/agentic.ts`,
   `orchestration.ts`, `errors.ts`, `timesfm-cli`, `scripts/benchmark-advisor.mts`):
   new bounded tool-using `AgenticAdvisor` implementing `ForecastAdvisor` with
@@ -382,7 +402,7 @@ loss_best))` over the top-K finite-loss models and falls back to selection
 - **Chronos-3 Large fp16/int8 CPU path, third-party ONNX survey and agentic forecast advisor**
   (`scripts/export-chronos3-onnx.py`, `scripts/quantize-chronos3-onnx.py`,
   `packages/timesfm-core/src/forecast-advisor.ts`): the exporter gains
-  `--dtype float16` (Chronos-3 Large 1.1B loads in ~1.0 GB and exports in
+  `--dtype float16` (Chronos-3 Large 1.5B loads in ~1.0 GB and exports in
   190.8 s to a 31 MiB graph + 2.90 GB external data because fp32 export is
   OOM-killed in 8 GB and ONNX Runtime CPU has no fp16 MatMul/CastLike
   kernels). The new quantization script streams fp16 → fp32 and replaces each
@@ -464,7 +484,7 @@ loss_best))` over the top-K finite-loss models and falls back to selection
   `gift-eval` results CSV on the 21 overlapping configs. Added the
   native-context ablation (`--max-context 32768`: Small independent normMASE
   0.6422 → **0.6407**, MAE 151.51 → 149.38, WQL 0.1747 → 0.1764) and Base
-  (383M) CPU evaluation via the low-memory dynamo + external-data export
+  (473M) CPU evaluation via the low-memory dynamo + external-data export
   path; cross-learning is recorded in the entry above.
 - **Chronos-3 CSV forecasting in the CLI** (`@agentix-e/timesfm-cli`):
   `timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx`
@@ -527,7 +547,7 @@ loss_best))` over the top-K finite-loss models and falls back to selection
   was evaluated on CPU for Mini (46M: WQL 0.1774, normMASE 0.6448, MAE 149.59)
   and Small (156M: WQL **0.1747**, MASE **3.051**, normMASE **0.6422**), with
   equal-weight ensembles reaching normMASE **0.6413** (Small + Mini) and
-  **0.6443** (Chronos-2 + Small); Base (383M) is CPU-feasible with the
+  **0.6443** (Chronos-2 + Small); Base (473M) is CPU-feasible with the
   low-memory dynamo + external-data export path and Large remains impractical
   in the 8 GB CPU sandbox.
 - 32 new unit tests for the Chronos-3 backend (100% statements/branches/
@@ -547,7 +567,7 @@ loss_best))` over the top-K finite-loss models and falls back to selection
 - **Forecast ensembling (`packages/timesfm-core/src/ensemble.ts`)** — `combineQuantileForecasts` (weighted Vincentized averaging over point + q10..q90 with per-position finite-weight renormalization), `normalizeEnsembleWeights` and `AdaptiveEnsemble` (log-domain Hedge `w_i ← w_i·exp(−η·loss_i)` with `minWeight` floor, initial weights and `reset()`). Wired into `scripts/gift-eval-benchmark.mts`: `ensemble-equal` reaches WQL **0.1822** / normMASE **0.6580** vs 0.1913/0.6765 (TimesFM 2.5) and 0.1799/0.6621 (Chronos-2), with paired bootstrap geometric-mean WQL ratio 0.9715 [0.9605, 0.9837] vs TimesFM 2.5; fixed-weight and `(η, minWeight)` sweeps plus `--forecast-cache` forecast reuse are included in the report.
 - **`TimesFMModel.createForecastConfig(overrides?)`** — builds a config validated against the descriptor loaded with the model (`this.modelConfig`) instead of the canonical 16-patch default, removing the ambiguity when dynamic-sequence exports have a different patch capacity.
 - **Browser-safe core entry (`@agentix-e/timesfm-core/browser`)** — re-exports the full portable API without Node-only modules; `config.ts` and `model-descriptor.ts` now resolve `node:os`/`node:fs` dynamically with browser fallbacks (`navigator.deviceMemory`, `ENOENT`-compatible descriptor errors), and `@agentix-e/timesfm-web` re-exports this entry so `platform: browser` bundles exclude downloaders and Node built-ins.
-- **Real-browser E2E suite (`vitest.e2e.config.ts`, `packages/timesfm-web/test-e2e/`, `pnpm test:e2e`)** — esbuild browser bundle + Playwright/Chromium with COOP/COEP headers and onnxruntime-web WASM; deterministic tiny ONNX fixture covers the full pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, `webgpu → wasm` fallback and structured `InferenceError`s; optional `TIMESFM_WEB_E2E_MODEL` runs the full 885 MB model.
+- **Real-browser E2E suite (`vitest.e2e.config.ts`, `packages/timesfm-web/test-e2e/`, `pnpm test:e2e`)** — esbuild browser bundle + Playwright/Chromium with COOP/COEP headers and onnxruntime-web WASM; deterministic tiny ONNX fixture covers the full pipeline with exact numeric assertions, cross-patch autoregressive decoding, determinism, buffer preloading with progress events, `webgpu → wasm` fallback and structured `InferenceError`s; optional `TIMESFM_WEB_E2E_MODEL` runs the full 928.5 MB model.
 - **Chronos-2 patch-aligned context** — context width is rounded up to a multiple of the output patch size (16) with NaN left-padding and mask `0`, matching the graph's reshape contract while keeping the latest observation right-aligned.
 - **Rolling-origin accuracy suite (`packages/timesfm-core/src/benchmarks/accuracy.ts`)** — `buildAccuracyEpisodes`, `baselineForecast`, `scoreAccuracyForecast`, `toAccuracyForecastValues`, `evaluateAccuracySuite` and `ACCURACY_BASELINES`. Generates strictly causal windows with the shared cutoff rules, scores the model and naive/seasonal-naive/mean baselines with `giftEvalMetrics` on identical episodes, adds empirical 80% interval coverage, and reports model/baseline ratios (`mae_vs_naive`, `wql_vs_naive`, …).
 - **Accuracy benchmark (`scripts/accuracy-benchmark.mts`, `pnpm benchmark:accuracy`)** — evaluates bundled monthly/daily/hourly datasets and deterministic fixtures with a `--check` gate (`mae_vs_naive < 1`, `wql_vs_naive < 1`, `mase < 1`, 80% coverage in `0.70..0.95`); wired into the CI benchmark job with JSON/Markdown reports uploaded as artifacts.
