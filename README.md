@@ -453,8 +453,8 @@ TimesFM 2.5 0.6959 (WQL 0.175–0.184 for all five). The per-configuration
 winner is spread across models (Small 44/97, TimesFM 2.5 16, Chronos-2 13,
 Mini 13, Tiny 11), giving an in-sample per-configuration oracle bound of
 0.6431. The offline advisor (`benchmark-advisor.mts`, validation/holdout
-split 471/468 windows) matches Chronos-3 Small's held-out normMASE with
-per-config selection (0.6556 vs 0.6557) and reaches the best holdout MAE
+split 471/468 windows) is within 0.0002 of Chronos-3 Small's held-out normMASE
+with per-config selection (0.6562 vs 0.6560) and reaches the best holdout MAE
 (159.41).
 
 On the 21-configuration short-term ablation subset (940 windows) Chronos-3

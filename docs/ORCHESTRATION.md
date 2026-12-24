@@ -355,17 +355,19 @@ five models (TimesFM 2.5, Chronos-2, Chronos-3 Tiny/Mini/Small):
 
 | Plan                                  | Holdout WQL | Holdout normMASE | Holdout MAE |
 | ------------------------------------- | ----------: | ---------------: | ----------: |
-| Best fixed model (validation overall) |      0.0509 |           0.6805 |      174.80 |
-| Heuristic per-config selection        |      0.0519 |           0.6556 |      159.41 |
-| Chronos-3 Small alone (best single)   |      0.0521 |           0.6557 |      169.68 |
+| Best fixed model (validation overall) |      0.0509 |           0.6804 |      174.80 |
+| Heuristic per-config selection        |      0.0519 |           0.6562 |      159.41 |
+| Chronos-3 Small alone (best single)   |      0.0521 |           0.6560 |      169.68 |
 
-Per-configuration selection from validation evidence matches the best single
-model's normalized MASE, improves MAE over every single model, and does not
-lower WQL below the best fixed model. The in-sample oracle over the same five
-checkpoints (normalized MASE 0.6431 on the full 97-configuration sample) bounds
-the routing headroom; realizing it needs stronger validation evidence than 5
-windows per configuration, which is why the orchestration layer also supports
-supplying plans from a larger backtest or an LLM advisor. The benchmark's own
+Per-configuration selection from validation evidence lands within 0.0002
+normalized MASE of the best single model, improves MAE over every single
+model, and does not lower WQL below the best fixed model. The in-sample
+per-configuration oracle over the full 97-configuration sample (normalized MASE
+0.6431) bounds the routing headroom; on the holdout half the per-configuration
+oracle is 0.6268 (WQL 0.0489, MAE 152.11) and the per-window oracle is 0.6061.
+Realizing that headroom needs stronger validation evidence than 5 windows per
+configuration, which is why the orchestration layer also supports supplying
+plans from a larger backtest or an LLM advisor. The benchmark's own
 macro-averaged tables (different aggregation; see
 `docs/benchmark/GIFT-EVAL.md`) are not comparable in absolute value.
 

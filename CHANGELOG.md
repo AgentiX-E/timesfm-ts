@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Fix advisor scoring history and bound cache loading**
+  (`scripts/benchmark-advisor.mts`): cached forecasts are generated from the
+  context capped at `contextCap`, but MASE scaling and the seasonal-naive
+  baseline now use the full observed history from the subset, matching the
+  GIFT-Eval scorer and `scoreOrchestrationForecasts` (previously the history
+  was truncated to the context cap, which corrupted MASE denominators for 38
+  configurations and shifted holdout normalized MASE). Windows are now loaded
+  by streaming the JSONL and retaining only cache signatures, keeping memory
+  bounded on the 97-configuration subset. Corrected 97-configuration
+  validation/holdout results: Chronos-3 Small 0.6560, Mini 0.6630, Tiny
+  0.6692, Chronos-2 0.6804, TimesFM 2.5 0.6804, best fixed 0.6804, heuristic
+  per-config selection 0.6562 (WQL 0.0519, MAE 159.41), holdout per-config
+  oracle 0.6268.
 - **Generic `ForecastAdvisor` contract and injectable LLM hooks**
   (`packages/timesfm-core/src/orchestration.ts`): `orchestrateForecasts({ advisor })`
   now accepts any `ForecastAdvisor` (`readonly metric?` +
@@ -49,9 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/benchmark-advisor.mts` evaluates `best-fixed`, `heuristic` and
   optional `--llm` plans on alternating validation / holdout windows from a
   benchmark forecast cache (97 configs: validation 471 and holdout 468
-  windows at the 10-per-config cap — per-config selection matches
-  Chronos-3 Small's held-out normMASE 0.6556 vs 0.6557 and lowers MAE to
-  159.41; per-config oracle bound 0.6431). `.github/workflows/gift-eval.yml`
+  windows at the 10-per-config cap — per-config selection lands within 0.0002
+  of Chronos-3 Small's held-out normMASE, 0.6562 vs 0.6560, and lowers MAE to
+  159.41; full-sample per-config oracle bound 0.6431, holdout oracle 0.6268).
+  `.github/workflows/gift-eval.yml`
   runs the 97-config benchmark manually and, when `llm_provider` is
   `deepseek` or `zhipu`, evaluates the LLM advisor using repository secrets
   (`DEEPSEEK_API_KEY` / `ZHIPU_API_KEY`).

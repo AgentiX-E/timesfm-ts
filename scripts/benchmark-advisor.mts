@@ -134,23 +134,38 @@ for (const required of [values.data, values.cache]) {
   if (!fs.existsSync(required)) throw new Error(`File not found: ${required}`);
 }
 
-async function loadWindows(dataPath: string): Promise<RawWindow[]> {
+function windowSignature(window: RawWindow): string {
+  return `${window.config}|${window.item_id ?? ''}|${window.frequency}|${window.future.length}`;
+}
+
+/**
+ * Stream the JSONL subset and retain only the windows referenced by the cache
+ * signature list, keeping memory bounded on large 97-configuration subsets.
+ */
+async function loadWindows(dataPath: string, signatures: readonly string[]): Promise<RawWindow[]> {
+  const wanted = new Set(signatures);
+  const found = new Map<string, RawWindow>();
   const rl = readline.createInterface({
     input: fs.createReadStream(dataPath, 'utf-8'),
     crlfDelay: Infinity,
   });
-  const rows: RawWindow[] = [];
   for await (const line of rl) {
+    if (found.size === wanted.size) break;
     const trimmed = line.trim();
     if (!trimmed) continue;
-    rows.push(JSON.parse(trimmed) as RawWindow);
+    const row = JSON.parse(trimmed) as RawWindow;
+    const signature = windowSignature(row);
+    if (wanted.has(signature) && !found.has(signature)) found.set(signature, row);
   }
-  return rows;
-}
-
-function truncateContext(history: readonly number[], maxContext: number): number[] {
-  if (history.length <= maxContext) return [...history];
-  return history.slice(history.length - maxContext);
+  return signatures.map((signature) => {
+    const row = found.get(signature);
+    if (!row) {
+      throw new Error(
+        'Forecast cache does not match the current data selection; rerun the benchmark with the same arguments.',
+      );
+    }
+    return row;
+  });
 }
 
 async function main(): Promise<void> {
@@ -158,44 +173,18 @@ async function main(): Promise<void> {
   if (![1, 2, 3].includes(cache.schema)) {
     throw new Error(`Unsupported forecast cache schema: ${cache.schema}`);
   }
-  const raw = await loadWindows(values.data!);
-  // Same deterministic ordering and per-config cap as scripts/gift-eval-benchmark.mts.
-  raw.sort((a, b) =>
-    a.config === b.config ? a.item_id.localeCompare(b.item_id) : a.config.localeCompare(b.config),
-  );
+  // Cache window signatures are ordered exactly like the benchmark selection
+  // (configuration, then item id, capped at --limit-per-config).
+  const ordered = await loadWindows(values.data!, cache.windows);
   const configOrder: string[] = [];
-  const buckets = new Map<string, RawWindow[]>();
-  for (const window of raw) {
-    if (!buckets.has(window.config)) {
-      buckets.set(window.config, []);
+  const indicesByConfig = new Map<string, number[]>();
+  ordered.forEach((window, index) => {
+    if (!indicesByConfig.has(window.config)) {
+      indicesByConfig.set(window.config, []);
       configOrder.push(window.config);
     }
-    const bucket = buckets.get(window.config)!;
-    if (bucket.length < limitPerConfig) bucket.push(window);
-  }
-  configOrder.sort();
-  const ordered: RawWindow[] = [];
-  const indicesByConfig = new Map<string, number[]>();
-  for (const config of configOrder) {
-    const indices: number[] = [];
-    for (const window of buckets.get(config) ?? []) {
-      indices.push(ordered.length);
-      ordered.push(window);
-    }
-    indicesByConfig.set(config, indices);
-  }
-  const signature = ordered.map(
-    (w) => `${w.config}|${w.item_id ?? ''}|${w.frequency}|${w.future.length}`,
-  );
-  if (
-    cache.windows.length !== signature.length ||
-    cache.windows.some((sig, i) => sig !== signature[i])
-  ) {
-    throw new Error(
-      'Forecast cache does not match the current data/limit-per-config selection; ' +
-        'rerun the benchmark with the same arguments.',
-    );
-  }
+    indicesByConfig.get(window.config)!.push(index);
+  });
 
   const modelNames = Object.keys(cache.models).sort();
   if (modelNames.length < 2) {
@@ -206,7 +195,10 @@ async function main(): Promise<void> {
     id: `${window.config}#${index}`,
     group: window.config,
     frequency: window.frequency,
-    history: truncateContext(window.history, maxContext),
+    // Cached forecasts were produced from the context truncated to the cache
+    // cap; MASE scaling and the seasonal-naive baseline must still use the
+    // full observed history, exactly like the GIFT-Eval scorer.
+    history: window.history,
     horizon: window.future.length,
     future: window.future,
   });

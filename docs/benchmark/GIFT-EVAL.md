@@ -330,25 +330,27 @@ plan ranking is the valid comparison.
 
 | Model / plan                          |    WQL | normMASE (geo) |        MAE | Decisions |
 | ------------------------------------- | -----: | -------------: | ---------: | --------: |
-| chronos-3-small (single, holdout)     | 0.0521 |     **0.6557** |     169.68 |         – |
+| chronos-3-small (single, holdout)     | 0.0521 |     **0.6560** |     169.68 |         – |
 | chronos-3-mini (single, holdout)      | 0.0507 |         0.6630 |     166.89 |         – |
-| chronos-3-tiny (single, holdout)      | 0.0514 |         0.6690 |     158.92 |         – |
-| chronos-2 (single, holdout)           | 0.0511 |         0.6801 |     161.08 |         – |
-| timesfm-2.5 (single, holdout)         | 0.0509 |         0.6805 |     174.80 |         – |
-| Best fixed model (validation overall) | 0.0509 |         0.6805 |     174.80 |         0 |
-| Heuristic per-config selection        | 0.0519 |         0.6556 | **159.41** |        97 |
+| chronos-3-tiny (single, holdout)      | 0.0514 |         0.6692 |     158.92 |         – |
+| chronos-2 (single, holdout)           | 0.0511 |         0.6804 |     161.08 |         – |
+| timesfm-2.5 (single, holdout)         | 0.0509 |         0.6804 |     174.80 |         – |
+| Best fixed model (validation overall) | 0.0509 |         0.6804 |     174.80 |         0 |
+| Heuristic per-config selection        | 0.0519 |         0.6562 | **159.41** |        97 |
 
-Per-configuration selection from validation evidence matches Chronos-3 Small's
-held-out normalized MASE (0.6556 vs 0.6557) and lowers holdout MAE to 159.41
-(best of all plans), at the cost of 0.0010 WQL versus the best fixed model.
-The validation half is only 5 windows per configuration, so selection noise is
-large. The per-configuration winner is spread across all five checkpoints
-(Small 44/97, TimesFM 2.5 16, Chronos-2 13, Mini 13, Tiny 11 by normalized
-MASE; Small 39/97, TimesFM 16, Chronos-2 14, Mini 16, Tiny 12 by WQL), and an
-in-sample per-configuration oracle over the five checkpoints reaches
-normalized MASE **0.6431** (WQL 0.2044, MAE 209.98) — an upper bound on
-config-level routing headroom that requires better validation evidence (or
-the LLM advisor) to realize. The optional `--llm` path uses an
+Per-configuration selection from validation evidence lands within 0.0002 of
+Chronos-3 Small's held-out normalized MASE (0.6562 vs 0.6560) and lowers
+holdout MAE to 159.41 (best of all plans), at the cost of 0.0010 WQL versus the
+best fixed model. The validation half is only 5 windows per configuration, so
+selection noise is large. The per-configuration winner is spread across all
+five checkpoints (Small 44/97, TimesFM 2.5 16, Chronos-2 13, Mini 13, Tiny 11
+by normalized MASE; Small 39/97, TimesFM 16, Chronos-2 14, Mini 16, Tiny 12 by
+WQL), and on the full 10-window sample an in-sample per-configuration oracle
+over the five checkpoints reaches normalized MASE **0.6431** (macro WQL 0.2044,
+MAE 209.98). On the holdout half the per-configuration oracle is 0.6268 (WQL
+0.0489, MAE 152.11) and the per-window oracle is 0.6061 — upper bounds on
+config-level routing headroom that require better validation evidence (or the
+LLM advisor) to realize. The optional `--llm` path uses an
 OpenAI-compatible endpoint, sends only series profiles and metric evidence
 (`buildAdvisorInput`; no raw observations or labels), validates the returned
 JSON plan strictly and falls back to the heuristic plan on failure; the
@@ -981,8 +983,8 @@ Notes on interpreting the numbers:
      `heuristicAdvisorPlan`, `LlmForecastAdvisor`, `orchestrateForecasts`,
      `scripts/benchmark-advisor.mts`); per-configuration winner diversity gives
      an in-sample oracle bound of 0.6431, and on the 471/468 validation/holdout
-     split per-config selection matches Small's held-out normMASE (0.6556 vs
-     0.6557) with the best holdout MAE (159.41).
+     split per-config selection lands within 0.0002 of Small's held-out
+     normMASE (0.6562 vs 0.6560) with the best holdout MAE (159.41).
   7. **Remaining**: run the full 50-window 97-configuration replication (in
      progress; ≈2.6 h on CPU) and the 25/25 validation/holdout advisor
      evaluation, measure the LLM advisor (`deepseek-chat` / `glm-4-flash`) via
@@ -1054,7 +1056,11 @@ Notes on interpreting the numbers:
   (validation) and odd (holdout) windows, derives plans from validation
   evidence only and scores them on holdout; at the 10-window cap that leaves
   only 5 validation windows per configuration, so per-config selection is
-  noisy (held-out normMASE matches the best single model, MAE improves).
+  noisy (held-out normMASE is within 0.0002 of the best single model while MAE
+  improves; the holdout per-configuration oracle is 0.6268 and the per-window
+  oracle 0.6061). Scoring uses the full observed history for MASE scaling and
+  the seasonal-naive baseline even though cached forecasts were generated from
+  the context-capped series.
   `scripts/benchmark-advisor.mts` reports the orchestration scorer's pooled
   WQL (not macro-over-config WQL), so its absolute WQL values are not
   comparable to the benchmark table; plan rankings and normalized MASE are.
