@@ -402,7 +402,12 @@ keyed by `model\0seriesId`, and per-model GIFT-Eval metric summaries;
 `buildAdvisorInput` condenses a run into aggregate per-group evidence (mean
 `SeriesProfile` plus per-model metric summaries, no raw observations);
 `heuristicAdvisorPlan` selects the lowest-loss model per group with a
-runner-up-margin confidence; `orchestrateForecasts` accepts any
+runner-up-margin confidence or emits top-K scale-free softmax ensemble weights
+when `policy: 'blend'` is requested (measured holdout normMASE 0.6537 vs 0.6562
+for selection and 0.6560 for the best single model); `createRollingOriginSeries`
+cuts causal rolling-origin windows from each history tail and
+`orchestrateForecasts({ backtest })` uses them as evidence for unlabeled
+series; `orchestrateForecasts` accepts any
 `ForecastAdvisor` implementation (`createForecastAdvisor` adapts a plain
 function, and `AdvisorPlan.source` records `'custom'` for host-supplied plans);
 `LlmForecastAdvisor` implements that contract over a provider-agnostic
@@ -415,7 +420,8 @@ the API key in the `Authorization` header only and never in errors);
 `parseAdvisorPlan` strictly validates modes, group/model names, duplicate
 decisions, non-negative normalized weights and bounded confidence/rationale;
 `applyAdvisorPlan` selects models or blends weighted quantiles via
-`combineQuantileForecasts`, recording per-series choices and errors; and
+`combineQuantileForecasts`, skipping failed known members and renormalizing
+the remaining weights while recording per-series choices and errors; and
 `scoreOrchestrationForecasts` / `normalizedMaseForForecasts` evaluate the
 recommended forecasts against the seasonal-naive baseline with the GIFT-Eval
 geometric normMASE. `orchestrateForecasts` chains run → evidence → plan →
@@ -425,8 +431,8 @@ configuration, transport errors, timeouts, invalid JSON and schema
 violations. `docs/ORCHESTRATION.md` documents semantics, security and
 deployment (plans store only models/weights and can be applied to new series
 by group id); `scripts/benchmark-advisor.mts` evaluates best-fixed,
-heuristic and optional LLM plans on a validation/holdout window split using
-cached benchmark forecasts.
+heuristic selection, heuristic softmax blend and optional LLM plans on a
+validation/holdout window split using cached benchmark forecasts.
 
 ---
 
