@@ -784,16 +784,40 @@ export interface AdvisorDecision {
   readonly rationale: string;
 }
 
+/** One tool call recorded by the agentic advisor (audit trail). */
+export interface AdvisorTraceEntry {
+  readonly step: number;
+  readonly tool: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  /** Bounded observation text returned by the tool. */
+  readonly content: string;
+  readonly error?: string;
+}
+
 /** A validated recommendation plan produced by an advisor. */
 export interface AdvisorPlan {
   /** `learned` is produced by {@link LearnedRouterAdvisor}; `custom` by host advisors. */
-  readonly source: 'llm' | 'heuristic' | 'learned' | 'custom';
+  readonly source: 'llm' | 'heuristic' | 'learned' | 'agentic' | 'custom';
   readonly metric: AdvisorMetric;
   readonly defaultModel: string;
   readonly decisions: readonly AdvisorDecision[];
   readonly rationale: string;
   /** Model or advisor identifier for `llm`, `learned` or `custom` plans. */
   readonly model?: string;
+  /** Optional bounded tool-call transcript for `agentic` plans. */
+  readonly trace?: readonly AdvisorTraceEntry[];
+}
+
+/**
+ * Optional validation/backtest context passed to advisors that need to
+ * simulate candidate plans on the same evidence they recommend from.  The
+ * run and series are always validation/backtest windows (never the target
+ * series being forecast), so using them keeps the advisor label-free with
+ * respect to the forecast horizon.
+ */
+export interface AdvisorRecommendContext {
+  readonly validationRun?: OrchestrationRunResult;
+  readonly validationSeries?: readonly OrchestrationSeries[];
 }
 
 /**
@@ -808,7 +832,11 @@ export interface ForecastAdvisor {
   /** Default metric used when the pipeline does not pass an explicit one. */
   readonly metric?: AdvisorMetric;
   /** Produce a recommendation plan for the given label-free evidence. */
-  recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan>;
+  recommend(
+    input: AdvisorInput,
+    metricOverride?: AdvisorMetric,
+    context?: AdvisorRecommendContext,
+  ): Promise<AdvisorPlan>;
 }
 
 /** Options for {@link createForecastAdvisor}. */
@@ -1486,7 +1514,7 @@ function extractCodeFence(text: string): string | null {
  * leading/trailing prose around a single top-level object.  Returns
  * `undefined` when no candidate parses.
  */
-function parseJsonObjectCandidate(content: string): unknown {
+export function parseJsonObjectCandidate(content: string): unknown {
   const trimmed = content.trim();
   const candidates: string[] = [trimmed];
   const fence = extractCodeFence(trimmed);
@@ -2030,6 +2058,7 @@ export async function orchestrateForecasts(
   const run = await runParallelOrchestration(options);
   let backtest: OrchestrationBacktest | undefined;
   let input: AdvisorInput;
+  let validationContext: AdvisorRecommendContext | undefined;
   if (windows !== null) {
     const backtestRun = await runParallelOrchestration({
       models: options.models,
@@ -2059,11 +2088,12 @@ export async function orchestrateForecasts(
       run: backtestRun,
       input: backtestInput,
     };
+    validationContext = { validationRun: backtestRun, validationSeries: windows };
   } else {
     input = buildAdvisorInput(run, options.series, metric);
   }
   const plan = options.advisor
-    ? await options.advisor.recommend(input, options.metric)
+    ? await options.advisor.recommend(input, options.metric, validationContext)
     : heuristicAdvisorPlan(input, metric, options.heuristic);
   const application = applyAdvisorPlan({
     plan,

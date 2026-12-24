@@ -429,7 +429,11 @@ program
   .option('--frequency <freq>', 'Sampling frequency for MASE scaling', 'D')
   .option('--group <id>', 'Group id shared by all series', 'csv')
   .option('--metric <name>', 'Advisor metric: wql, mase or mae', 'wql')
-  .option('--advisor <kind>', 'Advisor: heuristic, learned or llm', 'heuristic')
+  .option(
+    '--advisor <kind>',
+    'Advisor: heuristic, learned, llm, agentic or agentic-llm',
+    'heuristic',
+  )
   .option('--heuristic-policy <policy>', 'Heuristic policy: select or blend')
   .option('--heuristic-temperature <n>', 'Heuristic blend softmax temperature', (v: string) =>
     parseFloat(v),
@@ -458,6 +462,21 @@ program
   .option('--llm-retries <n>', 'Retries for transient LLM failures', (v: string) => parseInt(v, 10))
   .option('--llm-retry-delay-ms <n>', 'Delay between LLM retries in ms', (v: string) =>
     parseInt(v, 10),
+  )
+  .option(
+    '--agentic-max-steps <n>',
+    'Maximum tool-loop steps for the agentic advisor',
+    (v: string) => parseInt(v, 10),
+  )
+  .option(
+    '--agentic-gate <n>',
+    'Confidence gate evaluated by the deterministic agent policy',
+    (v: string) => parseFloat(v),
+  )
+  .option(
+    '--agentic-bootstrap-samples <n>',
+    'Bootstrap resamples used by the deterministic agent policy',
+    (v: string) => parseInt(v, 10),
   )
   .option('--context <number>', 'Shared context cap in steps', (v: string) => parseInt(v, 10))
   .option('--concurrency <number>', 'Concurrent forecast jobs', (v: string) => parseInt(v, 10))
@@ -516,7 +535,7 @@ program
         maxContext: (options.context as number) ?? 2048,
         models,
         metric: options.metric as 'wql' | 'mase' | 'mae',
-        advisor: options.advisor as 'heuristic' | 'learned' | 'llm',
+        advisor: options.advisor as 'heuristic' | 'learned' | 'llm' | 'agentic' | 'agentic-llm',
         ...(Object.keys(heuristicOptions).length > 0 ? { heuristic: heuristicOptions } : {}),
         routerModelPath: options.routerModel as string | undefined,
         learnedMode: options.learnedMode as 'select' | 'blend',
@@ -537,6 +556,15 @@ program
         ...(options.llmRetries !== undefined ? { llmRetries: options.llmRetries as number } : {}),
         ...(options.llmRetryDelayMs !== undefined
           ? { llmRetryDelayMs: options.llmRetryDelayMs as number }
+          : {}),
+        ...(options.agenticMaxSteps !== undefined
+          ? { agenticMaxSteps: options.agenticMaxSteps as number }
+          : {}),
+        ...(options.agenticGate !== undefined
+          ? { agenticGate: options.agenticGate as number }
+          : {}),
+        ...(options.agenticBootstrapSamples !== undefined
+          ? { agenticBootstrapSamples: options.agenticBootstrapSamples as number }
           : {}),
         ...(options.backtest === false
           ? { backtest: null }

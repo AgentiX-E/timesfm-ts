@@ -895,6 +895,7 @@ const advised = await orchestrateForecasts({ models, series, advisor });
 - `orchestrateForecasts({ advisor })` accepts any `ForecastAdvisor`; `createForecastAdvisor` adapts a host function (optimizer, remote service) and plans it returns use `source: 'custom'`. `LlmForecastAdvisor` implements the same contract and additionally supports custom `buildPrompt` / `parsePlan` hooks plus any `AdvisorLlmClient` transport.
 - `LearnedRouterAdvisor` is the built-in learned router: `extractRouterFeatures` builds a 48 + 3K label-free feature vector per series, `fitLearnedRouter` trains one ridge regression per model from `buildLearnedRouterSamples` (leave-one-out group evidence), `LearnedRouterModel` predicts/chooses/weights models and round-trips through validated JSON, and the advisor emits per-series `select` or `blend` decisions (`source: 'learned'`). Series decisions take precedence over group and global decisions (`resolveAdvisorDecision`), and `orchestrateForecasts({ backtest })` combines backtest group evidence with production-run series features. No pre-fitted weights are shipped; on the 97-config × 50-window holdout the built-in ridge router reaches 0.6811 / 0.0707 / 851.52 (WQL objective) and 0.6843 / 0.0736 / 933.61 (MASE objective), behind best-fixed Small (0.6815 / 0.0683 / 764.63).
 - `LlmForecastAdvisor` validates responses strictly (`parseAdvisorPlan` rejects unknown groups/models, duplicate decisions, invalid modes and weights) and falls back to the heuristic (selection by default, or `heuristic: { policy: 'blend' }`) when the endpoint fails unless `allowFallback: false`; failures raise `LlmAdvisorError` (`ERR_LLM_ADVISOR`).
+- `AgenticAdvisor` runs a bounded tool-using loop over label-free evidence: `AgentTool` tools (`model_overview`, `list_groups`, `group_metrics`, `bootstrap_margins`, `evaluate_candidate`) feed a deterministic CPU policy (`createDeterministicAgentPolicy`) or an LLM ReAct policy (`createLlmAgentPolicy` over any `AdvisorLlmClient`), and the reserved `submit_plan` action records an audit `trace` on the plan. `orchestrateForecasts({ backtest })` passes the validation run/series as `AdvisorRecommendContext`; failures fall back to the heuristic unless `allowFallback: false` (`AgenticAdvisorError`, `ERR_AGENTIC_ADVISOR`). On the 97-config × 50-window holdout the deterministic agent reproduces the heuristic selection on both objectives (WQL 0.0685 / normMASE 0.6885 / MAE 767.34; MASE 0.0691 / 0.6819 / 767.34) with an 8-step trace. `scripts/benchmark-gate-stability.mts` sweeps the confidence gate across validation fractions and seeds; the default stays `minConfidence: 0`.
 - Plans contain only group ids, model names and weights, so a plan built from a labeled rolling-origin backtest (or built-in `backtest` windows) can be saved and applied later to new unlabeled series in the same group; groups without a decision use `plan.defaultModel`. The recommended blend configuration uses MASE evidence (`metric: 'mase'`) with `policy: 'blend'`.
 
 ---
@@ -969,12 +970,19 @@ npx @agentix-e/timesfm-cli orchestrate --horizon 24 \
 TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 TIMESFM_LLM_MODEL=deepseek-chat \
 TIMESFM_LLM_API_KEY=... npx @agentix-e/timesfm-cli orchestrate \
   --horizon 24 --models timesfm,chronos2 --advisor llm input.csv
+
+# Deterministic agentic advisor (CPU tool loop with an audit trace)
+npx @agentix-e/timesfm-cli orchestrate --horizon 24 \
+  --models timesfm,chronos2,chronos3 --advisor agentic \
+  --agentic-gate 0.05 --agentic-max-steps 8 input.csv
 ```
 
 `orchestrate` cuts a causal rolling-origin backtest from each history
 (`--backtest-folds`, disable with `--no-backtest`), derives a routing plan with
-the heuristic, a serialized learned router or an OpenAI-compatible LLM advisor,
-and writes JSON (`plan`, per-series `model`/`weights`, `point_forecast`,
+the heuristic, a serialized learned router, an OpenAI-compatible LLM advisor or
+the deterministic/LLM agentic advisor (`--advisor agentic|agentic-llm`,
+`--agentic-gate`, `--agentic-max-steps`, `--agentic-bootstrap-samples`), and
+writes JSON (`plan`, per-series `model`/`weights`, `point_forecast`,
 `q10`..`q90`, `models_summary`, `backtest`) or CSV. Heuristic selection can be
 tuned with `--heuristic-policy`, `--heuristic-temperature`,
 `--heuristic-top-k` and the confidence gate `--heuristic-min-confidence`

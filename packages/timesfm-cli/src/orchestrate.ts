@@ -13,8 +13,11 @@ import * as fs from 'node:fs';
 import { stringify } from 'csv-stringify/sync';
 
 import {
-  createOpenAiCompatibleAdvisorClient,
+  AgenticAdvisor,
+  createDeterministicAgentPolicy,
   createForecastConfig,
+  createLlmAgentPolicy,
+  createOpenAiCompatibleAdvisorClient,
   defaultModelPath,
   heuristicAdvisorPlan,
   LearnedRouterAdvisor,
@@ -89,7 +92,7 @@ export interface OrchestrateModelFactories {
 }
 
 /** Advisor strategies supported by the CLI. */
-export type OrchestrateAdvisorKind = 'heuristic' | 'learned' | 'llm';
+export type OrchestrateAdvisorKind = 'heuristic' | 'learned' | 'llm' | 'agentic' | 'agentic-llm';
 
 /** Rolling-origin backtest configuration. */
 export interface OrchestrateBacktestOptions {
@@ -126,6 +129,12 @@ export interface OrchestrateCSVOptions {
   readonly llmMaxTokens?: number;
   readonly llmRetries?: number;
   readonly llmRetryDelayMs?: number;
+  /** Maximum tool-loop steps for the agentic advisor (default 8). */
+  readonly agenticMaxSteps?: number;
+  /** Confidence gate evaluated by the deterministic agent policy (default 0.05). */
+  readonly agenticGate?: number;
+  /** Bootstrap resamples used by the deterministic agent policy (default 200). */
+  readonly agenticBootstrapSamples?: number;
   /** Rolling-origin backtest options; `null` disables backtesting. */
   readonly backtest?: OrchestrateBacktestOptions | null;
   readonly concurrency?: number;
@@ -159,7 +168,13 @@ const MODEL_NAMES: Readonly<Record<OrchestrateModelKind, string>> = {
 };
 
 const VALID_KINDS: readonly OrchestrateModelKind[] = ['timesfm', 'chronos2', 'chronos3'];
-const VALID_ADVISORS: readonly OrchestrateAdvisorKind[] = ['heuristic', 'learned', 'llm'];
+const VALID_ADVISORS: readonly OrchestrateAdvisorKind[] = [
+  'heuristic',
+  'learned',
+  'llm',
+  'agentic',
+  'agentic-llm',
+];
 const QUANTILE_KEYS = ['q10', 'q20', 'q30', 'q40', 'q50', 'q60', 'q70', 'q80', 'q90'] as const;
 
 /** Normalize a model display name and validate the spec. */
@@ -351,6 +366,49 @@ function resolveAdvisor(
         ? { temperature: options.learnedTemperature }
         : {}),
       ...(options.learnedTopK !== undefined ? { topK: options.learnedTopK } : {}),
+      ...(options.heuristic !== undefined ? { fallback: options.heuristic } : {}),
+    });
+  }
+  if (kind === 'agentic' || kind === 'agentic-llm') {
+    const maxSteps = options.agenticMaxSteps ?? 8;
+    if (!Number.isInteger(maxSteps) || maxSteps < 1) {
+      throw new Error(`agenticMaxSteps must be a positive integer, got ${String(maxSteps)}.`);
+    }
+    if (kind === 'agentic') {
+      const gate = options.agenticGate ?? 0.05;
+      if (!Number.isFinite(gate) || gate < 0 || gate > 1) {
+        throw new Error(`agenticGate must be a number in [0, 1], got ${String(gate)}.`);
+      }
+      const bootstrapSamples = options.agenticBootstrapSamples ?? 200;
+      if (!Number.isInteger(bootstrapSamples) || bootstrapSamples < 1) {
+        throw new Error(
+          `agenticBootstrapSamples must be a positive integer, got ${String(bootstrapSamples)}.`,
+        );
+      }
+      return new AgenticAdvisor({
+        metric,
+        maxSteps,
+        policy: createDeterministicAgentPolicy({ gate, bootstrapSamples }),
+        ...(options.heuristic !== undefined ? { fallback: options.heuristic } : {}),
+      });
+    }
+    const client =
+      options.llmClient ??
+      createOpenAiCompatibleAdvisorClient({
+        ...(options.llmBaseUrl !== undefined ? { baseUrl: options.llmBaseUrl } : {}),
+        ...(options.llmModel !== undefined ? { model: options.llmModel } : {}),
+        ...(options.llmApiKey !== undefined ? { apiKey: options.llmApiKey } : {}),
+        ...(options.llmTimeoutMs !== undefined ? { timeoutMs: options.llmTimeoutMs } : {}),
+        ...(options.llmMaxTokens !== undefined ? { maxTokens: options.llmMaxTokens } : {}),
+        ...(options.llmRetries !== undefined ? { retries: options.llmRetries } : {}),
+        ...(options.llmRetryDelayMs !== undefined ? { retryDelayMs: options.llmRetryDelayMs } : {}),
+        ...(options.llmFetchFn !== undefined ? { fetchFn: options.llmFetchFn } : {}),
+      });
+    return new AgenticAdvisor({
+      metric,
+      maxSteps,
+      policy: createLlmAgentPolicy(client),
+      model: client.model ?? options.llmModel ?? 'agentic-llm',
       ...(options.heuristic !== undefined ? { fallback: options.heuristic } : {}),
     });
   }

@@ -54,6 +54,8 @@ export const ERROR_CODES = {
   FORECASTER_DISPOSED: 'ERR_FORECASTER_DISPOSED',
   /** LLM advisor request, response or configuration failed. */
   LLM_ADVISOR: 'ERR_LLM_ADVISOR',
+  /** Agentic advisor tool loop, policy or plan validation failed. */
+  AGENTIC_ADVISOR: 'ERR_AGENTIC_ADVISOR',
 } as const;
 
 /** Union of all stable error codes. */
@@ -258,5 +260,17 @@ export class LlmAdvisorError extends TimesFMError {
   ) {
     super(message, ERROR_CODES.LLM_ADVISOR);
     this.name = 'LlmAdvisorError';
+  }
+}
+
+/**
+ * Agentic advisor failure (invalid tool loop configuration, exhausted step
+ * budget without a submitted plan, or an invalid submitted plan when fallback
+ * is disabled).
+ */
+export class AgenticAdvisorError extends TimesFMError {
+  constructor(message: string) {
+    super(message, ERROR_CODES.AGENTIC_ADVISOR);
+    this.name = 'AgenticAdvisorError';
   }
 }

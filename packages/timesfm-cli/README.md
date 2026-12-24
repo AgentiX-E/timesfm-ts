@@ -73,6 +73,18 @@ TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
 TIMESFM_LLM_MODEL=deepseek-chat \
 TIMESFM_LLM_API_KEY=... \
 timesfm orchestrate --horizon 24 --models timesfm,chronos2 --advisor llm data.csv
+
+# Deterministic tool-using agentic advisor (CPU, auditable trace)
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --advisor agentic --agentic-gate 0.05 --agentic-max-steps 8 \
+  --agentic-bootstrap-samples 200 data.csv
+
+# Agentic advisor with an LLM policy on the same tool loop
+TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
+TIMESFM_LLM_MODEL=deepseek-chat \
+TIMESFM_LLM_API_KEY=... \
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --advisor agentic-llm --agentic-max-steps 12 data.csv
 ```
 
 ## Multi-Model Orchestration
@@ -82,38 +94,41 @@ series, cuts a causal rolling-origin backtest from each history to score the
 candidates without future labels, derives a routing plan and writes the
 recommended forecasts.
 
-| Option                                | Description                                                        |
-| ------------------------------------- | ------------------------------------------------------------------ |
-| `-H, --horizon <n>`                   | Forecast horizon (required)                                        |
-| `--models <list>`                     | Comma-separated backends: `timesfm,chronos2,chronos3` (default)    |
-| `--timesfm-model <path>`              | TimesFM ONNX path (default: cached model)                          |
-| `--chronos2-model <path>`             | Chronos-2 ONNX path (default: cached model)                        |
-| `--chronos3-model <path>`             | Chronos-3 ONNX path (default: cached small model)                  |
-| `--metric <wql\|mase\|mae>`           | Advisor metric (default `wql`)                                     |
-| `--advisor <heuristic\|learned\|llm>` | Routing strategy (default `heuristic`)                             |
-| `--heuristic-policy <select\|blend>`  | Heuristic selection or top-K softmax blend (default `select`)      |
-| `--heuristic-temperature <n>`         | Softmax temperature for heuristic blends                           |
-| `--heuristic-top-k <n>`               | Models mixed by heuristic blends                                   |
-| `--heuristic-min-confidence <n>`      | Confidence gate in `[0, 1]`; low-margin groups inherit the default |
-| `--router-model <path>`               | Serialized `LearnedRouterModel` JSON (required for `learned`)      |
-| `--learned-mode <select\|blend>`      | Per-series selection or top-K softmax blend (default `select`)     |
-| `--learned-temperature <n>`           | Softmax temperature for learned blends                             |
-| `--learned-top-k <n>`                 | Models mixed by learned blends                                     |
-| `--llm-base-url <url>`                | OpenAI-compatible base URL (default `TIMESFM_LLM_BASE_URL`)        |
-| `--llm-model <model>`                 | LLM model id (default `TIMESFM_LLM_MODEL`)                         |
-| `--llm-timeout-ms <n>`                | Per-request timeout (default 30000)                                |
-| `--llm-max-tokens <n>`                | Optional completion token cap                                      |
-| `-d, --date-col <name>`               | Date column (default `date`)                                       |
-| `-v, --value-cols <names>`            | Comma-separated value columns (default: all numeric)               |
-| `--frequency <freq>`                  | Sampling frequency for MASE scaling (default `D`)                  |
-| `--group <id>`                        | Group id shared by the series (default `csv`)                      |
-| `--context <n>`                       | Shared context cap in steps (default 2048)                         |
-| `--concurrency <n>`                   | Concurrent forecast jobs (default 1)                               |
-| `--backtest-folds <n>`                | Rolling-origin backtest folds (default 1)                          |
-| `--no-backtest`                       | Disable backtesting (only useful with pre-labelled future values)  |
-| `--trend-differencing`                | Enable Chronos-3 trend differencing                                |
-| `-o, --output <path>`                 | Output file (default stdout)                                       |
-| `--output-format <json\|csv>`         | Output format (default `json`)                                     |
+| Option                               | Description                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| `-H, --horizon <n>`                  | Forecast horizon (required)                                                     |
+| `--models <list>`                    | Comma-separated backends: `timesfm,chronos2,chronos3` (default)                 |
+| `--timesfm-model <path>`             | TimesFM ONNX path (default: cached model)                                       |
+| `--chronos2-model <path>`            | Chronos-2 ONNX path (default: cached model)                                     |
+| `--chronos3-model <path>`            | Chronos-3 ONNX path (default: cached small model)                               |
+| `--metric <wql\|mase\|mae>`          | Advisor metric (default `wql`)                                                  |
+| `--advisor <kind>`                   | `heuristic`, `learned`, `llm`, `agentic` or `agentic-llm` (default `heuristic`) |
+| `--heuristic-policy <select\|blend>` | Heuristic selection or top-K softmax blend (default `select`)                   |
+| `--heuristic-temperature <n>`        | Softmax temperature for heuristic blends                                        |
+| `--heuristic-top-k <n>`              | Models mixed by heuristic blends                                                |
+| `--heuristic-min-confidence <n>`     | Confidence gate in `[0, 1]`; low-margin groups inherit the default              |
+| `--router-model <path>`              | Serialized `LearnedRouterModel` JSON (required for `learned`)                   |
+| `--learned-mode <select\|blend>`     | Per-series selection or top-K softmax blend (default `select`)                  |
+| `--learned-temperature <n>`          | Softmax temperature for learned blends                                          |
+| `--learned-top-k <n>`                | Models mixed by learned blends                                                  |
+| `--llm-base-url <url>`               | OpenAI-compatible base URL (default `TIMESFM_LLM_BASE_URL`)                     |
+| `--llm-model <model>`                | LLM model id (default `TIMESFM_LLM_MODEL`)                                      |
+| `--llm-timeout-ms <n>`               | Per-request timeout (default 30000)                                             |
+| `--llm-max-tokens <n>`               | Optional completion token cap                                                   |
+| `--agentic-max-steps <n>`            | Agentic tool-loop step budget (default 8)                                       |
+| `--agentic-gate <n>`                 | Confidence gate evaluated by the deterministic agent (default 0.05)             |
+| `--agentic-bootstrap-samples <n>`    | Bootstrap resamples for agentic group screening (default 200)                   |
+| `-d, --date-col <name>`              | Date column (default `date`)                                                    |
+| `-v, --value-cols <names>`           | Comma-separated value columns (default: all numeric)                            |
+| `--frequency <freq>`                 | Sampling frequency for MASE scaling (default `D`)                               |
+| `--group <id>`                       | Group id shared by the series (default `csv`)                                   |
+| `--context <n>`                      | Shared context cap in steps (default 2048)                                      |
+| `--concurrency <n>`                  | Concurrent forecast jobs (default 1)                                            |
+| `--backtest-folds <n>`               | Rolling-origin backtest folds (default 1)                                       |
+| `--no-backtest`                      | Disable backtesting (only useful with pre-labelled future values)               |
+| `--trend-differencing`               | Enable Chronos-3 trend differencing                                             |
+| `-o, --output <path>`                | Output file (default stdout)                                                    |
+| `--output-format <json\|csv>`        | Output format (default `json`)                                                  |
 
 JSON output contains the `plan` (source, metric, decisions, rationale), per
 series `model`/`weights`/`confidence`/`rationale`, `point_forecast` and the
@@ -124,8 +139,13 @@ point_forecast, q10, q50, q90`.
 The LLM advisor reads credentials only from `TIMESFM_LLM_API_KEY` (never from
 flags or files), sends only aggregate validation metrics and label-free series
 profiles, validates the JSON plan strictly and falls back to the deterministic
-heuristic on transport or parsing failures. Any host can bypass the CLI
-plumbing and inject its own `ForecastAdvisor` through the programmatic API.
+heuristic on transport or parsing failures. `--advisor agentic` runs the
+deterministic tool loop on CPU (model overview, paired bootstrap screening,
+candidate evaluation on the backtest and `submit_plan`), while
+`--advisor agentic-llm` drives the same tools and audit trace with the LLM
+policy; both emit the plan's `trace` in JSON output and fall back to the
+heuristic plan when the loop fails. Any host can bypass the CLI plumbing and
+inject its own `ForecastAdvisor` through the programmatic API.
 
 ## Backends
 

@@ -31,6 +31,14 @@ orchestration layer makes that routing explicit, reproducible and testable:
   OpenAI-compatible chat-completions endpoint (DeepSeek, a local server, etc.)
   behind a provider-agnostic `AdvisorLlmClient` interface with injectable
   prompt-builder and response-parser hooks.
+- **Agentic tool-using advisor** — `AgenticAdvisor` runs a bounded ReAct-style
+  loop over label-free evidence with an injectable `AgentTool` registry and
+  policy. The built-in deterministic policy calls `model_overview`,
+  `bootstrap_margins` and `evaluate_candidate` on CPU, then submits the
+  best-scoring candidate through the reserved `submit_plan` action; an
+  `AdvisorLlmClient`-backed policy (`createLlmAgentPolicy`) drives the same
+  loop with any OpenAI-compatible model. Every step is recorded in the plan's
+  audit `trace`.
 - **Learned routing** — `LearnedRouterAdvisor` trains a dependency-free ridge
   router on label-free per-series features plus validation evidence
   (`extractRouterFeatures`, `fitLearnedRouter`,
@@ -62,11 +70,11 @@ OrchestrationSeries[] ──► runParallelOrchestration() ──► Orchestrati
               ┌───────────┴────────────┐
               ▼                        ▼
    heuristicAdvisorPlan()     ForecastAdvisor.recommend()
-              │                        │ (LlmForecastAdvisor, LearnedRouterAdvisor
-              │                        │  or custom)
+              │                        │ (LlmForecastAdvisor, AgenticAdvisor,
+              │                        │  LearnedRouterAdvisor or custom)
               └───────────┬────────────┘
                           ▼
-                    AdvisorPlan
+                    AdvisorPlan (+ optional audit trace)
                           │
                           ▼
                   applyAdvisorPlan() ──► recommended forecasts per series
@@ -241,18 +249,33 @@ interface ForecastAdvisor {
   /** Default metric used when the pipeline passes no explicit metric. */
   readonly metric?: AdvisorMetric;
   /** Produce a recommendation plan from label-free evidence. */
-  recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan>;
+  recommend(
+    input: AdvisorInput,
+    metricOverride?: AdvisorMetric,
+    context?: AdvisorRecommendContext,
+  ): Promise<AdvisorPlan>;
+}
+
+interface AdvisorRecommendContext {
+  /** Validation or backtest run aligned with `validationSeries` (never target data). */
+  validationRun?: OrchestrationRunResult;
+  validationSeries?: readonly OrchestrationSeries[];
 }
 ```
 
-`LlmForecastAdvisor` is the built-in LLM implementation and
-`LearnedRouterAdvisor` is the built-in learned router (see
-[Learned router](#learned-router)); the deterministic `heuristicAdvisorPlan`
-is used when no advisor is supplied. Hosts can inject any other learned
-router, an SLSQP weight optimizer, a rules engine or a remote service.
-`createForecastAdvisor` adapts a plain function, and `AdvisorPlan.source`
-records `'learned'` for the built-in learned router and `'custom'` for
-host-supplied plans:
+`LlmForecastAdvisor` is the built-in LLM implementation,
+`AgenticAdvisor` is the built-in tool-using advisor (see
+[Agentic advisor](#agentic-advisor)) and `LearnedRouterAdvisor` is the
+built-in learned router (see [Learned router](#learned-router)); the
+deterministic `heuristicAdvisorPlan` is used when no advisor is supplied.
+Hosts can inject any other learned router, an SLSQP weight optimizer, a rules
+engine or a remote service. `createForecastAdvisor` adapts a plain function,
+and `AdvisorPlan.source` records `'agentic'` for the agentic advisor,
+`'learned'` for the built-in learned router and `'custom'` for host-supplied
+plans. When `orchestrateForecasts({ backtest })` runs, the backtest windows
+are passed as `AdvisorRecommendContext` so validation-aware advisors (the
+agentic advisor) can score candidate plans and run paired bootstrap tests
+without ever seeing the target horizon:
 
 ```ts
 import { createForecastAdvisor } from '@agentix-e/timesfm-core';
@@ -458,6 +481,115 @@ default and the LLM advisor's value is on heterogeneous candidate sets rather
 than two closely related checkpoints. Transport, prompt, parsing, truncation
 diagnostics and fallback are verified end-to-end.
 
+## Agentic advisor
+
+`packages/timesfm-core/src/agentic.ts` generalises the single-shot heuristic and
+LLM advisors into a bounded, tool-using recommendation loop. `AgenticAdvisor`
+implements the generic `ForecastAdvisor` contract and runs offline on CPU by
+default; the tool registry and policy are both injectable.
+
+### Evidence, evaluation and tools
+
+- `buildAgentWindowLosses(run, series, metric)` extracts per-window validation
+  losses per model (`AgentWindowLoss` with `seriesId`, `groupId`, `losses`).
+  Windows without future labels or with malformed forecasts are skipped exactly
+  like `buildAdvisorInput`. `buildAgentEvidence(run, series, metric)` returns
+  the aggregate `AdvisorInput` plus those windows (`AgentEvidence.windows`).
+- `createAgentPlanEvaluator(run, series, metric)` simulates a candidate plan on
+  the validation/backtest run only and returns the objective value, the full
+  `MetricSummary` and normalized MASE. It is never called on the target
+  horizon.
+- An `AgentTool` is `{ name, description, execute(args, context) }`. The
+  context exposes `input` (`AgentEvidence`), `metric`, the candidate store and
+  an optional evaluator; tools return `{ content, data? }` with bounded text
+  for the policy and structured data for programmatic callers. Tools throw
+  `ConfigValidationError` on invalid arguments.
+
+`DEFAULT_AGENT_TOOLS` contains five CPU tools:
+
+| Tool                 | Arguments                                                                | Purpose                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `model_overview`     | –                                                                        | Overall validation ranking per model and the default (best) model                                                                |
+| `list_groups`        | –                                                                        | Group ids with series counts, frequency, history length and volatility                                                           |
+| `group_metrics`      | `groupId`                                                                | Per-model metrics, ranking, selection confidence and profile for one group                                                       |
+| `bootstrap_margins`  | `samples` (200), `confidence` (0.95), `seed` (1)                         | Paired per-group bootstrap of the group winner minus the default model over validation windows; lists `significantGroups`        |
+| `evaluate_candidate` | `policy` (`select`/`blend`), `gate`, `onlyGroups`, `temperature`, `topK` | Registers a candidate plan, evaluates it on the validation run and returns `candidateId`, objective, normMASE, MAE and decisions |
+
+`bootstrap_margins` computes the winner and the default model's per-window
+losses on the group's validation windows, resamples them with a deterministic
+seeded RNG and marks a group significant when the upper confidence bound of
+`winner - default` is below zero. `evaluate_candidate` builds plans with
+`heuristicAdvisorPlan` (`policy: 'select'` or `'blend'`, optional `gate` and
+`onlyGroups`), rejects invalid policies or unknown groups, and appends a `-2`,
+`-3`, … suffix to duplicate candidate ids so every candidate remains
+addressable.
+
+### Bounded loop and audit trace
+
+`new AgenticAdvisor(options)` validates its options at construction time
+(`maxSteps` default 8, `maxRationaleLength` 500, `maxObservationLength` 4000,
+`maxTraceLength` 300, `model` `agentic-v1`, `allowFallback` default `true`,
+`fallback` heuristic options, `policy` default `createDeterministicAgentPolicy()`,
+`tools` replacing built-ins by name; `submit_plan` is reserved and rejected in
+`tools`). Each iteration asks the policy for one `{ tool, arguments }` step:
+
+- `submit_plan` accepts `{ candidateId }` or `{ plan, rationale? }`; a submitted
+  `plan` is validated with `parseAdvisorPlan` and stored with
+  `source: 'agentic'`. Invalid submissions, unknown tools and tool exceptions
+  are recorded as failed observations and the loop continues, so a policy can
+  recover within its budget.
+- Every call, including the successful `submit_plan`, is recorded in
+  `plan.trace` as `{ step, tool, arguments, content, error? }` (content
+  truncated to `maxTraceLength`); full observations are passed to the policy
+  up to `maxObservationLength`.
+- When the budget is exhausted, the policy throws or the loop otherwise fails,
+  the advisor falls back to `heuristicAdvisorPlan(input, metric, fallback)`
+  with `source: 'heuristic'` and rationale suffix
+  `(agentic advisor unavailable: <reason>)`. With `allowFallback: false` it
+  throws `AgenticAdvisorError` (`ERROR_CODES.AGENTIC_ADVISOR`).
+- `recommend(input, metricOverride?, context?)` derives per-window losses and
+  the validation evaluator from `context.validationRun` /
+  `context.validationSeries` when the input carries no `windows`; an explicit
+  `options.evaluator` wins. Without a validation context the tools still work
+  on aggregate evidence, but candidate evaluation is unavailable.
+
+### Deterministic offline policy
+
+`createDeterministicAgentPolicy(options)` is evidence-driven rather than
+step-indexed. It calls `model_overview`, then `bootstrap_margins`, then
+evaluates each planned candidate exactly once in this order: `select`;
+`select` with `gate` (when `gate > 0`); `select` restricted to the bootstrap
+`significantGroups` (when non-empty); `blend` (`temperature` default 0.2,
+`topK` default 3); `blend` with `gate`. It then submits the candidate with the
+lowest validation objective, preferring the earliest registered candidate on
+ties. Without an evaluator it prefers the significance-gated candidate, then
+the gated candidate, then the baseline selection; with no candidates at all it
+submits the heuristic plan with an explanatory rationale.
+
+### LLM policy
+
+`createLlmAgentPolicy(client, options)` drives the same loop with any
+`AdvisorLlmClient` (the OpenAI-compatible client, a local server or a test
+double). The policy sends the tool catalogue and observation history and
+expects one compact JSON action per turn:
+`{"tool":"<name>","arguments":{...}}` (fenced JSON is accepted, omitted
+`arguments` default to `{}`). Non-JSON or structurally invalid actions throw
+`LlmAdvisorError`, which the advisor records as a failed step and continues.
+`systemPrompt` (with a `{{tools}}` placeholder) and `buildPrompt` override the
+default prompt.
+
+### CLI and benchmark integration
+
+`timesfm orchestrate --advisor agentic` wires `AgenticAdvisor` with the
+deterministic policy (`--agentic-gate` default 0.05, `--agentic-max-steps`
+default 8, `--agentic-bootstrap-samples` default 200);
+`--advisor agentic-llm` wires the same advisor with `createLlmAgentPolicy`
+using the configured OpenAI-compatible client. `scripts/benchmark-advisor.mts`
+evaluates both with `--agentic` / `--agentic-llm`, `--agentic-gate`,
+`--agentic-max-steps`, `--agentic-bootstrap-samples` and `--bootstrap-samples`
+for paired config-cluster bootstrap comparisons against `best-fixed` and
+`heuristic`.
+
 ## Learned router
 
 `packages/timesfm-core/src/learned-router.ts` implements a dependency-free,
@@ -599,6 +731,8 @@ plan after masking windows without finite futures). With five models (TimesFM
 | Heuristic blend, gate=0.08 (MASE, T=0.2 K=3) |      0.0682 |           0.6800 |      761.68 |        97 |
 | Learned router (WQL, select, alpha=1000)     |      0.0707 |           0.6811 |      851.52 |      2068 |
 | Learned router (MASE, select, alpha=100)     |      0.0736 |           0.6843 |      933.61 |      2068 |
+| Agentic deterministic (WQL, gate=0.05)       |      0.0685 |           0.6885 |      767.34 |        97 |
+| Agentic deterministic (MASE, gate=0.05)      |      0.0691 |           0.6819 |      767.34 |        97 |
 | Chronos-3 Small alone (best single)          |      0.0683 |       **0.6815** |  **764.63** |         – |
 
 With 25 validation windows per configuration the best fixed model
@@ -632,6 +766,77 @@ threshold choice) selected 0.15–0.2 and did not consistently beat Small on
 holdout (WQL-objective normMASE 0.6847, MASE-objective 0.6803). The gate is
 therefore an opt-in option with `minConfidence: 0` as the default and `0.05`
 as the documented trade-off.
+
+#### Confidence-gate stability across validation splits
+
+`scripts/benchmark-gate-stability.mts` repeats the gate experiment on many
+deterministic splits of the same 97 × 50 cache: validation fractions
+0.2/0.3/0.5/0.7/0.8 per configuration (`max(1, min(n-1, round(n·fraction)))`
+windows per configuration), five random stratified seeds per fraction and a
+gate sweep of `0, 0.02, 0.05, 0.08, 0.1, 0.15, 0.2` (precomputed per-window
+scores; plans derived from validation evidence only). The full tables are
+reproduced in `docs/benchmark/GIFT-EVAL.md`; key observations:
+
+- At the smallest validation fraction (0.2, 828 validation / 3317 holdout
+  windows) every positive gate hurts normalized MASE on the WQL objective
+  (Δ +0.0018 to +0.0050 versus Small, gate 0: +0.0005) and on the MASE
+  objective (Δ +0.0014 to +0.0031, gate 0: +0.0015): thin validation evidence
+  makes the margin threshold gate away genuine winners.
+- For fractions 0.3–0.8, gates of 0.05–0.08 usually match or slightly improve
+  normalized MASE and reduce WQL/MAE relative to gate 0, but the effect
+  fluctuates with the split: on the WQL objective the 5-seed mean Δ normMASE
+  versus Small is -0.0020 to -0.0034 at fraction 0.5 (0.05–0.08), -0.0011 to
+  -0.0025 at 0.7 and -0.0001 to -0.0034 at 0.8, while the MASE objective is
+  consistently negative (-0.0048 to -0.0044 at 0.5). Win rates over five seeds
+  range from 20 % to 100 % per cell, and gates of 0.15–0.2 gate 94–97 % of
+  groups and collapse to the default model (effect 0).
+- On the primary random 50/50 split (25 validation windows per configuration,
+  seed 0; 2000 paired config-cluster resamples) no gate separates from Small:
+  WQL objective gate 0.05 Δ normMASE -0.0001 (95 % CI [-0.0117, +0.0100],
+  P(better) 0.494), Δ WQL -0.0011 ([-0.0029, +0.0000], P 0.964); gate 0.08
+  Δ normMASE -0.0035 ([-0.0115, +0.0005], P 0.630), Δ WQL -0.0001 (P 0.952).
+  MASE objective gate 0.02 Δ normMASE -0.0037 ([-0.0153, +0.0068], P 0.754)
+  and Δ WQL -0.0017 ([-0.0040, -0.0001], P 0.983); gate 0.05 Δ normMASE
+  -0.0033 ([-0.0147, +0.0067], P 0.733), Δ WQL -0.0011 (P 0.957); the ungated
+  baseline (gate 0) is -0.0048 (P 0.794) on the MASE objective and +0.0015
+  (P 0.382) on the WQL objective.
+- The random stratified primary split differs from the alternating split used
+  by `benchmark-advisor.mts` (gate 0.05 Δ normMASE -0.0010, P 0.56), and both
+  agree that the gate's gain is small and not statistically established.
+
+The default therefore stays `minConfidence: 0`. The gate remains an opt-in
+trade-off for hosts with at least ~12–15 validation windows per group and a
+preference for lower MAE/WQL; `0.05` is the documented setting. Because the
+effect is split-dependent, hosts with thin or uncertain validation evidence
+should keep the ungated default or select the threshold on an inner split.
+
+The agentic advisor (`--agentic`, deterministic policy, gate 0.05, 12-step
+budget) was evaluated on the same 25/25 split and reproduces the heuristic
+selection on both objectives after an 8-step audit trace
+(`model_overview`, `bootstrap_margins`, five `evaluate_candidate` calls and
+`submit_plan`):
+
+- WQL objective: bootstrap screening flags 12/97 significant groups; the
+  validation WQL of the five candidates is `select` 0.062015, `blend`
+  0.062400, `select+gate` 0.062959, `blend+gate` 0.063139 and
+  `select+groups` 0.063759, so the loop submits `select`; holdout WQL 0.0685,
+  normMASE 0.6885, MAE 767.34 (97 decisions), identical to heuristic
+  selection. Paired bootstrap versus best-fixed: Δ normMASE +0.0070
+  ([-0.0067, +0.0209], P 0.148), Δ WQL -0.0033 ([-0.0080, +0.0002], P 0.970).
+- MASE objective: 14/97 significant groups; `select` wins on validation
+  (`mase` 1.159937, normMASE 0.6478) and reaches holdout WQL 0.0691,
+  normMASE 0.6819, MAE 767.34 (97 decisions), identical to heuristic
+  selection. Paired bootstrap versus best-fixed: Δ normMASE +0.0004
+  ([-0.0124, +0.0123], P 0.477), Δ WQL -0.0016 ([-0.0037, +0.0001], P 0.966).
+
+On this split validation WQL slightly prefers `select` over `blend` while the
+holdout prefers `blend` (0.0677 vs 0.0685); the reversal is within noise, so
+the deterministic selection criterion is unchanged and the agentic layer is
+accepted as an auditable, injectable loop that reproduces the heuristic
+baseline rather than as a free holdout gain. The live `--agentic-llm` path
+uses the same tools and trace with an LLM policy; provider credentials are
+only available in CI, where `.github/workflows/llm-advisor.yml` exposes an
+`advisor` input (`llm`, `agentic` or `agentic-llm`).
 
 The in-sample per-configuration oracle over the full 50-window sample reaches
 normalized MASE 0.6598 (macro WQL 0.1967, MAE 518.87); on the holdout half the
@@ -705,9 +910,16 @@ through `ForecastAdvisor`.
   orchestration gains below 6 % relative to the best single model and show that
   evidence saturates after a few recent windows. Our 50-window deterministic
   blend (0.6821 vs 0.6815 best single on MASE evidence; 0.0678 vs 0.0683 WQL)
-  and per-config oracle (0.6634, 2.65 % relative) sit inside that bound. **TW3Cast** (best non-agentic entry) freezes a training-split
-  routing table over lightly fine-tuned experts, which is the natural next
-  step once a host has fine-tuned candidates (inject via `ForecastAdvisor`).
+  and per-config oracle (0.6634, 2.65 % relative) sit inside that bound.
+  `AgenticAdvisor` mirrors the ReAct tool loop of the agentic leaders on CPU
+  (evidence tools, paired bootstrap screening, candidate evaluation on a
+  validation run and an audit trace) but remains bounded by the same frozen
+  candidates; closing the 0.6046–0.62 gap needs stronger/fine-tuned experts or
+  external tools, which hosts can plug in through `AgentTool` and
+  `ForecastAdvisor`. **TW3Cast** (best non-agentic entry) freezes a
+  training-split routing table over lightly fine-tuned experts, which is the
+  natural next step once a host has fine-tuned candidates (inject via
+  `ForecastAdvisor`).
 
 ## CLI
 
@@ -732,6 +944,18 @@ TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
 TIMESFM_LLM_MODEL=deepseek-chat \
 TIMESFM_LLM_API_KEY=... \
 timesfm orchestrate --horizon 24 --models timesfm,chronos2 --advisor llm data.csv
+
+# Deterministic tool-using agentic advisor (CPU, auditable trace)
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --advisor agentic --agentic-gate 0.05 --agentic-max-steps 8 \
+  --agentic-bootstrap-samples 200 data.csv
+
+# Agentic advisor with an LLM policy on the same tool loop
+TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
+TIMESFM_LLM_MODEL=deepseek-chat \
+TIMESFM_LLM_API_KEY=... \
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --advisor agentic-llm --agentic-max-steps 12 data.csv
 ```
 
 `orchestrateCSV()` parses the CSV once (`date` column plus numeric value
@@ -745,7 +969,10 @@ and writes JSON (`plan`, per-series `model`/`weights`/`confidence`/`rationale`,
 is disposed even when a factory or the pipeline throws, and `--concurrency`
 controls parallel forecast jobs. Heuristic policy, temperature, top-K and
 confidence gate are exposed as `--heuristic-policy`, `--heuristic-temperature`,
-`--heuristic-top-k` and `--heuristic-min-confidence`. See
+`--heuristic-top-k` and `--heuristic-min-confidence`; the agentic advisor is
+selected with `--advisor agentic` or `--advisor agentic-llm` and tuned with
+`--agentic-gate`, `--agentic-max-steps` and `--agentic-bootstrap-samples`.
+The JSON plan includes the agentic `trace` when the advisor produced one. See
 `packages/timesfm-cli/README.md` for the full option table.
 
 ## Limitations
@@ -784,15 +1011,26 @@ ensemble member failure isolation and fallback mode (including a blended
 fallback), prototype-safe `__proto__` model names and linear-time base-URL
 normalization with 100% statement,
 branch, function and line coverage for `orchestration.ts`;
+`packages/timesfm-core/test/agentic.test.ts` (40 tests) covers window losses,
+agent evidence, the validation evaluator, all five built-in tools (argument
+validation, missing windows, deterministic seeds, unavailable bootstrap data),
+the deterministic policy ladder, tie-breaking and no-evaluator fallback, the
+LLM policy (fenced JSON, omitted arguments, prompt overrides, invalid actions),
+`AgenticAdvisor` construction validation, end-to-end loops, traces, custom and
+failing tools, invalid `submit_plan` retries, truncation, metric precedence,
+duplicate candidate ids, partial validation contexts and pipeline context
+forwarding with 100% statement, branch, function and line coverage for
+`agentic.ts`.
 `packages/timesfm-core/test/learned-router.test.ts` (39 tests) covers feature
 extraction, ridge fitting, JSON validation, per-series decisions, series/group
 precedence, leave-one-out sample construction and end-to-end orchestration with
 100% statement, branch, function and line coverage for `learned-router.ts`; the
 97-configuration catalogue has 9 additional tests.
-`packages/timesfm-cli/test/orchestrate.test.ts` (24 tests) and
+`packages/timesfm-cli/test/orchestrate.test.ts` (28 tests) and
 `orchestrate-factories.test.ts` (7 tests) cover the CLI orchestration flow
 (JSON/CSV output, stdout, learned select/blend, injected and OpenAI-compatible
-LLM advisors with fallback, option validation, failure isolation, disposal on
-error) and the default backend factories (TimesFM, Chronos-2, Chronos-3 output
-conversion, context truncation and disposal) with 100% statement/function/line
-and >96% branch coverage for `orchestrate.ts`.
+LLM advisors with fallback, agentic and agentic-llm advisors, option
+validation, failure isolation, disposal on error) and the default backend
+factories (TimesFM, Chronos-2, Chronos-3 output conversion, context truncation
+and disposal) with 100% statement/function/line and >96% branch coverage for
+`orchestrate.ts`.

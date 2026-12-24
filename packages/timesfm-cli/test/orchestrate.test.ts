@@ -497,6 +497,75 @@ describe('orchestrateCSV', () => {
     expect(JSON.stringify(result.outcome.plan)).not.toContain('secret-token');
   });
 
+  it('supports the deterministic agentic advisor end-to-end', async () => {
+    const input = linearCsv();
+    const good = createFakeModel('model-a', (history, horizon) =>
+      flatForecast(horizon, history[history.length - 1]! + 1),
+    );
+    const bad = createFakeModel('model-b', (_history, horizon) => flatForecast(horizon, -1000));
+    const result = await orchestrateCSV({
+      inputPath: input,
+      horizon: 4,
+      dateCol: 'date',
+      models: [makeSpec('timesfm', 'model-a'), makeSpec('chronos2', 'model-b')],
+      modelFactories: { timesfm: async () => good, chronos2: async () => bad },
+      advisor: 'agentic',
+      outputPath: path.join(tmpDir, 'agentic.json'),
+      logger: collectorLogger(),
+    });
+    expect(result.outcome.plan.source).toBe('agentic');
+    expect(result.outcome.plan.model).toBe('agentic-v1');
+    expect(result.outcome.plan.trace!.map((entry) => entry.tool)).toContain('model_overview');
+    expect(result.outcome.plan.trace!.map((entry) => entry.tool)).toContain('submit_plan');
+    expect(result.outcome.plan.rationale).toContain('agentic deterministic');
+
+    const withoutBacktest = await orchestrateCSV({
+      inputPath: input,
+      horizon: 4,
+      dateCol: 'date',
+      models: [makeSpec('timesfm', 'model-a'), makeSpec('chronos2', 'model-b')],
+      modelFactories: { timesfm: async () => good, chronos2: async () => bad },
+      advisor: 'agentic',
+      agenticGate: 0,
+      agenticBootstrapSamples: 25,
+      backtest: null,
+      outputPath: path.join(tmpDir, 'agentic-no-backtest.json'),
+      logger: collectorLogger(),
+    });
+    expect(withoutBacktest.outcome.plan.source).toBe('agentic');
+    expect(withoutBacktest.outcome.plan.rationale).toContain('no validation evaluator');
+  });
+
+  it('supports the agentic LLM policy through an injected client', async () => {
+    const input = linearCsv();
+    const good = createFakeModel('model-a', (history, horizon) =>
+      flatForecast(horizon, history[history.length - 1]! + 1),
+    );
+    const bad = createFakeModel('model-b', (_history, horizon) => flatForecast(horizon, -1000));
+    const replies = [
+      '{"tool":"model_overview","arguments":{}}',
+      '{"tool":"evaluate_candidate","arguments":{"policy":"select"}}',
+      '{"tool":"submit_plan","arguments":{"candidateId":"select"}}',
+    ];
+    let call = 0;
+    const complete = vi.fn(async () => replies[call++]!);
+    const result = await orchestrateCSV({
+      inputPath: input,
+      horizon: 4,
+      dateCol: 'date',
+      models: [makeSpec('timesfm', 'model-a'), makeSpec('chronos2', 'model-b')],
+      modelFactories: { timesfm: async () => good, chronos2: async () => bad },
+      advisor: 'agentic-llm',
+      agenticMaxSteps: 5,
+      llmClient: { model: 'test-llm', complete },
+      outputPath: path.join(tmpDir, 'agentic-llm.json'),
+      logger: collectorLogger(),
+    });
+    expect(complete).toHaveBeenCalledTimes(3);
+    expect(result.outcome.plan.source).toBe('agentic');
+    expect(result.outcome.plan.model).toBe('test-llm');
+  });
+
   it('honours an injected advisor instance over the advisor option', async () => {
     const input = linearCsv();
     const good = createFakeModel('model-a', (history, horizon) =>
@@ -698,6 +767,15 @@ describe('orchestrateCSV', () => {
     await expect(orchestrateCSV({ ...base, advisor: 'llm', modelFactories })).rejects.toThrow(
       /base URL is required/,
     );
+    await expect(
+      orchestrateCSV({ ...base, advisor: 'agentic', agenticMaxSteps: 0, modelFactories }),
+    ).rejects.toThrow(/agenticMaxSteps must be a positive integer/);
+    await expect(
+      orchestrateCSV({ ...base, advisor: 'agentic', agenticGate: 2, modelFactories }),
+    ).rejects.toThrow(/agenticGate must be a number in \[0, 1\]/);
+    await expect(
+      orchestrateCSV({ ...base, advisor: 'agentic', agenticBootstrapSamples: 0, modelFactories }),
+    ).rejects.toThrow(/agenticBootstrapSamples must be a positive integer/);
     expect(factory).not.toHaveBeenCalled();
   });
 

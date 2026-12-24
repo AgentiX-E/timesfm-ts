@@ -42,6 +42,23 @@ on:
         type: choice
         options: [wql, mase, mae]
         default: wql
+      advisor:
+        description: 'Advisor kind: single-shot LLM, deterministic agentic or LLM-policy agentic'
+        type: choice
+        options: [llm, agentic, agentic-llm]
+        default: llm
+      agentic_gate:
+        description: 'Confidence gate for the deterministic agentic advisor'
+        required: true
+        default: '0.05'
+      agentic_max_steps:
+        description: 'Tool-loop step budget for the agentic advisor'
+        required: true
+        default: '12'
+      agentic_bootstrap_samples:
+        description: 'Bootstrap resamples for agentic group screening'
+        required: true
+        default: '200'
       models:
         description: 'Candidate models (all = TimesFM 2.5 + Chronos-2 + Chronos-3 Tiny/Small)'
         type: choice
@@ -129,10 +146,14 @@ jobs:
           fi
           pnpm exec tsx scripts/gift-eval-benchmark.mts "${args[@]}"
 
-      - name: Evaluate the LLM advisor
+      - name: Evaluate the advisor
         env:
           LIMIT: ${{ inputs.limit_per_config }}
           METRIC: ${{ inputs.metric }}
+          ADVISOR: ${{ inputs.advisor }}
+          AGENTIC_GATE: ${{ inputs.agentic_gate }}
+          AGENTIC_MAX_STEPS: ${{ inputs.agentic_max_steps }}
+          AGENTIC_BOOTSTRAP_SAMPLES: ${{ inputs.agentic_bootstrap_samples }}
           LLM_MODEL: ${{ inputs.model }}
           LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
           LLM_MAX_TOKENS: ${{ inputs.max_tokens }}
@@ -146,13 +167,36 @@ jobs:
             --cache gift-eval-cache.json
             --limit-per-config "$LIMIT"
             --metric "$METRIC"
-            --llm
             --llm-model "$LLM_MODEL"
             --llm-timeout-ms "$LLM_TIMEOUT_MS"
             --llm-retries "$LLM_RETRIES"
             --json advisor-report.json
             --md advisor-report.md
           )
+          case "$ADVISOR" in
+            llm)
+              args+=(--llm)
+              ;;
+            agentic)
+              args+=(
+                --agentic
+                --agentic-gate "$AGENTIC_GATE"
+                --agentic-max-steps "$AGENTIC_MAX_STEPS"
+                --agentic-bootstrap-samples "$AGENTIC_BOOTSTRAP_SAMPLES"
+              )
+              ;;
+            agentic-llm)
+              args+=(
+                --agentic-llm
+                --agentic-max-steps "$AGENTIC_MAX_STEPS"
+                --agentic-bootstrap-samples "$AGENTIC_BOOTSTRAP_SAMPLES"
+              )
+              ;;
+            *)
+              echo "Unsupported advisor kind: $ADVISOR" >&2
+              exit 1
+              ;;
+          esac
           if [ -n "$LLM_MAX_TOKENS" ]; then
             args+=(--llm-max-tokens "$LLM_MAX_TOKENS")
           fi

@@ -349,6 +349,8 @@ table above; plan ranking is the valid comparison.
 | Learned router (WQL, select, alpha=1000)     |     0.0707 |         0.6811 |     851.52 |      2068 |
 | Learned router (WQL, blend, alpha=1000)      |     0.0704 |         0.6814 |     851.30 |      2068 |
 | Learned router (MASE, select, alpha=100)     |     0.0736 |         0.6843 |     933.61 |      2068 |
+| Agentic deterministic (WQL, gate=0.05)       |     0.0685 |         0.6885 |     767.34 |        97 |
+| Agentic deterministic (MASE, gate=0.05)      |     0.0691 |         0.6819 |     767.34 |        97 |
 
 With 25 validation windows per configuration, the best fixed model
 (Chronos-3 Small, selected on validation) remains the best plan on normalized
@@ -382,6 +384,64 @@ bootstrap (normalized-MASE delta -0.0010, 95% CI [-0.0121, +0.0102],
 P(better) 0.56; versus ungated selection P(better) 0.99), and an inner
 validation split selected larger thresholds (0.15–0.2) that did not
 consistently beat Small, so the gate is opt-in (`minConfidence: 0` default).
+
+#### Gate stability across validation splits
+
+`scripts/benchmark-gate-stability.mts` sweeps the gate on deterministic
+random stratified splits of the same 97 × 50 cache: validation fractions
+0.2/0.3/0.5/0.7/0.8 per configuration, five seeds per fraction and gates
+`0, 0.02, 0.05, 0.08, 0.1, 0.15, 0.2`. Mean deltas versus Chronos-3 Small
+over the five seeds (mean normMASE delta / mean WQL delta / mean gated groups;
+`0.2` has 828 validation / 3317 holdout windows, `0.5` 2077/2068, `0.8`
+3317/828):
+
+| Validation fraction | Objective | Gate 0                | Gate 0.05              | Gate 0.08              |
+| ------------------: | --------- | --------------------- | ---------------------- | ---------------------- |
+|                 0.2 | WQL       | +0.0005 / +0.0012 / 0 | +0.0025 / +0.0007 / 73 | +0.0023 / +0.0005 / 85 |
+|                 0.3 | WQL       | -0.0039 / +0.0006 / 0 | -0.0038 / +0.0002 / 74 | -0.0043 / +0.0002 / 86 |
+|                 0.5 | WQL       | -0.0062 / +0.0018 / 0 | -0.0020 / +0.0010 / 79 | -0.0021 / +0.0011 / 87 |
+|                 0.7 | WQL       | -0.0010 / +0.0004 / 0 | -0.0011 / -0.0002 / 80 | -0.0025 / -0.0001 / 89 |
+|                 0.8 | WQL       | +0.0031 / +0.0002 / 0 | -0.0001 / -0.0002 / 82 | -0.0034 / -0.0002 / 90 |
+|                 0.2 | MASE      | +0.0015 / +0.0003 / 0 | +0.0024 / +0.0001 / 76 | +0.0014 / +0.0001 / 87 |
+|                 0.3 | MASE      | -0.0003 / +0.0004 / 0 | -0.0042 / -0.0001 / 79 | -0.0042 / -0.0001 / 88 |
+|                 0.5 | MASE      | -0.0050 / +0.0004 / 0 | -0.0048 / -0.0001 / 80 | -0.0044 / -0.0001 / 89 |
+|                 0.7 | MASE      | -0.0051 / -0.0002 / 0 | -0.0051 / -0.0002 / 83 | -0.0044 / -0.0002 / 89 |
+|                 0.8 | MASE      | -0.0048 / -0.0007 / 0 | -0.0038 / -0.0003 / 82 | -0.0038 / -0.0003 / 89 |
+
+On the primary 50/50 random split (25 validation windows per configuration,
+seed 0, 2000 paired config-cluster resamples) every gate's normalized-MASE
+interval crosses zero versus Small: WQL objective gate 0.05 Δ normMASE -0.0001
+(95 % CI [-0.0117, +0.0100], P 0.494), Δ WQL -0.0011 ([-0.0029, +0.0000],
+P 0.964), gate 0.08 Δ normMASE -0.0035 ([-0.0115, +0.0005], P 0.630), Δ WQL
+-0.0001 (P 0.952); MASE objective gate 0.02 Δ normMASE -0.0037 ([-0.0153,
++0.0068], P 0.754), Δ WQL -0.0017 ([-0.0040, -0.0001], P 0.983), gate 0.05
+Δ normMASE -0.0033 ([-0.0147, +0.0067], P 0.733), Δ WQL -0.0011 (P 0.957).
+Gates of 0.15–0.2 gate 94–97 % of groups and reduce to the default model
+(effect 0). At fraction 0.2 every positive gate worsens normalized MASE,
+because thin validation evidence makes the threshold discard genuine winners.
+The 5-seed win rates vary from 20 % to 100 % across cells; the decision is to
+keep `minConfidence: 0` as the default and document `0.05` as the opt-in
+trade-off for hosts with at least ~12–15 validation windows per group.
+
+#### Agentic advisor acceptance
+
+`scripts/benchmark-advisor.mts --agentic --bootstrap-samples 2000` evaluates
+the deterministic `AgenticAdvisor` on the same alternating 25/25 split (8-step
+trace: `model_overview`, `bootstrap_margins`, five `evaluate_candidate` calls
+and `submit_plan`). On the WQL objective bootstrap screening flags 12/97
+significant groups and validation WQL ranks `select` 0.062015 < `blend`
+0.062400 < `select+gate` 0.062959 < `blend+gate` 0.063139 < `select+groups`
+0.063759, so the loop submits `select`: holdout WQL 0.0685, normMASE 0.6885,
+MAE 767.34 (97 decisions), identical to heuristic selection (paired bootstrap
+versus best-fixed: Δ normMASE +0.0070, 95 % CI [-0.0067, +0.0209], P 0.148;
+Δ WQL -0.0033, [-0.0080, +0.0002], P 0.970). On the MASE objective 14/97
+groups are significant, `select` wins validation (MASE 1.159937, normMASE
+0.6478) and reaches holdout 0.0691 / 0.6819 / 767.34, again identical to
+heuristic selection (versus best-fixed Δ normMASE +0.0004, [-0.0124, +0.0123],
+P 0.477; Δ WQL -0.0016, [-0.0037, +0.0001], P 0.966). The agentic layer is
+therefore accepted as an auditable, injectable tool loop that reproduces the
+heuristic baseline on this protocol, not as a free accuracy gain; the
+validation/holdout disagreement between `select` and `blend` is within noise.
 
 The built-in ridge learned router (`--learned-router`, 60 label-free features
 per series, 2068 per-series decisions, ridge penalty chosen by 5-fold grouped
@@ -466,12 +526,19 @@ pnpm exec tsx scripts/gift-eval-benchmark.mts \
   --json docs/benchmark/gift-eval-head-to-head.json \
   --md docs/benchmark/gift-eval-head-to-head.md
 
-# 3. Evaluate the offline heuristic and optional LLM advisor
+# 3. Evaluate the offline heuristic, agentic and optional LLM advisors
 pnpm exec tsx scripts/benchmark-advisor.mts \
   --data ~/.cache/tsfm-bench/gifteval-97subset-50.jsonl \
   --cache ~/.cache/tsfm-bench/cache-97x50.json --limit-per-config 50 \
   --metric mase --blend-temperature 0.2 --blend-top-k 3 \
+  --agentic --bootstrap-samples 2000 \
   --json advisor-report.json --md advisor-report.md
+
+# 4. Sweep the confidence gate across validation splits
+pnpm exec tsx scripts/benchmark-gate-stability.mts \
+  --data ~/.cache/tsfm-bench/gifteval-97subset-50.jsonl \
+  --cache ~/.cache/tsfm-bench/cache-97x50.json --metric wql \
+  --json gate-stability.json --md gate-stability.md
 ```
 
 The full 97×50 run takes ≈2 h on the sandbox CPU for TimesFM 2.5 and ≈0.6 h
@@ -806,9 +873,10 @@ needs stronger or more complementary candidates (Chronos-3 Base/Large, Toto-2,
 TiRex-2) and/or light fine-tuning of the experts (TW3Cast-style) or an
 agentic layer with external tools, not a different combiner over the same five
 checkpoints; the library exposes `ForecastAdvisor` /
-`createForecastAdvisor` and the trainable `LearnedRouterAdvisor` so hosts with
-such experts or a learned router can plug them in without changing the
-pipeline.
+`createForecastAdvisor`, the bounded tool-using `AgenticAdvisor` (`AgentTool`
+registry, deterministic and LLM policies, audit trace) and the trainable
+`LearnedRouterAdvisor` so hosts with such experts, tools or a learned router
+can plug them in without changing the pipeline.
 
 ### TW3Cast-style specialists and frozen routing on CPU
 
@@ -1160,7 +1228,13 @@ Notes on interpreting the numbers:
      shipped); the holdout
      per-configuration oracle is 0.6634 and per-window oracle 0.6206. The
      streaming schema 4 NDJSON cache made the 97×50 run resumable after the
-     earlier single-document serializer hit V8's string limit.
+     earlier single-document serializer hit V8's string limit. The agentic
+     advisor layer (`AgenticAdvisor`, five CPU tools, deterministic and LLM
+     policies, audit trace) reproduces the heuristic selection on the 97×50
+     split with 8-step traces (WQL 0.0685 / 0.6885, MASE 0.0691 / 0.6819); a
+     five-fraction × five-seed gate stability study keeps the default
+     `minConfidence: 0` (all paired bootstrap intervals cross zero; the gate is
+     an opt-in trade-off).
   7. **Remaining**: close the rest of the gap to the agentic leaders
      (Acto-Agent-1 0.6046, EXAONE-Forecast-Agent 0.6099, TS-Evolve-v2 0.6179,
      TSRouter 0.6469, TIMEHEDGE 0.6497) — which requires either larger

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Agentic advisor layer** (`packages/timesfm-core/src/agentic.ts`,
+  `orchestration.ts`, `errors.ts`, `timesfm-cli`, `scripts/benchmark-advisor.mts`):
+  new bounded tool-using `AgenticAdvisor` implementing `ForecastAdvisor` with
+  an injectable `AgentTool` registry (`model_overview`, `list_groups`,
+  `group_metrics`, `bootstrap_margins`, `evaluate_candidate`), a reserved
+  `submit_plan` action, per-step audit `trace`, `AdvisorRecommendContext`
+  (validation run/series passed by `orchestrateForecasts({ backtest })`),
+  `createAgentPlanEvaluator`, `buildAgentWindowLosses`/`buildAgentEvidence`,
+  a deterministic CPU policy (`createDeterministicAgentPolicy`) and an LLM
+  ReAct policy (`createLlmAgentPolicy`) over the provider-agnostic
+  `AdvisorLlmClient`. Failures fall back to the heuristic plan or raise
+  `AgenticAdvisorError` (`ERR_AGENTIC_ADVISOR`) with `allowFallback: false`.
+  The CLI adds `--advisor agentic|agentic-llm` plus `--agentic-max-steps`,
+  `--agentic-gate` and `--agentic-bootstrap-samples`;
+  `benchmark-advisor.mts` adds `--agentic`, `--agentic-llm`,
+  `--agentic-gate`, `--agentic-max-steps`, `--agentic-bootstrap-samples` and
+  paired config-cluster bootstrap comparisons (`--bootstrap-samples`). On the
+  97-configuration 50-window split the deterministic agent reproduces the
+  heuristic selection on both objectives (WQL 0.0685 / 0.6885 / 767.34; MASE
+  0.0691 / 0.6819 / 767.34) with an 8-step trace; covered by 40 tests with 100%
+  statement/branch/function/line coverage for `agentic.ts`.
+- **Confidence-gate stability study** (`scripts/benchmark-gate-stability.mts`):
+  sweeps gates `0–0.2` across validation fractions `0.2–0.8` and five random
+  stratified seeds per fraction with paired config-cluster bootstrap on the
+  primary 50/50 split. The gate helps mainly at moderate-to-large validation
+  fractions on the MASE objective, hurts at fraction 0.2, and all paired
+  intervals versus Chronos-3 Small cross zero, so `minConfidence: 0` remains
+  the default and `0.05` stays the documented opt-in trade-off. Results are
+  recorded in `docs/ORCHESTRATION.md` and `docs/benchmark/GIFT-EVAL.md`.
 - **Heterogeneous LLM advisor workflow and validation**
   (`.github/workflows/llm-advisor.yml`): new `models` input (`chronos3` or
   `all`, where `all` adds TimesFM 2.5 and Chronos-2 to the two Chronos-3

@@ -29,6 +29,7 @@ export {
   HierarchyValidationError,
   CovariateError,
   LlmAdvisorError,
+  AgenticAdvisorError,
 } from './errors.js';
 export type { TimesFMErrorCode } from './errors.js';
 
@@ -307,7 +308,9 @@ export type {
   AdvisorMetric,
   AdvisorParseContext,
   AdvisorPlan,
+  AdvisorRecommendContext,
   AdvisorSeriesEvidence,
+  AdvisorTraceEntry,
   ApplyAdvisorOptions,
   FetchLike,
   ForecastAdvisor,
@@ -329,6 +332,34 @@ export type {
   OrchestrationSeries,
   RollingOriginOptions,
 } from './orchestration.js';
+export {
+  AgenticAdvisor,
+  buildAgentEvidence,
+  buildAgentWindowLosses,
+  createAgentPlanEvaluator,
+  createDeterministicAgentPolicy,
+  createLlmAgentPolicy,
+  DEFAULT_AGENT_TOOLS,
+} from './agentic.js';
+export type {
+  AgentCandidate,
+  AgentCandidateStore,
+  AgentEvidence,
+  AgenticAdvisorOptions,
+  AgentObservation,
+  AgentPlanEvaluation,
+  AgentPlanEvaluator,
+  AgentPolicy,
+  AgentPolicyContext,
+  AgentStep,
+  AgentTool,
+  AgentToolContext,
+  AgentToolInfo,
+  AgentToolResult,
+  AgentWindowLoss,
+  DeterministicAgentPolicyOptions,
+  LlmAgentPolicyOptions,
+} from './agentic.js';
 export {
   extractRouterFeatures,
   fitLearnedRouter,

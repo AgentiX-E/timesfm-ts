@@ -438,6 +438,25 @@ heuristic selection, heuristic softmax blend, the learned router and optional
 LLM plans on a validation/holdout window split using cached benchmark
 forecasts.
 
+`agentic.ts` adds a bounded tool-using advisor: `AgenticAdvisor` implements
+`ForecastAdvisor` over an injectable `AgentTool` registry
+(`model_overview`, `list_groups`, `group_metrics`, `bootstrap_margins`,
+`evaluate_candidate`), a reserved `submit_plan` action and a per-step audit
+`trace`; `createAgentPlanEvaluator` simulates candidate plans on the
+validation/backtest run only (never the target horizon),
+`buildAgentWindowLosses` / `buildAgentEvidence` attach per-window losses and
+`AdvisorRecommendContext` carries the validation run from
+`orchestrateForecasts({ backtest })`. `createDeterministicAgentPolicy` runs
+the loop offline on CPU, while `createLlmAgentPolicy` reuses any
+`AdvisorLlmClient` for a ReAct policy returning one JSON
+`{"tool","arguments"}` action per turn. Failures fall back to the heuristic
+plan or raise `AgenticAdvisorError` (`ERR_AGENTIC_ADVISOR`) with
+`allowFallback: false`. On the 97-configuration 50-window split the
+deterministic agent reproduces the heuristic selection on both objectives
+(WQL 0.0685 / 0.6885 / 767.34; MASE 0.0691 / 0.6819 / 767.34) with an 8-step
+trace; `scripts/benchmark-gate-stability.mts` complements it with a
+multi-split confidence-gate stability study (default `minConfidence: 0`).
+
 `learned-router.ts` adds the dependency-free learned router:
 `extractRouterFeatures` builds a `48 + 3K`-length label-free vector (18 series
 statistics, 8 regime-shift statistics, 5 context features, 3 profile features,

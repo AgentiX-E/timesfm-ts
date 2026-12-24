@@ -31,6 +31,11 @@ import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 
 import {
+  AgenticAdvisor,
+  createDeterministicAgentPolicy,
+  createLlmAgentPolicy,
+} from '../packages/timesfm-core/src/agentic.ts';
+import {
   applyAdvisorPlan,
   buildAdvisorInput,
   buildAdvisorSeriesEvidence,
@@ -51,7 +56,15 @@ import {
   fitLearnedRouter,
   type LearnedRouterSample,
 } from '../packages/timesfm-core/src/learned-router.ts';
-import type { GiftEvalForecast } from '../packages/timesfm-core/src/benchmarks/gift-eval.ts';
+import {
+  geometricMean,
+  giftEvalBaselineForecast,
+  scoreGiftEvalWindow,
+  summarizeGiftEval,
+  type GiftEvalForecast,
+  type GiftEvalWindow,
+  type GiftEvalWindowScores,
+} from '../packages/timesfm-core/src/benchmarks/gift-eval.ts';
 import { readForecastCache } from './lib/forecast-cache.mts';
 
 const { values } = parseArgs({
@@ -77,6 +90,12 @@ const { values } = parseArgs({
     'learned-mode': { type: 'string', default: 'select' },
     'learned-temperature': { type: 'string', default: '0.1' },
     'learned-top-k': { type: 'string', default: '3' },
+    agentic: { type: 'boolean', default: false },
+    'agentic-llm': { type: 'boolean', default: false },
+    'agentic-gate': { type: 'string', default: '0.05' },
+    'agentic-max-steps': { type: 'string', default: '12' },
+    'agentic-bootstrap-samples': { type: 'string', default: '200' },
+    'bootstrap-samples': { type: 'string', default: '0' },
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: false,
@@ -107,6 +126,12 @@ if (values.help) {
       --learned-mode <name>  select or blend (default: select)
       --learned-temperature <n> Softmax temperature for learned blend mode (default: 0.1)
       --learned-top-k <n>    Models mixed by learned blend mode (default: 3)
+      --agentic              Evaluate the deterministic tool-using agentic advisor
+      --agentic-llm          Evaluate the LLM-policy agentic advisor (env credentials required)
+      --agentic-gate <n>     Confidence gate evaluated by the deterministic agent (default: 0.05)
+      --agentic-max-steps <n> Tool-loop step budget for the agentic advisor (default: 12)
+      --agentic-bootstrap-samples <n> Bootstrap resamples for agentic group screening (default: 200)
+      --bootstrap-samples <n> Paired config-cluster bootstrap resamples per plan (default: 0, off)
   -h, --help                 Show help`,
   );
   process.exit(0);
@@ -120,6 +145,11 @@ interface RawWindow {
   future: number[];
 }
 
+interface PerConfigStats {
+  readonly wql: Record<string, number>;
+  readonly ratio: Record<string, number>;
+}
+
 interface PlanEvaluation {
   readonly id: string;
   readonly label: string;
@@ -128,6 +158,130 @@ interface PlanEvaluation {
   readonly normalizedMase: number | null;
   readonly decisions: number;
   readonly sources: string;
+  readonly perConfig: PerConfigStats;
+}
+
+function perConfigStats(
+  series: readonly OrchestrationSeries[],
+  forecasts: readonly (GiftEvalForecast | undefined)[],
+): PerConfigStats {
+  const byConfig = new Map<
+    string,
+    { scores: GiftEvalWindowScores[]; baseline: GiftEvalWindowScores[] }
+  >();
+  for (let index = 0; index < series.length; index++) {
+    const forecast = forecasts[index];
+    const item = series[index]!;
+    if (!forecast) continue;
+    const config = item.group ?? 'default';
+    if (!byConfig.has(config)) byConfig.set(config, { scores: [], baseline: [] });
+    const bucket = byConfig.get(config)!;
+    const window: GiftEvalWindow = {
+      config,
+      itemId: item.id,
+      frequency: item.frequency,
+      history: item.history,
+      future: item.future,
+    };
+    try {
+      bucket.scores.push(scoreGiftEvalWindow(window, forecast));
+      bucket.baseline.push(
+        scoreGiftEvalWindow(window, giftEvalBaselineForecast(window, 'seasonal-naive')),
+      );
+    } catch {
+      // Malformed forecasts are excluded from the per-config statistics.
+    }
+  }
+  const wql: Record<string, number> = {};
+  const ratio: Record<string, number> = {};
+  for (const [config, bucket] of byConfig) {
+    const summary = summarizeGiftEval(bucket.scores);
+    if (Number.isFinite(summary.wql)) wql[config] = summary.wql;
+    const baseline = summarizeGiftEval(bucket.baseline);
+    if (Number.isFinite(summary.mase) && Number.isFinite(baseline.mase) && baseline.mase > 0) {
+      ratio[config] = summary.mase / baseline.mase;
+    }
+  }
+  return { wql, ratio };
+}
+
+function mulberry32(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface BootstrapComparison {
+  readonly plan: string;
+  readonly reference: string;
+  readonly metric: 'normalizedMase' | 'wql';
+  readonly deltaMean: number;
+  readonly ciLow: number;
+  readonly ciHigh: number;
+  readonly probabilityBetter: number;
+}
+
+function clusterBootstrap(
+  planId: string,
+  referenceId: string,
+  plan: PerConfigStats,
+  reference: PerConfigStats,
+  key: 'ratio' | 'wql',
+  configs: readonly string[],
+  samples: number,
+): BootstrapComparison {
+  const usable = configs.filter(
+    (config) =>
+      (key === 'wql' ? plan.wql[config] : plan.ratio[config]) !== undefined &&
+      (key === 'wql' ? reference.wql[config] : reference.ratio[config]) !== undefined,
+  );
+  if (usable.length === 0) {
+    return {
+      plan: planId,
+      reference: referenceId,
+      metric: key === 'ratio' ? 'normalizedMase' : 'wql',
+      deltaMean: Number.NaN,
+      ciLow: Number.NaN,
+      ciHigh: Number.NaN,
+      probabilityBetter: Number.NaN,
+    };
+  }
+  const rand = mulberry32(0x5eed1234);
+  const deltas: number[] = [];
+  for (let r = 0; r < samples; r++) {
+    const sample: string[] = [];
+    for (let i = 0; i < usable.length; i++) {
+      sample.push(usable[Math.floor(rand() * usable.length)]!);
+    }
+    let a: number;
+    let b: number;
+    if (key === 'wql') {
+      const sumA = sample.reduce((sum, config) => sum + plan.wql[config]!, 0);
+      const sumB = sample.reduce((sum, config) => sum + reference.wql[config]!, 0);
+      a = sumA / sample.length;
+      b = sumB / sample.length;
+    } else {
+      a = geometricMean(sample.map((config) => plan.ratio[config]!));
+      b = geometricMean(sample.map((config) => reference.ratio[config]!));
+    }
+    deltas.push(a - b);
+  }
+  deltas.sort((x, y) => x - y);
+  const mean = deltas.reduce((sum, value) => sum + value, 0) / deltas.length;
+  return {
+    plan: planId,
+    reference: referenceId,
+    metric: key === 'ratio' ? 'normalizedMase' : 'wql',
+    deltaMean: mean,
+    ciLow: deltas[Math.floor(0.025 * deltas.length)]!,
+    ciHigh: deltas[Math.floor(0.975 * deltas.length)]!,
+    probabilityBetter: deltas.filter((delta) => delta < 0).length / deltas.length,
+  };
 }
 
 interface SingleModelEvaluation {
@@ -381,6 +535,7 @@ async function main(): Promise<void> {
       normalizedMase,
       decisions: plan.decisions.length,
       sources: plan.source + (Object.keys(modes).length > 0 ? ` (${JSON.stringify(modes)})` : ''),
+      perConfig: perConfigStats(holdout.series, application.forecasts),
     };
   };
 
@@ -456,7 +611,7 @@ async function main(): Promise<void> {
     );
   }
 
-  if (values.llm) {
+  const buildLlmClient = () => {
     const baseUrl =
       values['llm-base-url'] ??
       process.env.TIMESFM_LLM_BASE_URL ??
@@ -504,9 +659,108 @@ async function main(): Promise<void> {
       retryDelayMs,
       ...(maxTokens !== undefined ? { maxTokens } : {}),
     });
+    return { client, model, timeoutMs };
+  };
+  const validationContext = {
+    validationRun: validation.run,
+    validationSeries: validation.series,
+  };
+
+  if (values.llm) {
+    const { client, model, timeoutMs } = buildLlmClient();
     const advisor = new LlmForecastAdvisor(client, { metric, timeoutMs, allowFallback: true });
     const llmPlan = await advisor.recommend(evidence, metric);
     plans.push(evaluatePlan('llm', `LLM advisor (${model})`, llmPlan));
+  }
+
+  if (values.agentic) {
+    const gate = Number(values['agentic-gate']);
+    if (!Number.isFinite(gate) || gate < 0 || gate > 1) {
+      throw new Error(`--agentic-gate must be a number in [0, 1], got ${values['agentic-gate']}`);
+    }
+    const maxSteps = Number(values['agentic-max-steps']);
+    if (!Number.isInteger(maxSteps) || maxSteps < 1) {
+      throw new Error(
+        `--agentic-max-steps must be a positive integer, got ${values['agentic-max-steps']}`,
+      );
+    }
+    const bootstrapSamples = Number(values['agentic-bootstrap-samples']);
+    if (!Number.isInteger(bootstrapSamples) || bootstrapSamples < 1) {
+      throw new Error(
+        `--agentic-bootstrap-samples must be a positive integer, got ${values['agentic-bootstrap-samples']}`,
+      );
+    }
+    const advisor = new AgenticAdvisor({
+      metric,
+      maxSteps,
+      policy: createDeterministicAgentPolicy({ gate, bootstrapSamples }),
+    });
+    const agenticPlan = await advisor.recommend(evidence, metric, validationContext);
+    plans.push(
+      evaluatePlan(
+        'agentic',
+        `Agentic advisor (deterministic, gate=${gate}, steps=${agenticPlan.trace?.length ?? 0})`,
+        agenticPlan,
+      ),
+    );
+  }
+
+  if (values['agentic-llm']) {
+    const maxSteps = Number(values['agentic-max-steps']);
+    if (!Number.isInteger(maxSteps) || maxSteps < 1) {
+      throw new Error(
+        `--agentic-max-steps must be a positive integer, got ${values['agentic-max-steps']}`,
+      );
+    }
+    const { client, model } = buildLlmClient();
+    const advisor = new AgenticAdvisor({
+      metric,
+      maxSteps,
+      policy: createLlmAgentPolicy(client),
+      model,
+    });
+    const agenticPlan = await advisor.recommend(evidence, metric, validationContext);
+    plans.push(
+      evaluatePlan(
+        'agentic-llm',
+        `Agentic LLM policy (${model}, steps=${agenticPlan.trace?.length ?? 0})`,
+        agenticPlan,
+      ),
+    );
+  }
+
+  const bootstrapSamples = Number(values['bootstrap-samples']);
+  if (!Number.isInteger(bootstrapSamples) || bootstrapSamples < 0) {
+    throw new Error(
+      `--bootstrap-samples must be a non-negative integer, got ${values['bootstrap-samples']}`,
+    );
+  }
+  const bootstrap: BootstrapComparison[] = [];
+  if (bootstrapSamples > 0) {
+    const referenceById = new Map(plans.map((plan) => [plan.id, plan]));
+    const fixed = referenceById.get('best-fixed');
+    const heuristic = referenceById.get('heuristic');
+    for (const plan of plans) {
+      for (const [referenceId, reference] of [
+        ['best-fixed', fixed],
+        ['heuristic', heuristic],
+      ] as const) {
+        if (!reference || reference.id === plan.id) continue;
+        for (const key of ['ratio', 'wql'] as const) {
+          bootstrap.push(
+            clusterBootstrap(
+              plan.id,
+              referenceId,
+              plan.perConfig,
+              reference.perConfig,
+              key,
+              configOrder,
+              bootstrapSamples,
+            ),
+          );
+        }
+      }
+    }
   }
 
   const report = {
@@ -525,6 +779,7 @@ async function main(): Promise<void> {
     },
     singleModels,
     plans,
+    ...(bootstrapSamples > 0 ? { bootstrap } : {}),
   };
 
   if (values.json) fs.writeFileSync(values.json, `${JSON.stringify(report, null, 2)}\n`);
@@ -549,6 +804,22 @@ async function main(): Promise<void> {
       );
     }
     lines.push('');
+    if (bootstrap.length > 0) {
+      lines.push('## Paired config-cluster bootstrap');
+      lines.push('');
+      lines.push(
+        `Delta = plan minus reference (negative is better); ${bootstrapSamples} resamples over ${configOrder.length} configurations.`,
+      );
+      lines.push('');
+      lines.push('| Plan | Reference | Metric | Delta | 95% CI | P(better) |');
+      lines.push('| --- | --- | --- | ---: | --- | ---: |');
+      for (const entry of bootstrap) {
+        lines.push(
+          `| ${entry.plan} | ${entry.reference} | ${entry.metric} | ${entry.deltaMean.toFixed(4)} | [${entry.ciLow.toFixed(4)}, ${entry.ciHigh.toFixed(4)}] | ${entry.probabilityBetter.toFixed(3)} |`,
+        );
+      }
+      lines.push('');
+    }
     lines.push('## Plan rationales');
     lines.push('');
     for (const plan of plans) {
