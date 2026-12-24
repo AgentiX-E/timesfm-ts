@@ -380,7 +380,7 @@ series/regime/forecast-shape statistics with 20 validation-evidence features
 (per-model validation score, rank, gap and winner indicators); a gradient
 boosted regression tree (`XGBRegressor`, median-normalized log-loss targets,
 five seeds) reached holdout normalized MASE 0.6478–0.6523 on the WQL objective
-(0.6510–0.6542 on the MASE objective, 0.6465–0.6572 on the MAE objective),
+(0.6510–0.6542 on the MASE objective, 0.6465–0.6567 across seeds on the MAE objective),
 versus 0.6562 for the heuristic and 0.6560 for Chronos-3 Small. A paired
 config-cluster bootstrap gives a delta of -0.0084 (95% interval [-0.0170,
 +0.0002], P(better) 0.973) for the best seed on the WQL objective, but the
