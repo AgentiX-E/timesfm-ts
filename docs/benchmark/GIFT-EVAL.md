@@ -405,19 +405,21 @@ OpenAI-compatible endpoint, sends only series profiles and metric evidence
 JSON plan strictly and falls back to the heuristic plan on failure. The
 focused `.github/workflows/llm-advisor.yml` workflow scores Chronos-3 Tiny and
 Small on a 97-configuration, 4-window subset (192 validation / 192 holdout
-windows, context cap 2048) and evaluates the live advisor: in run `51557892379`
-(2026-12-24, DeepSeek `deepseek-chat`, 90 s timeout, `max_tokens` 8192) the
-model returned a valid plan (`sources=llm`, 97 `select` decisions,
-`defaultModel` `chronos-3-tiny`, rationale "Per-group wql winners; tiny wins
-overall and is default.") whose 97 group decisions matched the heuristic plan
-exactly, yielding WQL 0.0478, normMASE 0.6701 and MAE 210.25 on the holdout
-half (single Tiny 0.0482 / 0.6735 / 211.11; Small 0.0492 / 0.6775 / 232.29).
-Earlier 97-configuration runs fell back to the heuristic plan (DeepSeek HTTP
-401, Zhipu `glm-4-flash` 60 s timeout), and Zhipu `glm-4.5-flash` still timed
-out after 240 s at `max_tokens` 8192; the transport, strict validation and
-fallback path are exercised end-to-end and a live LLM-generated plan is now
-measured, though with two closely related checkpoints it reproduces the
-deterministic per-group winner.
+windows, context cap 2048) and evaluates the live advisor. With the minimal
+plan schema (per-decision rationale and confidence optional), DeepSeek
+`deepseek-chat` returned valid plans in runs `51557892379` and `51567170641`
+(90 s timeout, `max_tokens` 8192): 97 `select` decisions (66 small / 31 tiny)
+matching the heuristic on every group, WQL 0.0478, normMASE 0.6701 and MAE
+210.25 on the holdout half (single Tiny 0.0482 / 0.6735 / 211.11; Small 0.0492
+/ 0.6775 / 232.29). Zhipu `glm-4-flash` also returned a valid 97-decision plan
+in run `51565995623` (300 s timeout, `max_tokens` 8192), but selected Tiny for
+every group (31/97 agreement with the heuristic) and scored 0.0482 / 0.6735,
+equal to best-fixed Tiny; verbose per-decision rationales had overflowed the
+cap (`finish_reason=length` at 8192 and 16384 tokens), and `glm-4.5-flash`
+timed out after 240 s. Earlier 97-configuration runs fell back to the heuristic
+plan (DeepSeek HTTP 401, Zhipu 60 s timeout). A live LLM plan is therefore
+measured on both providers, while the deterministic heuristic remains the
+default because it matches or beats both.
 
 ### Reproduction
 
@@ -1144,10 +1146,11 @@ Notes on interpreting the numbers:
      agentic layer with external tools; no portable open-weight checkpoint
      surveyed beats Chronos-3 Small cross-learning on this CPU protocol, and
      the frozen-candidate routing headroom is only 2.7 % (config oracle) on the
-     50-window split. Live LLM advisor validation is complete for DeepSeek
-     `deepseek-chat` (run `51557892379`: valid 97-decision plan matching the
-     heuristic, WQL 0.0478 / normMASE 0.6701 on the 4-window subset); Zhipu
-     `glm-4.5-flash` remained too slow at 240 s and fell back to the heuristic.
+     50-window split. Live LLM advisor validation is complete for both
+     providers: DeepSeek `deepseek-chat` (run `51567170641`) matches the
+     heuristic at 0.0478 WQL / 0.6701 normMASE, and Zhipu `glm-4-flash` (run
+     `51565995623`) returns a valid plan equal to best-fixed Tiny; `glm-4.5-flash`
+     remained too slow at 240 s.
 - Product-level SOTA claim is limited to the TypeScript/Node/browser runtime
   axis (deterministic output, browser WASM verified in Chromium, full
   protocol/covariate tooling, typed errors), not to raw forecasting accuracy.

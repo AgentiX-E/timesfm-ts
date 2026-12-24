@@ -308,7 +308,8 @@ key-redacted HTTP error body snippet in failure messages. Protocol failures
 such as invalid JSON, missing content or a completion with
 `finish_reason: "length"` are non-retryable and reported explicitly, so a
 truncated plan is never misreported as malformed JSON; the advisor prompt asks
-for compact JSON and short rationales to keep plans within typical token caps.
+for a minimal schema with compact JSON (per-decision rationale and confidence
+optional) to keep plans within typical token caps.
 
 ### OpenAI-compatible client
 
@@ -414,19 +415,29 @@ plan and the evidence always use the same objective.
 scores Chronos-3 Tiny and Small on a 97-configuration, 4-window subset (192
 validation / 192 holdout windows, context cap 2048), then runs
 `scripts/benchmark-advisor.mts --llm` against the selected provider with
-repository/organization secrets (never logged or written to reports). In run
-`51557892379` (2026-12-24, `deepseek-chat`, 90 s timeout, `max_tokens` 8192,
-`retries` 0) the advisor returned a valid plan (`sources=llm`, 97 `select`
-decisions, `defaultModel` `chronos-3-tiny`, rationale "Per-group wql winners;
-tiny wins overall and is default.") that matched the heuristic plan on all 97
-groups: WQL 0.0478, normMASE 0.6701, MAE 210.25 on the holdout half, versus
-single Tiny (0.0482 / 0.6735 / 211.11) and Small (0.0492 / 0.6775 / 232.29).
-Zhipu `glm-4.5-flash` timed out after 240 s at `max_tokens` 8192 (slow
-reasoning-model completion) and fell back to the heuristic plan with a
-`(LLM unavailable: ...)` rationale. With two closely related checkpoints the
-LLM reproduces the deterministic heuristic, which confirms the transport,
-prompt, parsing and validation path end-to-end; heterogeneous candidate sets
-are where an LLM advisor can add value over per-group loss comparison.
+repository/organization secrets (never logged or written to reports). Two
+providers have returned valid live plans with the minimal JSON schema
+(per-decision rationale and confidence are optional):
+
+- **DeepSeek `deepseek-chat`** (run `51567170641`, 90 s timeout, `max_tokens`
+  8192): `sources=llm`, 97 `select` decisions (`defaultModel`
+  `chronos-3-small`, 66 small / 31 tiny) matching the heuristic plan on all 97
+  groups; holdout WQL 0.0478, normMASE 0.6701, MAE 210.25 versus single Tiny
+  (0.0482 / 0.6735 / 211.11) and Small (0.0492 / 0.6775 / 232.29). An earlier
+  run (`51557892379`) produced the same decisions with the previous schema.
+- **Zhipu `glm-4-flash`** (run `51565995623`, 300 s timeout, `max_tokens`
+  8192): `sources=llm`, 97 `select` decisions that all choose
+  `chronos-3-tiny` (31/97 agreement with the heuristic), scoring WQL 0.0482 /
+  normMASE 0.6735 on the holdout half, equal to best-fixed Tiny. Verbose
+  per-decision rationales overflowed the completion cap (the client reported
+  `finish_reason=length` at both 8192 and 16384 tokens), which motivated the
+  minimal schema; `glm-4.5-flash` timed out after 240 s.
+
+DeepSeek reproduces the deterministic per-group winner, while `glm-4-flash`
+collapses to the global winner, so the deterministic heuristic remains the
+default and the LLM advisor's value is on heterogeneous candidate sets rather
+than two closely related checkpoints. Transport, prompt, parsing, truncation
+diagnostics and fallback are verified end-to-end.
 
 ## Learned router
 
