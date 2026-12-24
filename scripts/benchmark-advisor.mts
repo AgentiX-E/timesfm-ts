@@ -5,7 +5,7 @@
  *
  * The script reads the JSONL subset and the forecast cache written by
  * `scripts/gift-eval-benchmark.mts` (same `--data`, `--limit-per-config` and
- * context cap), splits each configuration's windows deterministically into a
+ * context cap; legacy JSON and streaming NDJSON caches are both supported), splits each configuration's windows deterministically into a
  * validation half (even positions) and a held-out half (odd positions), derives
  * routing plans from validation evidence only and scores the resulting
  * recommendations on the held-out windows.
@@ -45,6 +45,7 @@ import {
   type OrchestrationSeries,
 } from '../packages/timesfm-core/src/orchestration.ts';
 import type { GiftEvalForecast } from '../packages/timesfm-core/src/benchmarks/gift-eval.ts';
+import { readForecastCache } from './lib/forecast-cache.mts';
 
 const { values } = parseArgs({
   options: {
@@ -94,14 +95,6 @@ interface RawWindow {
   frequency: string;
   history: number[];
   future: number[];
-}
-
-interface ForecastCache {
-  schema: number;
-  contextCap: number;
-  chronos3CrossLearning?: boolean;
-  windows: string[];
-  models: Record<string, Record<string, GiftEvalForecast>>;
 }
 
 interface PlanEvaluation {
@@ -173,8 +166,8 @@ async function loadWindows(dataPath: string, signatures: readonly string[]): Pro
 }
 
 async function main(): Promise<void> {
-  const cache = JSON.parse(fs.readFileSync(values.cache!, 'utf-8')) as ForecastCache;
-  if (![1, 2, 3].includes(cache.schema)) {
+  const cache = await readForecastCache(values.cache!);
+  if (![1, 2, 3, 4].includes(cache.schema)) {
     throw new Error(`Unsupported forecast cache schema: ${cache.schema}`);
   }
   // Cache window signatures are ordered exactly like the benchmark selection

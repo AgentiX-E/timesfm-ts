@@ -80,6 +80,7 @@ import {
   createChronos2Forecaster,
   createChronos3Forecaster,
 } from '../packages/timesfm-node/src/index.ts';
+import { readForecastCache, writeForecastCache } from './lib/forecast-cache.mts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -793,17 +794,11 @@ async function main(): Promise<void> {
   let cachedChronos3Cross = false;
   let cachedSchema = 0;
   if (cachePath && fs.existsSync(cachePath)) {
-    const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as {
-      schema: number;
-      contextCap: number;
-      windows: string[];
-      chronos3CrossLearning?: boolean;
-      models: Record<string, Record<string, GiftEvalForecast>>;
-    };
+    const cached = await readForecastCache(cachePath);
     cachedSchema = cached.schema;
     cachedChronos3Cross = cached.chronos3CrossLearning === true;
     const matches =
-      (cached.schema === 1 || cached.schema === 2 || cached.schema === 3) &&
+      [1, 2, 3, 4].includes(cached.schema) &&
       cached.contextCap === maxContext &&
       Array.isArray(cached.windows) &&
       cached.windows.length === windowSignature.length &&
@@ -852,24 +847,14 @@ async function main(): Promise<void> {
     }
   }
 
-  const writeForecastCache = (): void => {
+  const persistForecastCache = (): void => {
     if (!cachePath) return;
-    const models: Record<string, Record<string, GiftEvalForecast>> = {};
-    for (const [modelName, map] of forecastsByModel.entries()) {
-      models[modelName] = Object.fromEntries(
-        [...map.entries()].map(([index, forecast]) => [String(index), forecast]),
-      );
-    }
-    fs.writeFileSync(
-      path.resolve(cachePath),
-      JSON.stringify({
-        schema: 3,
-        contextCap: maxContext,
-        chronos3CrossLearning: resolvedChronos3CrossLearning,
-        windows: windowSignature,
-        models,
-      }),
-    );
+    writeForecastCache(cachePath, {
+      contextCap: maxContext,
+      chronos3CrossLearning: resolvedChronos3CrossLearning,
+      windows: windowSignature,
+      models: forecastsByModel,
+    });
     console.log(`[gift-eval] wrote forecast cache: ${cachePath}`);
   };
 
@@ -995,7 +980,7 @@ async function main(): Promise<void> {
       } finally {
         await runner.dispose();
       }
-      writeForecastCache();
+      persistForecastCache();
     }
   }
 
