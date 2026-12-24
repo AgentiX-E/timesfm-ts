@@ -1,0 +1,150 @@
+name: LLM Advisor Integration
+
+# Fast end-to-end check of the OpenAI-compatible LLM advisor against a real
+# provider.  It scores two Chronos-3 checkpoints on a small GIFT-Eval subset,
+# asks the LLM advisor for a routing plan and uploads the advisor report.
+# Credentials come from repository/organization secrets and are never logged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: 'LLM provider'
+        type: choice
+        options: [zhipu, deepseek]
+        default: zhipu
+      model:
+        description: 'Model identifier'
+        required: true
+        default: 'glm-4.5-flash'
+      per_config:
+        description: 'Windows per configuration before evaluation cap'
+        required: true
+        default: '4'
+      limit_per_config:
+        description: 'Windows per configuration scored (must be even and >= 2)'
+        required: true
+        default: '4'
+      timeout_ms:
+        description: 'Per-request LLM timeout in ms'
+        required: true
+        default: '120000'
+      max_tokens:
+        description: 'Optional LLM completion token cap'
+        required: false
+        default: '4096'
+      metric:
+        description: 'Advisor metric'
+        type: choice
+        options: [wql, mase, mae]
+        default: wql
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llm-advisor-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  llm-advisor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: python3 -m pip install --disable-pip-version-check pyarrow
+
+      - name: Download Chronos-3 checkpoints
+        run: |
+          mkdir -p models
+          for size in tiny small; do
+            pnpm exec tsx scripts/download-chronos3-model.mts \
+              --size "$size" --output "models/chronos-3-${size}.onnx"
+          done
+          ls -lh models
+
+      - name: Build deterministic subset (streamed)
+        env:
+          PER_CONFIG: ${{ inputs.per_config }}
+        run: |
+          python3 scripts/prepare-gift-eval-subset.py \
+            --remote-base-url https://huggingface.co/datasets/Salesforce/GiftEvalParquet/resolve/main \
+            --per-config "$PER_CONFIG" \
+            --max-history 32768 \
+            --output gift-eval-subset.jsonl
+          wc -l gift-eval-subset.jsonl
+
+      - name: Run benchmark for two Chronos-3 models
+        env:
+          LIMIT: ${{ inputs.limit_per_config }}
+        run: |
+          pnpm exec tsx scripts/gift-eval-benchmark.mts \
+            --data gift-eval-subset.jsonl \
+            --limit-per-config "$LIMIT" \
+            --max-context 2048 \
+            --models chronos3 \
+            --chronos3-model "chronos-3-tiny=models/chronos-3-tiny.onnx" \
+            --chronos3-model "chronos-3-small=models/chronos-3-small.onnx" \
+            --chronos3-cross-learning on \
+            --forecast-cache gift-eval-cache.json \
+            --json gift-eval-report.json \
+            --md gift-eval-report.md
+
+      - name: Evaluate the LLM advisor
+        env:
+          LIMIT: ${{ inputs.limit_per_config }}
+          METRIC: ${{ inputs.metric }}
+          LLM_MODEL: ${{ inputs.model }}
+          LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          LLM_MAX_TOKENS: ${{ inputs.max_tokens }}
+          TIMESFM_LLM_BASE_URL: ${{ inputs.provider == 'zhipu' && 'https://open.bigmodel.cn/api/paas/v4' || 'https://api.deepseek.com/v1' }}
+          TIMESFM_LLM_MODEL: ${{ inputs.model }}
+          TIMESFM_LLM_API_KEY: ${{ inputs.provider == 'zhipu' && secrets.ZHIPU_API_KEY || secrets.DEEPSEEK_API_KEY }}
+        run: |
+          args=(
+            --data gift-eval-subset.jsonl
+            --cache gift-eval-cache.json
+            --limit-per-config "$LIMIT"
+            --metric "$METRIC"
+            --llm
+            --llm-model "$LLM_MODEL"
+            --llm-timeout-ms "$LLM_TIMEOUT_MS"
+            --json advisor-report.json
+            --md advisor-report.md
+          )
+          if [ -n "$LLM_MAX_TOKENS" ]; then
+            args+=(--llm-max-tokens "$LLM_MAX_TOKENS")
+          fi
+          pnpm exec tsx scripts/benchmark-advisor.mts "${args[@]}"
+
+      - name: Summarize advisor report
+        if: always()
+        run: |
+          if [ -f advisor-report.json ]; then
+            node -e "const r=require('./advisor-report.json'); for (const p of r.plans) console.log(p.id, p.label, 'sources='+p.sources, 'wql='+p.metrics.wql, 'normMASE='+p.normalizedMase, 'rationale='+(p.plan&&p.plan.rationale||'').slice(0,400))"
+          fi
+
+      - name: Upload reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: llm-advisor-reports
+          path: |
+            gift-eval-report.json
+            gift-eval-report.md
+            advisor-report.json
+            advisor-report.md
+          if-no-files-found: warn
+          retention-days: 30
