@@ -975,7 +975,10 @@ TIMESFM_LLM_API_KEY=... npx @agentix-e/timesfm-cli orchestrate \
 (`--backtest-folds`, disable with `--no-backtest`), derives a routing plan with
 the heuristic, a serialized learned router or an OpenAI-compatible LLM advisor,
 and writes JSON (`plan`, per-series `model`/`weights`, `point_forecast`,
-`q10`..`q90`, `models_summary`, `backtest`) or CSV. See
+`q10`..`q90`, `models_summary`, `backtest`) or CSV. Heuristic selection can be
+tuned with `--heuristic-policy`, `--heuristic-temperature`,
+`--heuristic-top-k` and the confidence gate `--heuristic-min-confidence`
+(low-margin groups inherit the default model). See
 `packages/timesfm-cli/README.md` for the complete option table.
 
 ### CLI Parameters

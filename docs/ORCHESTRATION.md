@@ -215,6 +215,12 @@ historical prefix are skipped, and an empty result raises
   `select` when fewer than two models have a positive finite loss, when
   `topK` is 1, or when the best loss is zero. The confidence still reports
   the selection margin.
+- **Confidence gate** — `minConfidence` (default `0`, disabled) makes groups
+  whose selection margin is below the threshold inherit `defaultModel`
+  (`mode: 'default'`) for either policy. This curbs per-configuration
+  selection overfitting when validation evidence is thin (see
+  [Measured results](#measured-results-on-gift-eval)); the default stays `0`
+  for backward compatibility and `0.05` is the documented trade-off.
 - **Ensembles** — `mode: 'ensemble'` with `weights` over model names; weights
   must be finite and non-negative, are normalized to sum to 1, and the blended
   forecast is produced by `combineQuantileForecasts`. A single positive weight
@@ -574,6 +580,10 @@ plan after masking windows without finite futures). With five models (TimesFM
 | Heuristic per-config blend (MASE, T=0.2 K=3) |      0.0678 |           0.6821 |      791.33 |        97 |
 | Heuristic per-config selection (WQL)         |      0.0685 |           0.6885 |      767.34 |        97 |
 | Heuristic per-config blend (WQL, T=0.2 K=3)  |  **0.0677** |           0.6829 |      779.46 |        97 |
+| Heuristic selection, gate=0.05 (WQL)         |      0.0682 |           0.6804 |      761.00 |        97 |
+| Heuristic blend, gate=0.05 (WQL, T=0.2 K=3)  |      0.0681 |           0.6809 |      761.60 |        97 |
+| Heuristic selection, gate=0.08 (MASE)        |      0.0682 |       **0.6791** |  **761.19** |        97 |
+| Heuristic blend, gate=0.08 (MASE, T=0.2 K=3) |      0.0682 |           0.6800 |      761.68 |        97 |
 | Learned router (WQL, select, alpha=1000)     |      0.0707 |           0.6811 |      851.52 |      2068 |
 | Learned router (MASE, select, alpha=100)     |      0.0736 |           0.6843 |      933.61 |      2068 |
 | Chronos-3 Small alone (best single)          |      0.0683 |       **0.6815** |  **764.63** |         – |
@@ -593,6 +603,22 @@ holdout per-configuration winners agree on only 45 of 97 configurations on the
 50-window split). The defaults are therefore not tuned to either split:
 `policy: 'select'` remains the backward-compatible default and
 `policy: 'blend'` is an optional WQL-leaning trade-off.
+
+The confidence gate (`--heuristic-min-confidence`) recovers most of the
+selection overfitting. On the WQL objective a `0.05` gate makes 80 of 97
+groups inherit the default model and improves every holdout metric over both
+Small and ungated selection: WQL 0.0682, normMASE 0.6804, MAE 761.00
+(blend: 0.0681 / 0.6809 / 761.60). On the MASE objective a `0.08` gate makes
+88 of 97 groups inherit the default and reaches normMASE 0.6791, WQL 0.0682,
+MAE 761.19. Paired config-cluster bootstrap (2000 resamples) gives a
+normalized-MASE delta of -0.0010 (95% CI [-0.0121, +0.0102], P(better) 0.56)
+versus Small and -0.0081 (P(better) 0.99) versus ungated selection for the WQL
+gate, so the gain over Small is not statistically established; an inner
+validation split (half the validation windows for evidence, the other half for
+threshold choice) selected 0.15–0.2 and did not consistently beat Small on
+holdout (WQL-objective normMASE 0.6847, MASE-objective 0.6803). The gate is
+therefore an opt-in option with `minConfidence: 0` as the default and `0.05`
+as the documented trade-off.
 
 The in-sample per-configuration oracle over the full 50-window sample reaches
 normalized MASE 0.6598 (macro WQL 0.1967, MAE 518.87); on the holdout half the
@@ -675,12 +701,13 @@ through `ForecastAdvisor`.
 `@agentix-e/timesfm-cli` exposes the same pipeline as `timesfm orchestrate`:
 
 ```bash
-# Heuristic routing across TimesFM, Chronos-2 and Chronos-3 on one CSV
+# Heuristic routing with a confidence gate across TimesFM, Chronos-2 and Chronos-3
 timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
   --timesfm-model ./models/timesfm-2.5.onnx \
   --chronos2-model ./models/chronos-2.onnx \
   --chronos3-model ./models/chronos-3-small.onnx \
-  --metric wql --output forecasts.json data.csv
+  --metric wql --heuristic-min-confidence 0.05 \
+  --output forecasts.json data.csv
 
 # Serialized learned router with per-series blending
 timesfm orchestrate --horizon 24 --models timesfm,chronos2 \
@@ -703,8 +730,10 @@ and writes JSON (`plan`, per-series `model`/`weights`/`confidence`/`rationale`,
 `point_forecast`, `q10`..`q90`, `models_summary`, `errors`, `backtest`) or CSV
 (`series_id,horizon_step,model,point_forecast,q10,q50,q90`). Every loaded model
 is disposed even when a factory or the pipeline throws, and `--concurrency`
-controls parallel forecast jobs. See `packages/timesfm-cli/README.md` for the
-full option table.
+controls parallel forecast jobs. Heuristic policy, temperature, top-K and
+confidence gate are exposed as `--heuristic-policy`, `--heuristic-temperature`,
+`--heuristic-top-k` and `--heuristic-min-confidence`. See
+`packages/timesfm-cli/README.md` for the full option table.
 
 ## Limitations
 

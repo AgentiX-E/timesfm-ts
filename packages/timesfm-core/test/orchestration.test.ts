@@ -568,6 +568,23 @@ describe('heuristicAdvisorPlan', () => {
     expect(plan.rationale).toContain('1/2 groups');
   });
 
+  it('gates low-confidence groups to the default model', () => {
+    const gated = heuristicAdvisorPlan(evidenceFixture(), 'wql', { minConfidence: 0.6 });
+    expect(gated.decisions[0]).toMatchObject({
+      groupId: 'g1',
+      mode: 'default',
+      confidence: 0.5,
+    });
+    expect(gated.decisions[0]!.model).toBeUndefined();
+    expect(gated.decisions[0]!.rationale).toContain('below gate 0.6');
+    expect(gated.rationale).toContain('gate 0.6');
+    const boundary = heuristicAdvisorPlan(evidenceFixture(), 'wql', { minConfidence: 0.5 });
+    expect(boundary.decisions[0]!.mode).toBe('select');
+    const disabled = heuristicAdvisorPlan(evidenceFixture(), 'wql', { minConfidence: 0 });
+    expect(disabled.decisions[0]!.mode).toBe('select');
+    expect(disabled.rationale).not.toContain('gate');
+  });
+
   it('uses a runner-up from the ordered model list and handles a zero runner-up', () => {
     const plan = heuristicAdvisorPlan(
       evidenceFixture({
@@ -742,6 +759,16 @@ describe('heuristicAdvisorPlan blend policy', () => {
     expect(Object.keys(plan.decisions[0]!.weights!)).toEqual(['m1', 'm3', 'm2']);
   });
 
+  it('gates low-confidence groups instead of blending them', () => {
+    const plan = heuristicAdvisorPlan(blendEvidence({ m1: 0.2, m2: 0.4 }), 'mase', {
+      policy: 'blend',
+      minConfidence: 0.6,
+    });
+    expect(plan.decisions[0]).toMatchObject({ mode: 'default', confidence: 0.5 });
+    expect(plan.decisions[0]!.weights).toBeUndefined();
+    expect(plan.rationale).toContain('gate 0.6');
+  });
+
   it('validates policy, temperature and topK options', () => {
     const input = blendEvidence({ m1: 0.2, m2: 0.4 });
     expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'hedge' as never })).toThrow(
@@ -757,6 +784,15 @@ describe('heuristicAdvisorPlan blend policy', () => {
       ConfigValidationError,
     );
     expect(() => heuristicAdvisorPlan(input, 'wql', { policy: 'blend', topK: 1.5 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(input, 'wql', { minConfidence: -0.1 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(input, 'wql', { minConfidence: 1.1 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => heuristicAdvisorPlan(input, 'wql', { minConfidence: Number.NaN })).toThrow(
       ConfigValidationError,
     );
   });

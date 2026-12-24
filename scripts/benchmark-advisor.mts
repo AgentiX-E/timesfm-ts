@@ -71,6 +71,7 @@ const { values } = parseArgs({
     'llm-retry-delay-ms': { type: 'string', default: '1000' },
     'blend-temperature': { type: 'string', default: '0.2' },
     'blend-top-k': { type: 'string', default: '3' },
+    'heuristic-min-confidence': { type: 'string', default: '0' },
     'learned-router': { type: 'boolean', default: false },
     'learned-alpha': { type: 'string', default: 'auto' },
     'learned-mode': { type: 'string', default: 'select' },
@@ -100,6 +101,7 @@ if (values.help) {
       --llm-retry-delay-ms <n> Delay between retries in ms (default 1000)
       --blend-temperature <n> Softmax temperature for the heuristic blend (default: 0.2)
       --blend-top-k <n>      Models mixed by the heuristic blend (default: 3)
+      --heuristic-min-confidence <n> Confidence gate for heuristic groups in [0, 1] (default: 0)
       --learned-router       Evaluate a ridge-regression learned router trained on validation windows
       --learned-alpha <n>    Ridge penalty, or "auto" for grouped CV on validation configs (default: auto)
       --learned-mode <name>  select or blend (default: select)
@@ -331,11 +333,25 @@ async function main(): Promise<void> {
   if (!Number.isInteger(blendTopK) || blendTopK < 1) {
     throw new Error(`--blend-top-k must be a positive integer, got ${values['blend-top-k']}`);
   }
-  const heuristicPlan = heuristicAdvisorPlan(evidence, metric);
+  const heuristicMinConfidence = Number(values['heuristic-min-confidence']);
+  if (
+    !Number.isFinite(heuristicMinConfidence) ||
+    heuristicMinConfidence < 0 ||
+    heuristicMinConfidence > 1
+  ) {
+    throw new Error(
+      `--heuristic-min-confidence must be a number in [0, 1], got ${values['heuristic-min-confidence']}`,
+    );
+  }
+  const heuristicOptions = {
+    ...(heuristicMinConfidence > 0 ? { minConfidence: heuristicMinConfidence } : {}),
+  };
+  const heuristicPlan = heuristicAdvisorPlan(evidence, metric, heuristicOptions);
   const blendPlan = heuristicAdvisorPlan(evidence, metric, {
     policy: 'blend',
     temperature: blendTemperature,
     topK: blendTopK,
+    ...heuristicOptions,
   });
   const fixedPlan: AdvisorPlan = {
     source: 'heuristic',
@@ -368,12 +384,13 @@ async function main(): Promise<void> {
     };
   };
 
+  const gateLabel = heuristicMinConfidence > 0 ? `, gate=${heuristicMinConfidence}` : '';
   const plans: PlanEvaluation[] = [
     evaluatePlan('best-fixed', 'Best fixed model (validation overall)', fixedPlan),
-    evaluatePlan('heuristic', 'Heuristic per-config selection', heuristicPlan),
+    evaluatePlan('heuristic', `Heuristic per-config selection${gateLabel}`, heuristicPlan),
     evaluatePlan(
       'heuristic-blend',
-      `Heuristic per-config softmax blend (T=${blendTemperature}, K=${blendTopK})`,
+      `Heuristic per-config softmax blend (T=${blendTemperature}, K=${blendTopK}${gateLabel})`,
       blendPlan,
     ),
   ];

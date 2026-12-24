@@ -879,12 +879,22 @@ export interface HeuristicAdvisorOptions {
   readonly temperature?: number;
   /** Maximum number of models blended per group by the `blend` policy (default 3). */
   readonly topK?: number;
+  /**
+   * Optional confidence gate in `[0, 1]` (default 0, disabled).  Groups whose
+   * relative margin to the runner-up is below this value inherit
+   * `defaultModel` (`mode: 'default'`) instead of switching to the group
+   * winner.  With noisy per-group evidence (for example 25 validation windows
+   * per configuration) a small gate such as `0.05` curbs selection
+   * overfitting; see `docs/benchmark/GIFT-EVAL.md`.
+   */
+  readonly minConfidence?: number;
 }
 
 interface ResolvedHeuristicOptions {
   readonly policy: 'select' | 'blend';
   readonly temperature: number;
   readonly topK: number;
+  readonly minConfidence: number;
 }
 
 function resolveHeuristicOptions(options: HeuristicAdvisorOptions): ResolvedHeuristicOptions {
@@ -906,7 +916,13 @@ function resolveHeuristicOptions(options: HeuristicAdvisorOptions): ResolvedHeur
       `Heuristic advisor topK must be a positive integer, got ${String(topK)}.`,
     );
   }
-  return { policy, temperature, topK };
+  const minConfidence = options.minConfidence ?? 0;
+  if (!Number.isFinite(minConfidence) || minConfidence < 0 || minConfidence > 1) {
+    throw new ConfigValidationError(
+      `Heuristic advisor minConfidence must be a finite number in [0, 1], got ${String(options.minConfidence)}.`,
+    );
+  }
+  return { policy, temperature, topK, minConfidence };
 }
 
 /**
@@ -976,6 +992,17 @@ export function heuristicAdvisorPlan(
       runnerUp !== null && runnerUp > 0
         ? Math.max(0, Math.min(1, (runnerUp - best.value) / runnerUp))
         : 1;
+    if (confidence < resolved.minConfidence) {
+      decisions.push({
+        groupId: group.id,
+        mode: 'default',
+        confidence,
+        rationale:
+          `confidence ${confidence.toFixed(4)} below gate ${resolved.minConfidence}; ` +
+          `inherit default ${defaultModel}`,
+      });
+      continue;
+    }
     const members = ranked.slice(0, Math.min(resolved.topK, ranked.length));
     const weights =
       resolved.policy === 'blend' && members.length > 1
@@ -1010,7 +1037,8 @@ export function heuristicAdvisorPlan(
     decisions,
     rationale:
       `heuristic ${resolved.policy} by ${metric}: default ${defaultModel}, ` +
-      `${decisions.length}/${input.groups.length} groups with finite metrics`,
+      `${decisions.length}/${input.groups.length} groups with finite metrics` +
+      (resolved.minConfidence > 0 ? `, gate ${resolved.minConfidence}` : ''),
   };
 }
 

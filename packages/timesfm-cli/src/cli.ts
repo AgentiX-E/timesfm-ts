@@ -430,6 +430,16 @@ program
   .option('--group <id>', 'Group id shared by all series', 'csv')
   .option('--metric <name>', 'Advisor metric: wql, mase or mae', 'wql')
   .option('--advisor <kind>', 'Advisor: heuristic, learned or llm', 'heuristic')
+  .option('--heuristic-policy <policy>', 'Heuristic policy: select or blend')
+  .option('--heuristic-temperature <n>', 'Heuristic blend softmax temperature', (v: string) =>
+    parseFloat(v),
+  )
+  .option('--heuristic-top-k <n>', 'Heuristic blend top-K', (v: string) => parseInt(v, 10))
+  .option(
+    '--heuristic-min-confidence <n>',
+    'Heuristic confidence gate in [0, 1]; low-margin groups inherit the default model',
+    (v: string) => parseFloat(v),
+  )
   .option(
     '--router-model <path>',
     'Serialized learned router JSON (required for --advisor learned)',
@@ -476,6 +486,24 @@ program
         kind: kind as 'timesfm' | 'chronos2' | 'chronos3',
         ...(paths[kind] !== undefined ? { modelPath: paths[kind] } : {}),
       }));
+      const heuristicOptions: {
+        policy?: 'select' | 'blend';
+        temperature?: number;
+        topK?: number;
+        minConfidence?: number;
+      } = {};
+      if (options.heuristicPolicy !== undefined) {
+        heuristicOptions.policy = options.heuristicPolicy as 'select' | 'blend';
+      }
+      if (options.heuristicTemperature !== undefined) {
+        heuristicOptions.temperature = options.heuristicTemperature as number;
+      }
+      if (options.heuristicTopK !== undefined) {
+        heuristicOptions.topK = options.heuristicTopK as number;
+      }
+      if (options.heuristicMinConfidence !== undefined) {
+        heuristicOptions.minConfidence = options.heuristicMinConfidence as number;
+      }
       await orchestrateCSV({
         inputPath: input,
         horizon: options.horizon as number,
@@ -489,6 +517,7 @@ program
         models,
         metric: options.metric as 'wql' | 'mase' | 'mae',
         advisor: options.advisor as 'heuristic' | 'learned' | 'llm',
+        ...(Object.keys(heuristicOptions).length > 0 ? { heuristic: heuristicOptions } : {}),
         routerModelPath: options.routerModel as string | undefined,
         learnedMode: options.learnedMode as 'select' | 'blend',
         ...(options.learnedTemperature !== undefined

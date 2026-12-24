@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Heuristic confidence gate and CLI heuristic options** (`orchestration.ts`,
+  `timesfm-cli`, `scripts/benchmark-advisor.mts`): `HeuristicAdvisorOptions`
+  gains `minConfidence` (default `0`, validated in `[0, 1]`); groups whose
+  relative margin to the runner-up is below the gate inherit `defaultModel`
+  with `mode: 'default'` for both select and blend policies. On the
+  97-configuration 50-window holdout a 0.05 gate (WQL objective, 80/97 groups
+  gated) scores 0.0682 WQL / 0.6804 normMASE / 761.00 MAE and a 0.08 gate
+  (MASE objective, 88/97 gated) scores 0.0682 / 0.6791 / 761.19, beating
+  Small and ungated selection on all three metrics (bootstrap gain over Small
+  is not significant, so the default stays ungated; see
+  `docs/benchmark/GIFT-EVAL.md`). The CLI exposes `--heuristic-policy`,
+  `--heuristic-temperature`, `--heuristic-top-k` and
+  `--heuristic-min-confidence`, and `benchmark-advisor.mts` adds
+  `--heuristic-min-confidence` plus gate-aware plan labels.
 - **LLM truncation diagnostics and compact prompts** (`orchestration.ts`,
   `errors.ts`): the OpenAI-compatible client now inspects `finish_reason` and
   fails with a non-retryable `LlmAdvisorError` (`LLM response was truncated

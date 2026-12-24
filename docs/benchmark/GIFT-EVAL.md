@@ -342,6 +342,10 @@ table above; plan ranking is the valid comparison.
 | Heuristic per-config blend (MASE, T=0.2 K=3) |     0.0678 |         0.6821 |     791.33 |        97 |
 | Heuristic per-config selection (WQL)         |     0.0685 |         0.6885 |     767.34 |        97 |
 | Heuristic per-config blend (WQL, T=0.2 K=3)  | **0.0677** |         0.6829 |     779.46 |        97 |
+| Heuristic selection, gate=0.05 (WQL)         |     0.0682 |         0.6804 |     761.00 |        97 |
+| Heuristic blend, gate=0.05 (WQL, T=0.2 K=3)  |     0.0681 |         0.6809 |     761.60 |        97 |
+| Heuristic selection, gate=0.08 (MASE)        |     0.0682 |     **0.6791** | **761.19** |        97 |
+| Heuristic blend, gate=0.08 (MASE, T=0.2 K=3) |     0.0682 |         0.6800 |     761.68 |        97 |
 | Learned router (WQL, select, alpha=1000)     |     0.0707 |         0.6811 |     851.52 |      2068 |
 | Learned router (WQL, blend, alpha=1000)      |     0.0704 |         0.6814 |     851.30 |      2068 |
 | Learned router (MASE, select, alpha=100)     |     0.0736 |         0.6843 |     933.61 |      2068 |
@@ -366,6 +370,18 @@ relative to the best single model. The deterministic heuristics remain
 available (`policy: 'select'` is the backward-compatible default;
 `policy: 'blend'` is a WQL-leaning trade-off), and the library does not
 overfit defaults to either split.
+
+A confidence gate (`--heuristic-min-confidence`) makes low-margin groups
+inherit the default model and recovers most of the selection overfitting: on
+the WQL objective a 0.05 gate (80/97 groups gated) scores 0.0682 / 0.6804 /
+761.00 (blend 0.0681 / 0.6809 / 761.60) and on the MASE objective a 0.08 gate
+(88/97 gated) scores 0.0682 / 0.6791 / 761.19 (blend 0.0682 / 0.6800 / 761.68),
+beating Small and ungated selection on all three holdout metrics. The gain
+over Small is not statistically significant under paired config-cluster
+bootstrap (normalized-MASE delta -0.0010, 95% CI [-0.0121, +0.0102],
+P(better) 0.56; versus ungated selection P(better) 0.99), and an inner
+validation split selected larger thresholds (0.15–0.2) that did not
+consistently beat Small, so the gate is opt-in (`minConfidence: 0` default).
 
 The built-in ridge learned router (`--learned-router`, 60 label-free features
 per series, 2068 per-series decisions, ridge penalty chosen by 5-fold grouped

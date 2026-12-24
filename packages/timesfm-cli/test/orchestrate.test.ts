@@ -234,6 +234,36 @@ describe('orchestrateCSV', () => {
     expect(parsed.errors).toEqual([]);
   });
 
+  it('applies the heuristic confidence gate and inherits the default model', async () => {
+    const input = linearCsv();
+    const good = createFakeModel('model-a', (history, horizon) =>
+      flatForecast(horizon, history[history.length - 1]! + 1),
+    );
+    const bad = createFakeModel('model-b', (_history, horizon) => flatForecast(horizon, -1000));
+    const result = await orchestrateCSV({
+      inputPath: input,
+      horizon: 4,
+      dateCol: 'date',
+      models: [makeSpec('timesfm', 'model-a'), makeSpec('chronos2', 'model-b')],
+      modelFactories: { timesfm: async () => good, chronos2: async () => bad },
+      heuristic: { minConfidence: 1 },
+      outputPath: path.join(tmpDir, 'gated.json'),
+      logger: collectorLogger(),
+    });
+    expect(result.outcome.plan.defaultModel).toBe('model-a');
+    expect(result.outcome.plan.decisions[0]).toMatchObject({
+      groupId: 'csv',
+      mode: 'default',
+    });
+    expect(result.outcome.plan.decisions[0]!.model).toBeUndefined();
+    expect(result.outcome.plan.rationale).toContain('gate 1');
+    expect(
+      result.outcome.application.choices.every(
+        (choice) => choice.mode === 'default' && choice.model === 'model-a',
+      ),
+    ).toBe(true);
+  });
+
   it('writes CSV output and skips empty columns', async () => {
     const input = writeCsv('mixed.csv', [
       'date,keep,empty',
