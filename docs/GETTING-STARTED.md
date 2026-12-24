@@ -890,6 +890,7 @@ const advised = await orchestrateForecasts({ models, series, advisor });
 - `runParallelOrchestration` runs all `(model, series)` jobs with a bounded worker pool, isolates failures per job, memoizes forecasts in a caller-supplied cache and reports per-model GIFT-Eval summaries.
 - `buildAdvisorInput` exposes aggregate per-group metrics and `SeriesProfile` statistics only; raw observations are never included in prompts.
 - `heuristicAdvisorPlan` selects the lowest-loss model per group with a runner-up-margin confidence; `applyAdvisorPlan` also supports weighted ensembles (`weights` normalized and blended with `combineQuantileForecasts`).
+- `orchestrateForecasts({ advisor })` accepts any `ForecastAdvisor`; `createForecastAdvisor` adapts a host function (learned router, optimizer, remote service) and plans it returns use `source: 'custom'`. `LlmForecastAdvisor` implements the same contract and additionally supports custom `buildPrompt` / `parsePlan` hooks plus any `AdvisorLlmClient` transport.
 - `LlmForecastAdvisor` validates responses strictly (`parseAdvisorPlan` rejects unknown groups/models, duplicate decisions, invalid modes and weights) and falls back to the heuristic when the endpoint fails unless `allowFallback: false`; failures raise `LlmAdvisorError` (`ERR_LLM_ADVISOR`).
 - Plans contain only group ids, model names and weights, so a plan built from a labeled rolling-origin backtest can be saved and applied later to new unlabeled series in the same group; groups without a decision use `plan.defaultModel`.
 

@@ -402,8 +402,12 @@ keyed by `model\0seriesId`, and per-model GIFT-Eval metric summaries;
 `buildAdvisorInput` condenses a run into aggregate per-group evidence (mean
 `SeriesProfile` plus per-model metric summaries, no raw observations);
 `heuristicAdvisorPlan` selects the lowest-loss model per group with a
-runner-up-margin confidence; `LlmForecastAdvisor` wraps a provider-agnostic
-`AdvisorLlmClient` (with an OpenAI-compatible `createOpenAiCompatibleAdvisorClient`
+runner-up-margin confidence; `orchestrateForecasts` accepts any
+`ForecastAdvisor` implementation (`createForecastAdvisor` adapts a plain
+function, and `AdvisorPlan.source` records `'custom'` for host-supplied plans);
+`LlmForecastAdvisor` implements that contract over a provider-agnostic
+`AdvisorLlmClient` with optional `buildPrompt` and `parsePlan` hooks (and an
+OpenAI-compatible `createOpenAiCompatibleAdvisorClient`
 that sends `{model, messages, temperature: 0, stream: false,
 response_format: {type: 'json_object'}}` to `${baseUrl}/chat/completions`,
 reads `TIMESFM_LLM_BASE_URL`/`TIMESFM_LLM_MODEL`/`TIMESFM_LLM_API_KEY`, keeps

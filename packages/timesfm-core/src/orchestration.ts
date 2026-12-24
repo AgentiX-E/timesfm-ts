@@ -14,10 +14,14 @@
  *   - {@link heuristicAdvisorPlan} is the deterministic offline
  *     recommendation policy: it selects the lowest-loss model per group with
  *     a confidence derived from the margin to the runner-up.
+ *   - {@link ForecastAdvisor} is the generic recommendation contract and
+ *     {@link createForecastAdvisor} adapts a plain function into one, so hosts
+ *     can inject a custom router, optimizer or remote service.
  *   - {@link createOpenAiCompatibleAdvisorClient} and
  *     {@link LlmForecastAdvisor} add an optional, provider-agnostic LLM
  *     decision layer (OpenAI-compatible `chat/completions`, e.g. DeepSeek or
- *     any local endpoint).  Credentials are read only from options or the
+ *     any local endpoint).  The client, prompt builder and plan parser are all
+ *     injectable.  Credentials are read only from options or the
  *     `TIMESFM_LLM_API_KEY` environment variable and are never serialized or
  *     included in errors.  Invalid, timed-out or unreachable responses fall
  *     back to the deterministic heuristic when enabled.
@@ -518,15 +522,55 @@ export interface AdvisorDecision {
   readonly rationale: string;
 }
 
-/** A validated recommendation plan produced by the LLM or the heuristic. */
+/** A validated recommendation plan produced by an advisor. */
 export interface AdvisorPlan {
-  readonly source: 'llm' | 'heuristic';
+  /** `custom` is reserved for host-supplied {@link ForecastAdvisor} implementations. */
+  readonly source: 'llm' | 'heuristic' | 'custom';
   readonly metric: AdvisorMetric;
   readonly defaultModel: string;
   readonly decisions: readonly AdvisorDecision[];
   readonly rationale: string;
-  /** LLM model identifier when `source === 'llm'`. */
+  /** Model or advisor identifier when `source === 'llm'` or `'custom'`. */
   readonly model?: string;
+}
+
+/**
+ * Generic recommendation contract consumed by {@link orchestrateForecasts}.
+ *
+ * The built-in {@link LlmForecastAdvisor}, a function adapter created with
+ * {@link createForecastAdvisor}, or any host-supplied router / optimizer can
+ * implement this interface.  Implementations receive only label-free
+ * {@link AdvisorInput} evidence and must return a validated {@link AdvisorPlan}.
+ */
+export interface ForecastAdvisor {
+  /** Default metric used when the pipeline does not pass an explicit one. */
+  readonly metric?: AdvisorMetric;
+  /** Produce a recommendation plan for the given label-free evidence. */
+  recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan>;
+}
+
+/** Options for {@link createForecastAdvisor}. */
+export interface FunctionAdvisorOptions {
+  /** Default metric used when the pipeline does not pass an explicit one. */
+  readonly metric?: AdvisorMetric;
+}
+
+/**
+ * Adapt a plain recommendation function into a {@link ForecastAdvisor}.
+ *
+ * @throws {ConfigValidationError} when `recommend` is not a function.
+ */
+export function createForecastAdvisor(
+  recommend: ForecastAdvisor['recommend'],
+  options: FunctionAdvisorOptions = {},
+): ForecastAdvisor {
+  if (typeof recommend !== 'function') {
+    throw new ConfigValidationError('createForecastAdvisor requires a recommend() function.');
+  }
+  return {
+    ...(options.metric !== undefined ? { metric: options.metric } : {}),
+    recommend,
+  };
 }
 
 function finiteBestModel(
@@ -1119,6 +1163,17 @@ export interface LlmForecastAdvisorOptions {
   readonly allowFallback?: boolean;
   /** Maximum rationale length stored in the plan (default 500). */
   readonly maxRationaleLength?: number;
+  /** Optional prompt builder override (defaults to {@link buildAdvisorPrompt}). */
+  readonly buildPrompt?: (
+    input: AdvisorInput,
+    metric: AdvisorMetric,
+  ) => readonly AdvisorChatMessage[];
+  /** Optional response parser override (defaults to {@link parseAdvisorPlan}). */
+  readonly parsePlan?: (
+    content: string,
+    context: AdvisorParseContext,
+    model?: string,
+  ) => AdvisorPlan;
 }
 
 function defaultModelFor(input: AdvisorInput, metric: AdvisorMetric): string {
@@ -1132,7 +1187,7 @@ function defaultModelFor(input: AdvisorInput, metric: AdvisorMetric): string {
  * back to {@link heuristicAdvisorPlan} when the LLM is unavailable or returns
  * an invalid plan.
  */
-export class LlmForecastAdvisor {
+export class LlmForecastAdvisor implements ForecastAdvisor {
   private readonly client: AdvisorLlmClient;
   private readonly options: LlmForecastAdvisorOptions;
 
@@ -1166,7 +1221,9 @@ export class LlmForecastAdvisor {
       };
     };
     try {
-      const messages = buildAdvisorPrompt(input, metric);
+      const messages = this.options.buildPrompt
+        ? this.options.buildPrompt(input, metric)
+        : buildAdvisorPrompt(input, metric);
       const content =
         this.options.timeoutMs !== undefined
           ? await this.client.complete(messages, { timeoutMs: this.options.timeoutMs })
@@ -1180,7 +1237,8 @@ export class LlmForecastAdvisor {
           ? { maxRationaleLength: this.options.maxRationaleLength }
           : {}),
       };
-      return parseAdvisorPlan(content, context, this.client.model);
+      const parse = this.options.parsePlan ?? parseAdvisorPlan;
+      return parse(content, context, this.client.model);
     } catch (error) {
       if (this.options.allowFallback === false) {
         if (error instanceof LlmAdvisorError) throw error;
@@ -1199,8 +1257,12 @@ export class LlmForecastAdvisor {
 export interface OrchestrationPipelineOptions extends OrchestrationRunOptions {
   /** Metric used to evaluate recommendations (default `wql`). */
   readonly metric?: AdvisorMetric;
-  /** Optional LLM advisor; when omitted the deterministic heuristic is used. */
-  readonly advisor?: LlmForecastAdvisor;
+  /**
+   * Optional advisor; when omitted the deterministic heuristic is used.  Any
+   * {@link ForecastAdvisor} implementation can be injected (built-in LLM
+   * advisor, a function adapter, a learned router or an optimizer).
+   */
+  readonly advisor?: ForecastAdvisor;
 }
 
 /** Full orchestration outcome (run, evidence, plan and recommended forecasts). */

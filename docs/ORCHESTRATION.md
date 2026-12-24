@@ -27,7 +27,11 @@ orchestration layer makes that routing explicit, reproducible and testable:
   a margin-derived confidence.
 - **Optional LLM guidance** — `LlmForecastAdvisor` wraps any
   OpenAI-compatible chat-completions endpoint (DeepSeek, a local server, etc.)
-  behind a provider-agnostic `AdvisorLlmClient` interface.
+  behind a provider-agnostic `AdvisorLlmClient` interface with injectable
+  prompt-builder and response-parser hooks.
+- **Injectable advisor contract** — `orchestrateForecasts` accepts any
+  `ForecastAdvisor` implementation, so a host-side router, optimizer or
+  remote service can replace the built-in LLM/heuristic advisor.
 - **Ensemble decisions** — an advisor can request a weighted blend per group;
   weights are validated, normalized and applied with
   `combineQuantileForecasts` (Vincentized quantile averaging).
@@ -48,8 +52,8 @@ OrchestrationSeries[] ──► runParallelOrchestration() ──► Orchestrati
                           │
               ┌───────────┴────────────┐
               ▼                        ▼
-   heuristicAdvisorPlan()     LlmForecastAdvisor.recommend()
-              │                        │
+   heuristicAdvisorPlan()     ForecastAdvisor.recommend()
+              │                        │ (LlmForecastAdvisor or custom)
               └───────────┬────────────┘
                           ▼
                     AdvisorPlan
@@ -170,9 +174,66 @@ deterministic regardless of completion order.
 
 ## LLM advisor
 
-### Provider-agnostic interface
+### Generic advisor contract
 
-Implement `AdvisorLlmClient` for a custom transport:
+`orchestrateForecasts({ advisor })` accepts any implementation of:
+
+```ts
+interface ForecastAdvisor {
+  /** Default metric used when the pipeline passes no explicit metric. */
+  readonly metric?: AdvisorMetric;
+  /** Produce a recommendation plan from label-free evidence. */
+  recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan>;
+}
+```
+
+`LlmForecastAdvisor` is the built-in LLM implementation; the deterministic
+`heuristicAdvisorPlan` is used when no advisor is supplied. Hosts can inject a
+learned router, an SLSQP weight optimizer, a rules engine or a remote service.
+`createForecastAdvisor` adapts a plain function, and `AdvisorPlan.source`
+records `'custom'` for host-supplied plans:
+
+```ts
+import { createForecastAdvisor } from '@agentix-e/timesfm-core';
+
+const router = createForecastAdvisor(
+  async (input) => {
+    const defaultModel = input.modelNames[0]!;
+    return {
+      source: 'custom',
+      metric: input.metric,
+      defaultModel,
+      decisions: input.groups.map((group) => {
+        // Host logic, e.g. a frequency rule or a pre-trained meta-model.
+        const preferred = group.profile.frequency === 'D' ? 'chronos-3-small' : defaultModel;
+        const model = input.modelNames.includes(preferred) ? preferred : defaultModel;
+        return {
+          groupId: group.id,
+          mode: 'select' as const,
+          model,
+          confidence: 0.5,
+          rationale: 'frequency rule',
+        };
+      }),
+      rationale: 'host router',
+      model: 'freq-router-v1',
+    };
+  },
+  { metric: 'wql' },
+);
+
+const outcome = await orchestrateForecasts({ models, series, advisor: router });
+```
+
+An advisor only ever receives the label-free `AdvisorInput` evidence. Its plan
+must use candidate model names and known group ids; JSON-returning services can
+validate their payload with `parseAdvisorPlan`. `createForecastAdvisor` throws
+`ConfigValidationError` when the supplied value is not a function.
+
+### Provider-agnostic LLM transport
+
+`LlmForecastAdvisor` depends only on this minimal chat contract, so any
+provider or protocol can be plugged in without touching the pipeline:
 
 ```ts
 interface AdvisorLlmClient {
@@ -183,6 +244,9 @@ interface AdvisorLlmClient {
   ): Promise<string>;
 }
 ```
+
+The built-in OpenAI-compatible client also accepts a `fetchFn` override, so
+tests and hosts can inject any fetch-compatible HTTP stack.
 
 ### OpenAI-compatible client
 
@@ -216,6 +280,30 @@ The client sends a single `POST {baseUrl}/chat/completions` with
 Credentials come from options or the `TIMESFM_LLM_*` environment variables and
 are only attached as an `Authorization: Bearer` header; they are never placed
 in request bodies, prompts, returned plans or error messages.
+
+### Custom prompt and parser hooks
+
+`LlmForecastAdvisorOptions` accepts optional `buildPrompt` and `parsePlan`
+hooks for non-OpenAI protocols, local model templates or self-hosted JSON
+schemas:
+
+```ts
+const advisor = new LlmForecastAdvisor(client, {
+  metric: 'wql',
+  buildPrompt: (input, metric) => [
+    { role: 'system', content: 'Return routing decisions as JSON.' },
+    { role: 'user', content: JSON.stringify({ metric, models: input.modelNames }) },
+  ],
+  parsePlan: (content, context /*, model */) => {
+    // context: { modelNames, groupIds, metric, defaultModel, maxRationaleLength? }
+    return JSON.parse(content) as AdvisorPlan; // host-defined validation
+  },
+});
+```
+
+The hooks receive the same evidence and parse context as the defaults
+(`buildAdvisorPrompt` and `parseAdvisorPlan`). Errors thrown by either hook go
+through the normal fallback / `allowFallback: false` policy.
 
 ### Evidence and prompt safety
 
@@ -311,8 +399,9 @@ macro-averaged tables (different aggregation; see
 
 ## Tests
 
-`packages/timesfm-core/test/orchestration.test.ts` (68 tests) covers every
+`packages/timesfm-core/test/orchestration.test.ts` (72 tests) covers every
 exported function, validation path, HTTP error/timeout path, prompt
-sanitization, response parser branch and fallback mode with 100% statement,
-branch, function and line coverage for `orchestration.ts`; the 97-configuration
+sanitization, response parser branch, custom advisor injection, function
+adapter, prompt/parser hooks and fallback mode with 100% statement, branch,
+function and line coverage for `orchestration.ts`; the 97-configuration
 catalogue has 9 additional tests.

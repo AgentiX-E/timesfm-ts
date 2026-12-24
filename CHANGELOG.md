@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Generic `ForecastAdvisor` contract and injectable LLM hooks**
+  (`packages/timesfm-core/src/orchestration.ts`): `orchestrateForecasts({ advisor })`
+  now accepts any `ForecastAdvisor` (`readonly metric?` +
+  `recommend(input, metricOverride?)`), and `createForecastAdvisor` adapts a
+  host-supplied function into one; host plans are recorded with
+  `AdvisorPlan.source: 'custom'` (new union member). `LlmForecastAdvisor`
+  implements the contract and gains optional `buildPrompt` and `parsePlan`
+  hooks for non-OpenAI protocols or self-hosted schemas, alongside the existing
+  `AdvisorLlmClient` transport and `fetchFn` injection. Both types and the new
+  `FunctionAdvisorOptions` are exported from the core, browser and node
+  entries; `orchestration.test.ts` grows to 72 tests (100% statements /
+  branches / functions / lines on `orchestration.ts`). `docs/ORCHESTRATION.md`
+  documents the contract, a custom router example and the hooks.
 - **Multi-model orchestration, offline adaptive recommendation and LLM advisor**
   (`packages/timesfm-core/src/orchestration.ts`,
   `packages/timesfm-core/src/errors.ts`, `scripts/benchmark-advisor.mts`,
@@ -31,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `orchestrateForecasts` wires profiling, recommendation and application into
   one pipeline. New `LlmAdvisorError` (`ERR_LLM_ADVISOR`) exported from core,
   browser and node entries; API keys are never logged or embedded in docs.
-  77 new unit tests (`orchestration.test.ts`: 68, 100% statements / branches /
+  81 new unit tests (`orchestration.test.ts`: 72, 100% statements / branches /
   functions / lines; `benchmarks-gift-eval-configs.test.ts`: 9).
   `scripts/benchmark-advisor.mts` evaluates `best-fixed`, `heuristic` and
   optional `--llm` plans on alternating validation / holdout windows from a

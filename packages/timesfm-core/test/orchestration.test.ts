@@ -3,6 +3,7 @@ import {
   applyAdvisorPlan,
   buildAdvisorInput,
   buildAdvisorPrompt,
+  createForecastAdvisor,
   createOpenAiCompatibleAdvisorClient,
   heuristicAdvisorPlan,
   LlmForecastAdvisor,
@@ -12,11 +13,14 @@ import {
   resolveAdvisorDecision,
   runParallelOrchestration,
   scoreOrchestrationForecasts,
+  type AdvisorChatMessage,
   type AdvisorGroupEvidence,
   type AdvisorInput,
   type AdvisorLlmClient,
+  type AdvisorParseContext,
   type AdvisorPlan,
   type FetchLike,
+  type ForecastAdvisor,
   type OrchestrationModel,
   type OrchestrationSeries,
 } from '../src/orchestration.js';
@@ -1188,6 +1192,44 @@ describe('parseAdvisorPlan', () => {
   });
 });
 
+const CUSTOM_PLAN: AdvisorPlan = {
+  source: 'custom',
+  metric: 'wql',
+  defaultModel: 'm1',
+  decisions: [{ groupId: 'g1', mode: 'select', model: 'm1', confidence: 0.6, rationale: 'custom' }],
+  rationale: 'host router',
+  model: 'local-router',
+};
+
+describe('createForecastAdvisor', () => {
+  it('validates the recommend function', () => {
+    expect(() => createForecastAdvisor(null as unknown as ForecastAdvisor['recommend'])).toThrow(
+      ConfigValidationError,
+    );
+    expect(() =>
+      createForecastAdvisor('pick m1' as unknown as ForecastAdvisor['recommend']),
+    ).toThrow(ConfigValidationError);
+  });
+
+  it('adapts a custom recommend function and omits undefined metrics', async () => {
+    const input = evidenceFixture();
+    const calls: Array<{ input: AdvisorInput; metricOverride?: string }> = [];
+    const advisor = createForecastAdvisor(async (received, metricOverride) => {
+      calls.push({ input: received, metricOverride });
+      return CUSTOM_PLAN;
+    }, {});
+    expect('metric' in advisor).toBe(false);
+    expect(advisor.metric).toBeUndefined();
+    await expect(advisor.recommend(input, 'mase')).resolves.toEqual(CUSTOM_PLAN);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toBe(input);
+    expect(calls[0]!.metricOverride).toBe('mase');
+
+    const configured = createForecastAdvisor(async () => CUSTOM_PLAN, { metric: 'mae' });
+    expect(configured.metric).toBe('mae');
+  });
+});
+
 describe('LlmForecastAdvisor', () => {
   it('validates the client in the constructor and exposes its metric', () => {
     expect(() => new LlmForecastAdvisor(null as unknown as AdvisorLlmClient)).toThrow(
@@ -1300,6 +1342,57 @@ describe('LlmForecastAdvisor', () => {
     await expect(
       new LlmForecastAdvisor(invalid, { allowFallback: false }).recommend(evidenceFixture()),
     ).rejects.toBeInstanceOf(LlmAdvisorError);
+  });
+
+  it('supports custom prompt and plan parser hooks', async () => {
+    const prompts: Array<readonly AdvisorChatMessage[]> = [];
+    const client: AdvisorLlmClient = {
+      model: 'hooked-llm',
+      async complete(messages) {
+        prompts.push(messages);
+        return 'RAW-RESPONSE';
+      },
+    };
+    const parserCalls: Array<{ content: string; context: AdvisorParseContext; model?: string }> =
+      [];
+    const advisor = new LlmForecastAdvisor(client, {
+      metric: 'mase',
+      buildPrompt: (input, metric) => [
+        { role: 'system', content: `custom-system:${metric}` },
+        { role: 'user', content: input.modelNames.join('|') },
+      ],
+      parsePlan: (content, context, model) => {
+        parserCalls.push({ content, context, model });
+        return { ...CUSTOM_PLAN, metric: context.metric };
+      },
+    });
+    const plan = await advisor.recommend(evidenceFixture());
+    expect(prompts).toEqual([
+      [
+        { role: 'system', content: 'custom-system:mase' },
+        { role: 'user', content: 'm1|m2' },
+      ],
+    ]);
+    expect(parserCalls).toHaveLength(1);
+    expect(parserCalls[0]!.content).toBe('RAW-RESPONSE');
+    expect(parserCalls[0]!.model).toBe('hooked-llm');
+    expect(parserCalls[0]!.context).toMatchObject({
+      modelNames: ['m1', 'm2'],
+      groupIds: ['g1'],
+      metric: 'mase',
+      defaultModel: 'm1',
+    });
+    expect(plan).toMatchObject({ source: 'custom', metric: 'mase' });
+
+    const throwingParser = new LlmForecastAdvisor(client, {
+      buildPrompt: () => [],
+      parsePlan: () => {
+        throw new Error('bad custom format');
+      },
+    });
+    const fallback = await throwingParser.recommend(evidenceFixture());
+    expect(fallback.source).toBe('heuristic');
+    expect(fallback.rationale).toContain('LLM unavailable: bad custom format');
   });
 });
 
@@ -1438,5 +1531,56 @@ describe('orchestrateForecasts', () => {
     });
     expect(outcome.application.errors).toEqual([]);
     expect(outcome.recommendedMetrics).not.toBeNull();
+  });
+
+  it('accepts a host-supplied ForecastAdvisor implementation', async () => {
+    const received: Array<{ inputMetric: string; metricOverride: string | undefined }> = [];
+    const advisor: ForecastAdvisor = {
+      metric: 'mae',
+      async recommend(input, metricOverride) {
+        received.push({ inputMetric: input.metric, metricOverride });
+        return {
+          source: 'custom',
+          metric: input.metric,
+          defaultModel: 'm2',
+          decisions: [
+            {
+              groupId: 'g1',
+              mode: 'select',
+              model: 'm1',
+              confidence: 0.9,
+              rationale: 'host router picked m1',
+            },
+          ],
+          rationale: 'local-router',
+          model: 'local-router',
+        };
+      },
+    };
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      advisor,
+    });
+    expect(outcome.input.metric).toBe('mae');
+    expect(outcome.plan).toMatchObject({ source: 'custom', metric: 'mae', model: 'local-router' });
+    expect(received).toEqual([{ inputMetric: 'mae', metricOverride: undefined }]);
+    expect(outcome.application.choices[0]).toMatchObject({
+      groupId: 'g1',
+      decisionGroupId: 'g1',
+      mode: 'select',
+      model: 'm1',
+    });
+    expect(outcome.application.errors).toEqual([]);
+    expect(outcome.recommendedMetrics).not.toBeNull();
+
+    const overrideOutcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series: [seriesFixture()],
+      metric: 'mase',
+      advisor: createForecastAdvisor(async (input) => ({ ...CUSTOM_PLAN, metric: input.metric })),
+    });
+    expect(overrideOutcome.plan.metric).toBe('mase');
+    expect(overrideOutcome.application.choices[0]).toMatchObject({ model: 'm1' });
   });
 });
