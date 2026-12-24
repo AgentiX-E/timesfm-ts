@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Security and supply-chain hardening**: removes the two quadratic-regex
+  alerts (`js/polynomial-redos`) by replacing trailing-slash regexes in
+  `model-descriptor.ts` (`dirnameOf`) and `orchestration.ts`
+  (`stripTrailingSlashes`) with linear scans; removes the two
+  prototype-pollution alerts (`js/prototype-polluting-assignment`) by keeping
+  parallel-run forecasts in a `Map` and materializing the public record with
+  `Object.fromEntries`; and removes the shell-injection alert
+  (`js/shell-command-injection-from-environment`) by switching
+  `scripts/pipeline.js` from `execSync` to `execFileSync` with argument
+  vectors. All 32 Dependabot alerts are fixed through a consolidated dev-tooling
+  refresh (direct `rimraf`/`typedoc`/`typedoc-plugin-markdown` bumps plus
+  pnpm overrides for `vite`, `js-yaml`, `minimatch`, `glob`,
+  `brace-expansion`, `markdown-it`, `source-map-js`, `postcss`, `linkify-it`,
+  `protobufjs` and `cross-spawn`); a minimal `typedoc` patch adapts its glob
+  recursion to minimatch 11, and CI workflows move to pnpm 12 to match the
+  lockfile format. New tests cover `__proto__` model names, 100k-character
+  slash runs and the descriptor fallback when `node:fs/promises` is
+  unavailable, keeping `model-descriptor.ts`, `orchestration.ts` and
+  `learned-router.ts` at 100% coverage.
 - **Learned router for multi-model orchestration**
   (`packages/timesfm-core/src/learned-router.ts`,
   `packages/timesfm-core/src/orchestration.ts`): adds a dependency-free,
