@@ -42,6 +42,11 @@ on:
         type: choice
         options: [wql, mase, mae]
         default: wql
+      models:
+        description: 'Candidate models (all = TimesFM 2.5 + Chronos-2 + Chronos-3 Tiny/Small)'
+        type: choice
+        options: [chronos3, all]
+        default: chronos3
 
 permissions:
   contents: read
@@ -80,6 +85,13 @@ jobs:
           done
           ls -lh models
 
+      - name: Download TimesFM and Chronos-2 models
+        if: inputs.models == 'all'
+        run: |
+          pnpm exec tsx packages/timesfm-cli/src/cli.ts setup -o models/timesfm-2.5.onnx
+          pnpm exec tsx scripts/download-chronos2-model.mts --output models/chronos-2.onnx
+          ls -lh models
+
       - name: Build deterministic subset (streamed)
         env:
           PER_CONFIG: ${{ inputs.per_config }}
@@ -91,21 +103,32 @@ jobs:
             --output gift-eval-subset.jsonl
           wc -l gift-eval-subset.jsonl
 
-      - name: Run benchmark for two Chronos-3 models
+      - name: Run benchmark for candidate models
         env:
           LIMIT: ${{ inputs.limit_per_config }}
+          MODELS: ${{ inputs.models }}
         run: |
-          pnpm exec tsx scripts/gift-eval-benchmark.mts \
-            --data gift-eval-subset.jsonl \
-            --limit-per-config "$LIMIT" \
-            --max-context 2048 \
-            --models chronos3 \
-            --chronos3-model "chronos-3-tiny=models/chronos-3-tiny.onnx" \
-            --chronos3-model "chronos-3-small=models/chronos-3-small.onnx" \
-            --chronos3-cross-learning on \
-            --forecast-cache gift-eval-cache.json \
-            --json gift-eval-report.json \
+          args=(
+            --data gift-eval-subset.jsonl
+            --limit-per-config "$LIMIT"
+            --max-context 2048
+            --chronos3-model "chronos-3-tiny=models/chronos-3-tiny.onnx"
+            --chronos3-model "chronos-3-small=models/chronos-3-small.onnx"
+            --chronos3-cross-learning on
+            --forecast-cache gift-eval-cache.json
+            --json gift-eval-report.json
             --md gift-eval-report.md
+          )
+          if [ "$MODELS" = "all" ]; then
+            args+=(
+              --models timesfm,chronos2,chronos3
+              --timesfm-model models/timesfm-2.5.onnx
+              --chronos2-model models/chronos-2.onnx
+            )
+          else
+            args+=(--models chronos3)
+          fi
+          pnpm exec tsx scripts/gift-eval-benchmark.mts "${args[@]}"
 
       - name: Evaluate the LLM advisor
         env:
