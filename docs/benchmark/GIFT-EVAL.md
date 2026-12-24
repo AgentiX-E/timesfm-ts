@@ -343,6 +343,7 @@ table above; plan ranking is the valid comparison.
 | Heuristic per-config selection (WQL)         |     0.0685 |         0.6885 |     767.34 |        97 |
 | Heuristic per-config blend (WQL, T=0.2 K=3)  | **0.0677** |         0.6829 |     779.46 |        97 |
 | Learned router (WQL, select, alpha=1000)     |     0.0707 |         0.6811 |     851.52 |      2068 |
+| Learned router (WQL, blend, alpha=1000)      |     0.0704 |         0.6814 |     851.30 |      2068 |
 | Learned router (MASE, select, alpha=100)     |     0.0736 |         0.6843 |     933.61 |      2068 |
 
 With 25 validation windows per configuration, the best fixed model
@@ -371,7 +372,10 @@ per series, 2068 per-series decisions, ridge penalty chosen by 5-fold grouped
 cross-validation on validation windows) does not beat the best fixed model
 either. On the WQL objective (`alpha=1000`) it reaches normMASE 0.6811 (0.0004
 below Small) but WQL 0.0707 and MAE 851.52; on the MASE objective (`alpha=100`)
-it reaches 0.6843 / 0.0736 / 933.61. Per-series freedom overfits 25-window
+it reaches 0.6843 / 0.0736 / 933.61; blending the top-K predictions with
+softmax weights (`--learned-mode blend`, `alpha=1000`) changes nothing
+(0.6814 / 0.0704 / 851.30), so the loss is in the predicted ordering, not the
+decision rule. Per-series freedom overfits 25-window
 validation evidence: the series/regime features are weakly predictive and the
 heuristic's implicit default to Small is a stronger prior. Offline experiments
 with a 155-feature set confirm the ceiling: ridge reached 0.6802 (WQL
