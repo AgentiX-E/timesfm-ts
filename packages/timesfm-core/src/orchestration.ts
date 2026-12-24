@@ -1562,7 +1562,13 @@ export function parseAdvisorPlan(
 ): AdvisorPlan {
   const raw: unknown = parseJsonObjectCandidate(content);
   if (raw === undefined) {
-    throw new LlmAdvisorError('Advisor response is not valid JSON.');
+    const snippet = content.replace(/\s+/g, ' ').trim();
+    const bounded = snippet.length > 200 ? `${snippet.slice(0, 200)}…` : snippet;
+    throw new LlmAdvisorError(
+      bounded.length > 0
+        ? `Advisor response is not valid JSON: ${bounded}`
+        : 'Advisor response is not valid JSON.',
+    );
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new LlmAdvisorError('Advisor response must be a JSON object.');

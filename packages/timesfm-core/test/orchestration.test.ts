@@ -1480,6 +1480,8 @@ describe('parseAdvisorPlan', () => {
     expect(bareFence.decisions).toHaveLength(1);
 
     expect(() => parseAdvisorPlan('```json\nnot json\n```', context)).toThrow(/not valid JSON/);
+    expect(() => parseAdvisorPlan('   ', context)).toThrow(/not valid JSON\.$/);
+    expect(() => parseAdvisorPlan(`x ${'y'.repeat(300)}`, context)).toThrow(/not valid JSON: x y/);
 
     const inlineFence = parseAdvisorPlan(`\`\`\`${JSON.stringify(payload)}\`\`\``, context);
     expect(inlineFence.decisions).toHaveLength(1);
@@ -1746,7 +1748,7 @@ describe('LlmForecastAdvisor', () => {
     };
     const invalidPlan = await new LlmForecastAdvisor(invalid).recommend(evidenceFixture());
     expect(invalidPlan.source).toBe('heuristic');
-    expect(invalidPlan.rationale).toContain('LLM unavailable: Advisor response is not valid JSON.');
+    expect(invalidPlan.rationale).toContain('LLM unavailable: Advisor response is not valid JSON');
   });
 
   it('throws when fallback is disabled', async () => {
