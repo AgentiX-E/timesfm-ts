@@ -58,6 +58,7 @@ const { values } = parseArgs({
     'llm-base-url': { type: 'string' },
     'llm-model': { type: 'string' },
     'llm-timeout-ms': { type: 'string', default: '60000' },
+    'llm-max-tokens': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: false,
@@ -76,7 +77,8 @@ if (values.help) {
       --llm                  Evaluate an LLM advisor (env credentials required)
       --llm-base-url <url>   OpenAI-compatible base URL
       --llm-model <model>    Model identifier
-      --llm-timeout-ms <n>   Per-request timeout in ms (default: 60000)
+      --llm-timeout-ms <n>   Per-request timeout in ms (default 60000)
+      --llm-max-tokens <n>   Optional completion token cap for the LLM request
   -h, --help                 Show help`,
   );
   process.exit(0);
@@ -321,11 +323,22 @@ async function main(): Promise<void> {
         `--llm-timeout-ms must be a positive number, got ${values['llm-timeout-ms']}`,
       );
     }
+    let maxTokens: number | undefined;
+    if (values['llm-max-tokens'] !== undefined) {
+      const parsed = Number(values['llm-max-tokens']);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        throw new Error(
+          `--llm-max-tokens must be a positive integer, got ${values['llm-max-tokens']}`,
+        );
+      }
+      maxTokens = parsed;
+    }
     const client = createOpenAiCompatibleAdvisorClient({
       baseUrl,
       model,
       apiKey,
       timeoutMs,
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
     });
     const advisor = new LlmForecastAdvisor(client, { metric, timeoutMs, allowFallback: true });
     const llmPlan = await advisor.recommend(evidence, metric);

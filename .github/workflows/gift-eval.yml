@@ -33,6 +33,10 @@ on:
         description: 'LLM model identifier (override for zhipu, e.g. glm-4-flash)'
         required: true
         default: 'deepseek-chat'
+      llm_max_tokens:
+        description: 'Optional LLM completion token cap (empty = provider default)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -130,19 +134,25 @@ jobs:
           LIMIT: ${{ inputs.limit_per_config }}
           METRIC: ${{ inputs.metric }}
           LLM_MODEL: ${{ inputs.llm_model }}
+          LLM_MAX_TOKENS: ${{ inputs.llm_max_tokens }}
           TIMESFM_LLM_BASE_URL: ${{ inputs.llm_provider == 'zhipu' && 'https://open.bigmodel.cn/api/paas/v4' || 'https://api.deepseek.com/v1' }}
           TIMESFM_LLM_MODEL: ${{ inputs.llm_model }}
           TIMESFM_LLM_API_KEY: ${{ inputs.llm_provider == 'zhipu' && secrets.ZHIPU_API_KEY || secrets.DEEPSEEK_API_KEY }}
         run: |
-          pnpm exec tsx scripts/benchmark-advisor.mts \
-            --data gift-eval-subset.jsonl \
-            --cache gift-eval-cache.json \
-            --limit-per-config "$LIMIT" \
-            --metric "$METRIC" \
-            --llm \
-            --llm-model "$LLM_MODEL" \
-            --json advisor-report.json \
+          args=(
+            --data gift-eval-subset.jsonl
+            --cache gift-eval-cache.json
+            --limit-per-config "$LIMIT"
+            --metric "$METRIC"
+            --llm
+            --llm-model "$LLM_MODEL"
+            --json advisor-report.json
             --md advisor-report.md
+          )
+          if [ -n "$LLM_MAX_TOKENS" ]; then
+            args+=(--llm-max-tokens "$LLM_MAX_TOKENS")
+          fi
+          pnpm exec tsx scripts/benchmark-advisor.mts "${args[@]}"
 
       - name: Upload reports
         uses: actions/upload-artifact@v7
