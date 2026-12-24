@@ -75,20 +75,22 @@ async function main() {
     console.log();
     console.log('  Option B — Use a pre-converted model:');
     console.log('    Place the .onnx file at the path above.');
-    console.log('    Expected size: ~800 MB for TimesFM 2.5 200M');
+    console.log('    Expected size: ~928.5 MB (928,507,482 bytes) for TimesFM 2.5 200M');
     process.exit(1);
   }
 
   const stats = fs.statSync(absPath);
-  const sizeMB = stats.size / 1024 ** 2;
+  const sizeMB = stats.size / 1_000_000;
   console.log(`  Size:   ${sizeMB.toFixed(1)} MB`);
 
   if (sizeMB < 10) {
     console.log(`  Status: ⚠️  File too small to be a real TimesFM model (< 10 MB)`);
-  } else if (sizeMB < 500) {
-    console.log(`  Status: ⚠️  Smaller than expected (TimesFM 2.5 ≈ 800 MB). May be a test model.`);
+  } else if (sizeMB < 900) {
+    console.log(
+      `  Status: ⚠️  Smaller than expected (TimesFM 2.5 ≈ 928.5 MB). May be a test model.`,
+    );
   } else {
-    console.log(`  Status: ✅ Size matches TimesFM 2.5 200M (~800 MB)`);
+    console.log(`  Status: ✅ Size matches TimesFM 2.5 200M (~928.5 MB)`);
   }
   console.log();
 

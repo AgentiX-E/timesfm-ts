@@ -122,10 +122,10 @@ HuggingFace Hub              Local Disk
 ┌──────────────────┐        ┌──────────────────┐
 │ google/           │ pip    │ models/           │
 │ timesfm-2.5-      │──────→│ timesfm-2.5.onnx  │
-│ 200m-pytorch      │ export │ (~928 MB)          │
+│ 200m-pytorch      │ export │ (~928.5 MB)        │
 │ (safetensors)     │        │                   │
 └──────────────────┘        └──────────────────┘
-      ~800 MB                   ~928 MB
+      ~800 MB                   ~928.5 MB
 ```
 
 **Step 3: Validate the model**
@@ -144,8 +144,8 @@ Expected output:
   timesfm-ts — ONNX Model Checker
 ============================================================
 Model file:
-  Size:   ~928 MB
-  Status: ✅ Size matches TimesFM 2.5 200M (~928 MB)
+  Size:   928.5 MB
+  Status: ✅ Size matches TimesFM 2.5 200M (~928.5 MB)
 
 ONNX Runtime:
   Load time: ~5000 ms
@@ -160,7 +160,7 @@ ONNX Runtime:
 | Property | Value                                                                                                              |
 | -------- | ------------------------------------------------------------------------------------------------------------------ |
 | Filename | `timesfm-2.5.onnx`                                                                                                 |
-| Size     | ~928 MB                                                                                                            |
+| Size     | 928.5 MB (928,507,482 bytes; 858.8 MB release zip)                                                                 |
 | Format   | ONNX (opset 18)                                                                                                    |
 | Input    | `inputs: [1, P, 64]` (float32; dynamic P ≤ 512 patches)                                                            |
 | Output 1 | `input_emb: [1, P, 1280]`                                                                                          |

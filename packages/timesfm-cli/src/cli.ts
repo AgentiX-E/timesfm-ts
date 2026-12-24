@@ -88,7 +88,7 @@ program
         );
         console.log(`Quantiles:    ${config.quantiles.join(', ')}`);
         if (descriptor?.onnx.size_bytes) {
-          console.log(`ONNX size:    ${(descriptor.onnx.size_bytes / 1024 ** 2).toFixed(0)} MB`);
+          console.log(`ONNX size:    ${(descriptor.onnx.size_bytes / 1_000_000).toFixed(1)} MB`);
         }
         const prec = descriptor?.onnx.precision ?? 'fp32';
         console.log(`Precision:    ${prec}`);

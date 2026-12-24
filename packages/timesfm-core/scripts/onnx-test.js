@@ -218,7 +218,7 @@ async function main() {
   console.log('  ─── Differences from real TimesFM 2.5 ───');
   console.log();
   console.log('  This test model:   6 operators, ~57 MB, pure feedforward');
-  console.log('  Real TimesFM:      ~500 operators, ~800 MB, 20-layer Transformer');
+  console.log('  Real TimesFM:      ~500 operators, ~928.5 MB, 20-layer Transformer');
   console.log('                + RoPE + MultiHeadAttention + RMSNorm + KV Cache');
   console.log();
   console.log('  Real model requires: ~1.5 GB RAM (CPU) / ~1 GB VRAM (GPU)');
