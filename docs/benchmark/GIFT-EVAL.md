@@ -688,6 +688,35 @@ cross-learning remains the best accuracy-per-memory point in this study
 (156M weights, 460 MiB fp32 graph, ~105 s for 940 windows vs 949 s and
 ~3.3 GB RSS for Large int8).
 
+### Agentic leaders and orchestration lessons (2026-12 snapshot)
+
+The public GIFT-Eval board is led by agentic systems that combine several
+foundation models per configuration: **Acto-Agent-1** (published normMASE
+0.6046, CRPS 0.41), **EXAONE-Forecast-Agent** (0.6099 / 0.42), **TS-Evolve-v2**
+(0.6179 / 0.42), **LLDW** (0.62 / 0.42, best mean rank), **RegLab-AH-3**
+(0.6195 / 0.42) and **STRIDE w/ Synapse** (0.63 / 0.42). Only partial
+pipelines are public: STRIDE distills reasoning traces into a lightweight LLM
+whose hidden states are projected into a TSFM encoder and improves Chronos-2
+from 0.698 to 0.674 on its own (and Synapse from 0.699 to 0.625 when
+ensembled); **TW3Cast** (best non-agentic entry, mean MASE rank 19.4) freezes
+a routing table selected on the training split over lightly fine-tuned public
+TSFM experts; **FairAMO** reports a controlled frozen-candidate study showing
+that orchestration reduces MASE by less than 6 % relative to the best single
+TSFM, with gains bounded by candidate complementarity and historical evidence
+saturating after a few recent windows.
+
+These findings bracket what a zero-shot CPU orchestration layer can achieve
+with the five checkpoints available here. The best single model is
+Chronos-3 Small (0.6560 holdout on the 97-configuration split); the
+deterministic softmax blend policy with validation evidence reaches 0.6537
+(0.35 % relative) and the per-configuration oracle 0.6268 (4.4 % relative),
+matching FairAMO's `< 6 %` ceiling. Closing the remaining gap to 0.6046
+therefore needs stronger or more complementary candidates (Chronos-3
+Base/Large, Toto-2, TiRex-2) and/or light fine-tuning of the experts
+(TW3Cast-style), not a different combiner over the same five checkpoints; the
+library exposes `ForecastAdvisor` / `createForecastAdvisor` so hosts with such
+experts or a learned router can plug them in without changing the pipeline.
+
 ### Third-party ONNX checkpoints: licence survey and TiRex-2
 
 Stronger public models on the full leaderboard were surveyed for licence and

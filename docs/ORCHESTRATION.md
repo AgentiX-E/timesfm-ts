@@ -459,10 +459,15 @@ learned router over their own backtests. The holdout oracles on this split are
   with SLSQP. `applyAdvisorPlan` supports explicit per-group ensemble weights
   (validated and normalized) while `combineQuantileForecasts` performs the
   blending; an LLM or an external optimizer can supply the weights.
-- **Acto-Agent / agentic forecasters** call tools or models per request. The
-  orchestration layer provides the in-process tool surface (parallel run,
-  evidence, plans, ensembles) that such systems need, without requiring an
-  external agent runtime.
+- **Acto-Agent-1 / EXAONE-Forecast-Agent / TS-Evolve-v2 / LLDW** are the
+  agentic leaders on GIFT-Eval (published normMASE 0.6046–0.62); their public
+  pipelines are partial, but controlled studies (FairAMO) bound frozen-candidate
+  orchestration gains below 6 % relative to the best single model and show that
+  evidence saturates after a few recent windows. Our deterministic softmax
+  blend (0.6537 vs 0.6560 best single) and per-config oracle (0.6268) sit inside
+  that bound. **TW3Cast** (best non-agentic entry) freezes a training-split
+  routing table over lightly fine-tuned experts, which is the natural next
+  step once a host has fine-tuned candidates (inject via `ForecastAdvisor`).
 
 ## Limitations
 
