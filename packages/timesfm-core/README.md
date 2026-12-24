@@ -83,7 +83,7 @@ Key exports:
 - Multivariate: `calibrateDependence`, `forecastJoint`, `generateJointSamples`, `aggregateSampleQuantiles`, `eventProbability`, `evaluateJointForecast`, `energyScore`, `variogramScore`, `serializeDependenceModel`, `deserializeDependenceModel`
 - Ensembling: `combineQuantileForecasts`, `normalizeEnsembleWeights`, `AdaptiveEnsemble`, `FeatureGatedCombiner` — weighted quantile averaging (Vincentization), online Hedge weights and softmax feature gates for blending probabilistic backends such as TimesFM 2.5 + Chronos-2
 - Forecasting advisor: `profileSeries`, `recommendForecastPlan`, `memoryAwareBatchSize`, `isDailyOrCoarserFrequency` — history profiling and memory-aware planning (context cap, cross-learning, trend differencing, batch size) encoding the measured GIFT-Eval ablations
-- Multi-model orchestration: `runParallelOrchestration`, `buildAdvisorInput`, `heuristicAdvisorPlan` (`policy: 'select' | 'blend'`, `temperature`, `topK`; top-K softmax ensemble reaches 0.6537 holdout normMASE on the 97-config GIFT-Eval split), `ForecastAdvisor`, `createForecastAdvisor`, `LlmForecastAdvisor`, `createOpenAiCompatibleAdvisorClient`, `parseAdvisorPlan`, `applyAdvisorPlan`, `orchestrateForecasts` (`heuristic` options), `normalizedMaseForForecasts`, `LlmAdvisorError` — parallel runs, aggregate evidence, injectable custom/LLM routing or ensembles with fallback, custom prompt/parser hooks and provider-agnostic clients; see [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md)
+- Multi-model orchestration: `runParallelOrchestration`, `buildAdvisorInput`, `createRollingOriginSeries` (causal backtest windows), `heuristicAdvisorPlan` (`policy: 'select' | 'blend'`, `temperature`, `topK`; top-K softmax ensemble reaches 0.6537 holdout normMASE on the 97-config GIFT-Eval split), `ForecastAdvisor`, `createForecastAdvisor`, `LlmForecastAdvisor`, `createOpenAiCompatibleAdvisorClient`, `parseAdvisorPlan`, `applyAdvisorPlan`, `orchestrateForecasts` (`heuristic` options), `normalizedMaseForForecasts`, `LlmAdvisorError` — parallel runs, aggregate evidence, injectable custom/LLM routing or ensembles with fallback, custom prompt/parser hooks and provider-agnostic clients; see [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md)
 - Benchmarks: `loadFevEpisodes`, `loadGiftEvalEpisodes`, `loadProbtsEpisodes`, `evaluateEpisode`, `evaluateSuite`, `fevMetrics`, `giftEvalMetrics`, `probtsCombinedMetrics`, `bootstrapCI`, `formatGiftEvalCsv`
 
 ## Deterministic Forecasting & Host Integration
@@ -314,12 +314,14 @@ const advised = await orchestrateForecasts({ models, series, advisor });
 
 `orchestrateForecasts` runs every model over every series with bounded
 concurrency and per-job error isolation, derives per-group evidence from
-aggregate metrics and label-free series profiles, obtains a plan from the
-deterministic heuristic (select or top-K softmax blend, configurable via
-`heuristic`) or the optional LLM advisor, applies it (select or weighted
-ensemble via `combineQuantileForecasts`) and scores the recommendation
-with GIFT-Eval metrics and seasonal-naive-normalized geometric MASE. Evidence
-requires labeled validation windows (e.g. a rolling-origin backtest); the plan
+aggregate metrics and label-free series profiles (either labeled validation
+windows or causal rolling-origin windows cut from each history with
+`createRollingOriginSeries` / the `backtest` option, which needs no labels),
+obtains a plan from the deterministic heuristic (select or top-K softmax
+blend, configurable via `heuristic`) or the optional LLM advisor, applies it
+(select or weighted ensemble via `combineQuantileForecasts`, skipping failed
+members and renormalizing weights) and scores the recommendation with
+GIFT-Eval metrics and seasonal-naive-normalized geometric MASE. The plan
 itself stores only group/model/weight choices and can be saved and applied to
 new unlabeled series by group id. See
 [`docs/ORCHESTRATION.md`](../../docs/ORCHESTRATION.md) for semantics, prompt

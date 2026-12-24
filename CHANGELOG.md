@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Self-backtesting for unlabeled orchestration** (`createRollingOriginSeries`
+  and `orchestrateForecasts({ backtest })` in
+  `packages/timesfm-core/src/orchestration.ts`): causal, sequential,
+  non-overlapping rolling-origin windows are cut from the tail of each
+  series' history (`folds` default 1, `horizon` default per-series) and scored
+  as advisor evidence, so the adaptive plan works on new datasets without
+  future labels; the main run still forecasts full histories and the outcome
+  reports the backtest summary (`backtest.windows`, `backtest.seriesCount`,
+  `backtest.run`, `backtest.input`). Empty backtests raise
+  `ConfigValidationError`. Exported as `createRollingOriginSeries` with
+  `RollingOriginOptions` / `OrchestrationBacktest` types from core, node, web
+  and browser entries; 86 orchestration tests keep 100% coverage.
 - **Resilient ensemble application** (`applyAdvisorPlan`): a known ensemble
   member whose forecast is missing on a series is now skipped and the
   remaining weights are renormalized, preserving per-job error isolation

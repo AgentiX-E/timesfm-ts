@@ -381,6 +381,81 @@ function safeFiniteMean(values: readonly number[]): number | null {
 }
 
 // ---------------------------------------------------------------------------
+// Rolling-origin backtest windows
+// ---------------------------------------------------------------------------
+
+/** Options for {@link createRollingOriginSeries}. */
+export interface RollingOriginOptions {
+  /**
+   * Number of sequential validation windows cut from the tail of each
+   * history (default 1).  Window `k` ends `k * validationHorizon` steps before
+   * the forecast origin, so folds never overlap.
+   */
+  readonly folds?: number;
+  /**
+   * Validation horizon in steps (default: each series' own `horizon`).  Must
+   * leave at least one historical observation before the oldest fold.
+   */
+  readonly horizon?: number;
+}
+
+/**
+ * Cut label-free histories into causal rolling-origin backtest windows.
+ *
+ * For each series the tail of `history` becomes the validation `future` and
+ * the remaining prefix becomes the window `history`, so a model can be scored
+ * on data that precedes the forecast origin.  Windows are labelled
+ * `<id>#backtest<fold>` and keep the source `group` and `frequency`.  Folds
+ * that would leave no historical prefix are skipped; if no window survives
+ * the caller receives an empty array.
+ *
+ * @throws {ConfigValidationError} when `series` is not an array or the fold
+ *         count / validation horizon is not a positive integer.
+ */
+export function createRollingOriginSeries(
+  series: readonly OrchestrationSeries[],
+  options: RollingOriginOptions = {},
+): OrchestrationSeries[] {
+  if (!Array.isArray(series)) {
+    throw new ConfigValidationError('series must be an array.');
+  }
+  const folds = options.folds ?? 1;
+  if (!Number.isInteger(folds) || folds < 1) {
+    throw new ConfigValidationError(
+      `Rolling-origin folds must be a positive integer, got ${String(folds)}.`,
+    );
+  }
+  const horizonOption = options.horizon;
+  if (horizonOption !== undefined && (!Number.isInteger(horizonOption) || horizonOption < 1)) {
+    throw new ConfigValidationError(
+      `Rolling-origin horizon must be a positive integer, got ${String(horizonOption)}.`,
+    );
+  }
+  const windows: OrchestrationSeries[] = [];
+  for (const item of series) {
+    if (!item || typeof item !== 'object') {
+      throw new ConfigValidationError('Each orchestration series must be an object.');
+    }
+    const validationHorizon = horizonOption ?? item.horizon;
+    for (let fold = 0; fold < folds; fold++) {
+      const end = item.history.length - fold * validationHorizon;
+      const start = end - validationHorizon;
+      // The window needs at least one observation of history before it.
+      if (start < 1) break;
+      windows.push({
+        id: `${item.id}#backtest${fold}`,
+        ...(item.group !== undefined ? { group: item.group } : {}),
+        frequency: item.frequency,
+        history: item.history.slice(0, start),
+        horizon: validationHorizon,
+        future: item.history.slice(start, end),
+      });
+    }
+  }
+  return windows;
+}
+
+// ---------------------------------------------------------------------------
 // Advisor evidence
 // ---------------------------------------------------------------------------
 
@@ -1399,6 +1474,23 @@ export interface OrchestrationPipelineOptions extends OrchestrationRunOptions {
   readonly advisor?: ForecastAdvisor;
   /** Options for the built-in heuristic advisor (used only when `advisor` is omitted). */
   readonly heuristic?: HeuristicAdvisorOptions;
+  /**
+   * Cut causal rolling-origin windows from each series' own history and use
+   * the resulting backtest metrics as advisor evidence.  This adapts the plan
+   * to unlabeled series without leaking future labels; the main run still
+   * forecasts the full history of every series.
+   */
+  readonly backtest?: RollingOriginOptions;
+}
+
+/** Summary of an internal rolling-origin backtest used as advisor evidence. */
+export interface OrchestrationBacktest {
+  /** Number of validation windows cut from history. */
+  readonly windows: number;
+  /** Number of input series that produced windows. */
+  readonly seriesCount: number;
+  readonly run: OrchestrationRunResult;
+  readonly input: AdvisorInput;
 }
 
 /** Full orchestration outcome (run, evidence, plan and recommended forecasts). */
@@ -1409,6 +1501,8 @@ export interface OrchestrationOutcome {
   readonly application: AdvisorApplication;
   readonly recommendedMetrics: MetricSummary | null;
   readonly recommendedNormalizedMase: number | null;
+  /** Present when `backtest` options were passed to `orchestrateForecasts`. */
+  readonly backtest?: OrchestrationBacktest;
 }
 
 /**
@@ -1421,7 +1515,32 @@ export async function orchestrateForecasts(
 ): Promise<OrchestrationOutcome> {
   const metric = options.metric ?? options.advisor?.metric ?? 'wql';
   const run = await runParallelOrchestration(options);
-  const input = buildAdvisorInput(run, options.series, metric);
+  let backtest: OrchestrationBacktest | undefined;
+  let input: AdvisorInput;
+  if (options.backtest) {
+    const windows = createRollingOriginSeries(options.series, options.backtest);
+    if (windows.length === 0) {
+      throw new ConfigValidationError(
+        'Rolling-origin backtest produced no windows: every history is shorter than the validation horizon plus one observation.',
+      );
+    }
+    const backtestRun = await runParallelOrchestration({
+      models: options.models,
+      series: windows,
+      ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}),
+      ...(options.cache !== undefined ? { cache: options.cache } : {}),
+    });
+    const backtestInput = buildAdvisorInput(backtestRun, windows, metric);
+    input = backtestInput;
+    backtest = {
+      windows: windows.length,
+      seriesCount: options.series.length,
+      run: backtestRun,
+      input: backtestInput,
+    };
+  } else {
+    input = buildAdvisorInput(run, options.series, metric);
+  }
   const plan = options.advisor
     ? await options.advisor.recommend(input, options.metric)
     : heuristicAdvisorPlan(input, metric, options.heuristic);
@@ -1437,5 +1556,6 @@ export async function orchestrateForecasts(
     application,
     recommendedMetrics: scoreOrchestrationForecasts(options.series, application.forecasts),
     recommendedNormalizedMase: normalizedMaseForForecasts(options.series, application.forecasts),
+    ...(backtest !== undefined ? { backtest } : {}),
   };
 }

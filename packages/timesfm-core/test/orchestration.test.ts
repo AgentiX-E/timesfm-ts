@@ -5,6 +5,7 @@ import {
   buildAdvisorPrompt,
   createForecastAdvisor,
   createOpenAiCompatibleAdvisorClient,
+  createRollingOriginSeries,
   heuristicAdvisorPlan,
   LlmForecastAdvisor,
   normalizedMaseForForecasts,
@@ -1543,6 +1544,69 @@ describe('LlmForecastAdvisor', () => {
   });
 });
 
+describe('createRollingOriginSeries', () => {
+  it('cuts sequential non-overlapping folds from the tail of each history', () => {
+    const windows = createRollingOriginSeries(
+      [seriesFixture({ id: 'a', group: 'g1' }), seriesFixture({ id: 'b', group: undefined })],
+      { folds: 2, horizon: 3 },
+    );
+    expect(windows).toHaveLength(4);
+    expect(windows[0]).toMatchObject({
+      id: 'a#backtest0',
+      group: 'g1',
+      frequency: 'D',
+      horizon: 3,
+      history: HISTORY.slice(0, 9),
+      future: HISTORY.slice(9, 12),
+    });
+    expect(windows[1]).toMatchObject({
+      id: 'a#backtest1',
+      history: HISTORY.slice(0, 6),
+      future: HISTORY.slice(6, 9),
+    });
+    expect(windows[2]).toMatchObject({ id: 'b#backtest0', horizon: 3 });
+    expect('group' in windows[2]!).toBe(false);
+  });
+
+  it("defaults the validation horizon to each series' own horizon", () => {
+    const windows = createRollingOriginSeries([seriesFixture({ id: 'a' })], {});
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toMatchObject({
+      id: 'a#backtest0',
+      horizon: FUTURE.length,
+      history: HISTORY.slice(0, HISTORY.length - FUTURE.length),
+      future: HISTORY.slice(HISTORY.length - FUTURE.length),
+    });
+  });
+
+  it('skips folds that leave no historical prefix', () => {
+    const short = seriesFixture({ id: 's', history: [1, 2, 3, 4], horizon: 4 });
+    expect(createRollingOriginSeries([short])).toEqual([]);
+    const partial = seriesFixture({ id: 'p', history: [1, 2, 3, 4, 5, 6], horizon: 4 });
+    const windows = createRollingOriginSeries([partial], { folds: 3 });
+    expect(windows).toHaveLength(1);
+    expect(windows[0]!.history).toEqual([1, 2]);
+    expect(windows[0]!.future).toEqual([3, 4, 5, 6]);
+  });
+
+  it('validates inputs and options', () => {
+    expect(() => createRollingOriginSeries(null as never)).toThrow(ConfigValidationError);
+    expect(() => createRollingOriginSeries([seriesFixture()], { folds: 0 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => createRollingOriginSeries([seriesFixture()], { folds: 1.5 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => createRollingOriginSeries([seriesFixture()], { horizon: 0 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => createRollingOriginSeries([seriesFixture()], { horizon: 2.5 })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() => createRollingOriginSeries([null as never])).toThrow(ConfigValidationError);
+  });
+});
+
 describe('orchestrateForecasts', () => {
   function pipelineModels(calls: string[] = []): OrchestrationModel[] {
     return [
@@ -1581,6 +1645,73 @@ describe('orchestrateForecasts', () => {
     expect(outcome.recommendedMetrics).not.toBeNull();
     expect(outcome.recommendedMetrics!.windows).toBe(2);
     expect(outcome.recommendedNormalizedMase).toBe(0);
+  });
+
+  it('uses rolling-origin backtest windows as evidence when requested', async () => {
+    // History alternates 10/20; horizon 2; last value is 20 -> m2 (last value)
+    // is accurate on the backtest windows, m1 (constant 0) is not.
+    const history = [10, 20, 10, 20, 10, 20, 10, 20, 10, 20];
+    const series = [seriesFixture({ id: 'a', history, horizon: 2, future: [10, 20] })];
+    const models: OrchestrationModel[] = [
+      modelFixture('m1', async (s) => forecastOf(s.horizon, 0)),
+      modelFixture('m2', async (s) => {
+        const last = s.history[s.history.length - 1] ?? 0;
+        return forecastOf(s.horizon, last);
+      }),
+    ];
+    const cache = new Map<string, GiftEvalForecast>();
+    const outcome = await orchestrateForecasts({
+      models,
+      series,
+      metric: 'mase',
+      concurrency: 2,
+      cache,
+      backtest: { folds: 2 },
+    });
+    expect(cache.size).toBe(6);
+    expect(outcome.backtest).toBeDefined();
+    expect(outcome.backtest!.windows).toBe(2);
+    expect(outcome.backtest!.seriesCount).toBe(1);
+    expect(outcome.backtest!.run.seriesIds).toEqual(['a#backtest0', 'a#backtest1']);
+    expect(outcome.backtest!.input.groups.some((group) => group.id === 'g1')).toBe(true);
+    // The plan is derived from backtest evidence and applied to the full run.
+    expect(outcome.plan.metric).toBe('mase');
+    expect(outcome.plan.decisions[0]!.model).toBe('m2');
+    expect(outcome.application.choices[0]!.model).toBe('m2');
+    expect(outcome.run.seriesIds).toEqual(['a']);
+    expect(outcome.recommendedMetrics).not.toBeNull();
+  });
+
+  it('forwards backtest evidence to an injected advisor', async () => {
+    const series = [seriesFixture({ id: 'a', history: HISTORY, horizon: 2, future: [13, 14] })];
+    const recommend = vi.fn<ForecastAdvisor['recommend']>(async (input) => ({
+      source: 'custom',
+      metric: input.metric,
+      defaultModel: 'm1',
+      decisions: [],
+      rationale: `groups=${input.groups.length}`,
+    }));
+    const outcome = await orchestrateForecasts({
+      models: pipelineModels(),
+      series,
+      backtest: { folds: 1 },
+      advisor: { recommend },
+    });
+    expect(recommend).toHaveBeenCalledTimes(1);
+    expect(outcome.plan.source).toBe('custom');
+    expect(outcome.plan.rationale).toBe('groups=1');
+    expect(outcome.backtest!.windows).toBe(1);
+    expect(outcome.application.errors).toEqual([]);
+  });
+
+  it('rejects a backtest that produces no windows', async () => {
+    await expect(
+      orchestrateForecasts({
+        models: pipelineModels(),
+        series: [seriesFixture({ id: 'tiny', history: [1, 2], horizon: 2 })],
+        backtest: {},
+      }),
+    ).rejects.toBeInstanceOf(ConfigValidationError);
   });
 
   it('applies the heuristic blend policy when requested', async () => {

@@ -282,6 +282,7 @@ export {
   buildAdvisorPrompt,
   createForecastAdvisor,
   createOpenAiCompatibleAdvisorClient,
+  createRollingOriginSeries,
   heuristicAdvisorPlan,
   LlmForecastAdvisor,
   normalizedMaseForForecasts,
@@ -312,6 +313,7 @@ export type {
   MetricSummary,
   ModelRunSummary,
   OpenAiCompatibleClientOptions,
+  OrchestrationBacktest,
   OrchestrationModel,
   OrchestrationOutcome,
   OrchestrationPipelineOptions,
@@ -319,6 +321,7 @@ export type {
   OrchestrationRunOptions,
   OrchestrationRunResult,
   OrchestrationSeries,
+  RollingOriginOptions,
 } from './orchestration.js';
 
 export * from './benchmarks/index.js';

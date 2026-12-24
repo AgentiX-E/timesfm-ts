@@ -37,10 +37,12 @@ orchestration layer makes that routing explicit, reproducible and testable:
   weights are validated, normalized and applied with
   `combineQuantileForecasts` (Vincentized quantile averaging).
 - **Validation evidence, then deployment** — evidence is computed from windows
-  that include future labels (a rolling-origin backtest). The resulting plan
-  only stores group ids, model names and weights, so it can be applied later to
-  new, unlabeled series in the same group. Groups without a decision fall back
-  to `plan.defaultModel`.
+  that include future labels (a rolling-origin backtest), supplied by the host
+  or cut automatically from each history with `backtest` options
+  (`createRollingOriginSeries`). The resulting plan only stores group ids,
+  model names and weights, so it can be applied later to new, unlabeled series
+  in the same group. Groups without a decision fall back to
+  `plan.defaultModel`.
 
 ## Pipeline
 
@@ -68,7 +70,8 @@ OrchestrationSeries[] ──► runParallelOrchestration() ──► Orchestrati
 
 `orchestrateForecasts()` wires all of these steps together and returns the full
 `OrchestrationOutcome` (`run`, `input`, `plan`, `application`,
-`recommendedMetrics`, `recommendedNormalizedMase`).
+`recommendedMetrics`, `recommendedNormalizedMase`, and `backtest` when
+self-backtesting is enabled).
 
 ## Quick start
 
@@ -152,6 +155,33 @@ const ratio = normalizedMaseForForecasts(series, run.forecasts['chronos-3-small'
 GIFT-Eval metrics (`mae`, `rmse`, `mase`, `wql`, `coverage80`) when future
 labels are present. `errors` is sorted by model and series id so outputs are
 deterministic regardless of completion order.
+
+### Self-backtesting on unlabeled series
+
+When a new dataset arrives without labels, pass `backtest` to
+`orchestrateForecasts`: causal rolling-origin windows are cut from the tail of
+each series' history (each fold's tail becomes a temporary `future`, the
+preceding prefix becomes its `history`), the models are scored on those
+windows, and the resulting evidence drives the same heuristic or injected
+advisor plan. The main run still forecasts the full history of every series.
+
+```ts
+const outcome = await orchestrateForecasts({
+  models,
+  series, // future labels optional
+  metric: 'mase',
+  heuristic: { policy: 'blend', temperature: 0.2, topK: 3 },
+  backtest: { folds: 1 }, // default horizon = each series' horizon
+});
+
+console.log(outcome.backtest?.windows, outcome.backtest?.run.summaries);
+```
+
+`createRollingOriginSeries(series, { folds, horizon })` exposes the window
+splitter directly (useful for pre-computing or caching backtest evidence).
+Folds are sequential and non-overlapping; windows that would leave no
+historical prefix are skipped, and an empty result raises
+`ConfigValidationError` inside the pipeline.
 
 ## Offline recommendation semantics
 
@@ -436,9 +466,12 @@ learned router over their own backtests. The holdout oracles on this split are
 
 ## Limitations
 
-- Evidence needs future labels (rolling-origin windows). For deployment,
-  compute a plan once from a historical backtest and reuse it; new series are
-  routed by group id.
+- Evidence needs a historical backtest: either labeled future windows,
+  rolling-origin windows cut by the host, or the built-in `backtest` option
+  (which doubles inference cost because models are run on both the backtest
+  windows and the requested series). The cost of adaptation is therefore one
+  extra pass over the history tail; a saved plan can be reused across new
+  series by group id.
 - The advisor selects among the supplied models and metrics; it does not
   invent new model weights or train parameters.
 - CPU concurrency defaults to 1; raise it only when models have enough memory
@@ -449,9 +482,10 @@ learned router over their own backtests. The holdout oracles on this split are
 
 ## Tests
 
-`packages/timesfm-core/test/orchestration.test.ts` (72 tests) covers every
+`packages/timesfm-core/test/orchestration.test.ts` (86 tests) covers every
 exported function, validation path, HTTP error/timeout path, prompt
 sanitization, response parser branch, custom advisor injection, function
-adapter, prompt/parser hooks and fallback mode with 100% statement, branch,
-function and line coverage for `orchestration.ts`; the 97-configuration
-catalogue has 9 additional tests.
+adapter, prompt/parser hooks, rolling-origin splitting, self-backtest evidence,
+ensemble member failure isolation and fallback mode with 100% statement,
+branch, function and line coverage for `orchestration.ts`; the
+97-configuration catalogue has 9 additional tests.
