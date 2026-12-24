@@ -1421,6 +1421,7 @@ describe('buildAdvisorPrompt', () => {
     expect(messages).toHaveLength(2);
     expect(messages[0]!.role).toBe('system');
     expect(messages[0]!.content).toContain('time-series forecasting model router');
+    expect(messages[0]!.content).toContain('Groups you omit inherit defaultModel');
     const payload = JSON.parse(messages[1]!.content);
     expect(payload.metric).toBe('mase');
     expect(payload.models).toEqual(['m1', 'm2']);
