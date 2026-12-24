@@ -382,8 +382,9 @@ prompt and validates the response. When the client throws, times out, returns
 invalid JSON or an invalid plan:
 
 - with `allowFallback !== false` (default), it returns
-  `heuristicAdvisorPlan(input, metric)` with a rationale suffix
-  `(LLM unavailable: <reason>)`;
+  `heuristicAdvisorPlan(input, metric, options.heuristic)` with a rationale
+  suffix `(LLM unavailable: <reason>)`; pass `heuristic: { policy: 'blend' }`
+  to fall back to the softmax blend instead of selection;
 - with `allowFallback: false`, it throws the `LlmAdvisorError` (generic client
   errors are wrapped as `LLM advisor failed: <message>`).
 
@@ -487,10 +488,11 @@ learned router over their own backtests. The holdout oracles on this split are
 
 ## Tests
 
-`packages/timesfm-core/test/orchestration.test.ts` (86 tests) covers every
+`packages/timesfm-core/test/orchestration.test.ts` (87 tests) covers every
 exported function, validation path, HTTP error/timeout path, prompt
 sanitization, response parser branch, custom advisor injection, function
 adapter, prompt/parser hooks, rolling-origin splitting, self-backtest evidence,
-ensemble member failure isolation and fallback mode with 100% statement,
+ensemble member failure isolation and fallback mode (including a blended
+fallback) with 100% statement,
 branch, function and line coverage for `orchestration.ts`; the
 97-configuration catalogue has 9 additional tests.

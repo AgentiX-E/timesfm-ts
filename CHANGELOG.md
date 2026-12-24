@@ -40,7 +40,9 @@ loss_best))` over the top-K finite-loss models and falls back to selection
   / 0.0520 / 159.55) on all three metrics; under WQL evidence it gives 0.6548
   / 0.0506 / 160.67. A temperature/topK sweep stays within 0.650–0.652.
   `scripts/benchmark-advisor.mts` evaluates the blend plan alongside selection
-  and exposes `--blend-temperature` / `--blend-top-k`.
+  and exposes `--blend-temperature` / `--blend-top-k`. `LlmForecastAdvisor`
+  accepts `heuristic` options so its deterministic fallback can use the same
+  blend policy; `orchestration.test.ts` has 87 tests at 100% coverage.
 - **Fix advisor scoring history and bound cache loading**
   (`scripts/benchmark-advisor.mts`): cached forecasts are generated from the
   context capped at `contextCap`, but MASE scaling and the seasonal-naive

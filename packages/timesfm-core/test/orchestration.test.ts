@@ -1607,6 +1607,35 @@ describe('createRollingOriginSeries', () => {
   });
 });
 
+describe('LlmForecastAdvisor heuristic options', () => {
+  it('uses the configured heuristic policy when falling back', async () => {
+    const advisor = new LlmForecastAdvisor(
+      {
+        async complete() {
+          throw new Error('offline');
+        },
+      },
+      { heuristic: { policy: 'blend', temperature: 0.2, topK: 2 } },
+    );
+    const plan = await advisor.recommend(
+      evidenceFixture({
+        modelNames: ['m1', 'm2'],
+        groups: [
+          {
+            ...evidenceFixture().groups[0]!,
+            metrics: { m1: metricSummary(0.2), m2: metricSummary(0.3) },
+          },
+        ],
+      }),
+      'wql',
+    );
+    expect(plan.source).toBe('heuristic');
+    expect(plan.decisions[0]!.mode).toBe('ensemble');
+    expect(plan.decisions[0]!.weights!.m1).toBeGreaterThan(plan.decisions[0]!.weights!.m2!);
+    expect(plan.rationale).toContain('LLM unavailable');
+  });
+});
+
 describe('orchestrateForecasts', () => {
   function pipelineModels(calls: string[] = []): OrchestrationModel[] {
     return [

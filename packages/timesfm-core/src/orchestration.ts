@@ -1370,6 +1370,8 @@ export interface LlmForecastAdvisorOptions {
   readonly timeoutMs?: number;
   /** Fall back to the deterministic heuristic on any LLM failure (default true). */
   readonly allowFallback?: boolean;
+  /** Policy options forwarded to the fallback {@link heuristicAdvisorPlan} (e.g. `{ policy: 'blend' }`). */
+  readonly heuristic?: HeuristicAdvisorOptions;
   /** Maximum rationale length stored in the plan (default 500). */
   readonly maxRationaleLength?: number;
   /** Optional prompt builder override (defaults to {@link buildAdvisorPrompt}). */
@@ -1422,7 +1424,7 @@ export class LlmForecastAdvisor implements ForecastAdvisor {
   async recommend(input: AdvisorInput, metricOverride?: AdvisorMetric): Promise<AdvisorPlan> {
     const metric = metricOverride ?? this.options.metric ?? input.metric;
     const fallback = (reason: string): AdvisorPlan => {
-      const plan = heuristicAdvisorPlan(input, metric);
+      const plan = heuristicAdvisorPlan(input, metric, this.options.heuristic);
       return {
         ...plan,
         source: 'heuristic',
