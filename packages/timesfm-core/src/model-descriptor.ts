@@ -253,7 +253,12 @@ export async function resolveModelConfig(
  * `node:path` so the module also loads in browsers.
  */
 function dirnameOf(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  // Strip trailing slashes with a linear scan: a `\/+$` regex backtracks
+  // quadratically on inputs made of many slashes (CodeQL js/polynomial-redos).
+  const slashes = filePath.replace(/\\/g, '/');
+  let end = slashes.length;
+  while (end > 0 && slashes.charCodeAt(end - 1) === 47) end -= 1;
+  const normalized = slashes.slice(0, end);
   const index = normalized.lastIndexOf('/');
   if (index < 0) return '.';
   if (index === 0) return '/';

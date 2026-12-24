@@ -8,3 +8,20 @@ allowBuilds:
 overrides:
   adm-zip: ^0.6.1
   semver: ^7.8.6
+  # Security floor for transitive dev-tooling dependencies (GHSA advisories
+  # reported by Dependabot).  Ranges stay within the major version used by
+  # the direct consumers so APIs remain compatible.
+  vite: ^7.3.8
+  js-yaml@^3: ^3.15.2
+  js-yaml@^4: ^4.3.2
+  minimatch: ^11.0.8
+  glob: ^15.0.9
+  brace-expansion: ^5.0.12
+  markdown-it: ^14.3.3
+  source-map-js: ^1.2.2
+  postcss: ^8.5.23
+  linkify-it: ^5.0.2
+  protobufjs: ^7.6.6
+  cross-spawn: ^7.1.1
+patchedDependencies:
+  typedoc@0.28.20: patches/typedoc@0.28.20.patch

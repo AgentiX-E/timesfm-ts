@@ -322,6 +322,19 @@ describe('runParallelOrchestration', () => {
     expect(run.summaries[0]!.forecasts).toBe(0);
     expect(run.summaries[0]!.metrics).toBeNull();
   });
+
+  it('stores model names like __proto__ as own properties without polluting prototypes', async () => {
+    const model = modelFixture('__proto__', async (s) => forecastOf(s.horizon, 13));
+    const run = await runParallelOrchestration({
+      models: [model],
+      series: [seriesFixture()],
+    });
+    expect(Object.prototype.hasOwnProperty.call(run.forecasts, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(run.forecasts, '__proto__')?.value).toHaveLength(1);
+    expect(run.forecasts['__proto__']![0]?.point[0]).toBe(13);
+    expect(({} as Record<string, unknown>).point).toBeUndefined();
+    expect(({} as Record<string, unknown>).forecasts).toBeUndefined();
+  });
 });
 
 describe('scoreOrchestrationForecasts', () => {
@@ -1159,6 +1172,26 @@ describe('createOpenAiCompatibleAdvisorClient', () => {
         }),
     });
     await expect(aborting.complete([])).rejects.toThrow(/timed out after 5 ms/);
+  });
+
+  it('strips long runs of trailing slashes from baseUrl in linear time', async () => {
+    let capturedUrl = '';
+    const client = createOpenAiCompatibleAdvisorClient({
+      baseUrl: `https://x.example/v1${'/'.repeat(100_000)}`,
+      model: 'm',
+      fetchFn: async (url) => {
+        capturedUrl = url;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ choices: [{ message: { content: 'ok' } }] });
+          },
+        };
+      },
+    });
+    expect(await client.complete([])).toBe('ok');
+    expect(capturedUrl).toBe('https://x.example/v1/chat/completions');
   });
 });
 

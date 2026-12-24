@@ -4,7 +4,7 @@
  *
  * No ONNX model required. Pure data-driven tests.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -441,6 +441,13 @@ describe('resolveModelConfig', () => {
     expect(windowsResult.descriptor).toBeNull();
     expect(windowsResult.config).toBe(TIMESFM_25_CONFIG);
   });
+
+  it('strips long runs of trailing slashes from the model path in linear time', async () => {
+    const modelPath = `${path.join(os.tmpdir(), 'missing-model.onnx')}${'/'.repeat(100_000)}`;
+    const result = await resolveModelConfig(modelPath);
+    expect(result.descriptor).toBeNull();
+    expect(result.config).toBe(TIMESFM_25_CONFIG);
+  });
 });
 
 describe('dynamic sequence descriptor support', () => {
@@ -513,4 +520,22 @@ describe('dynamic sequence descriptor support', () => {
       expect(desc?.onnx.dynamic_sequence).toBe(true);
     }),
   );
+});
+
+describe('descriptor loading without a filesystem', () => {
+  it('treats an unavailable fs module as a missing descriptor', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', () => {
+      throw new Error('fs is not available in this runtime');
+    });
+    try {
+      const mod = await import('../../src/model-descriptor');
+      const result = await mod.resolveModelConfig(path.join(os.tmpdir(), 'missing.onnx'));
+      expect(result.descriptor).toBeNull();
+      expect(result.config).toEqual(TIMESFM_25_CONFIG);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+    }
+  });
 });

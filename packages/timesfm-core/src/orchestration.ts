@@ -138,6 +138,17 @@ function requireNonEmptyString(value: unknown, name: string): string {
   return value;
 }
 
+/**
+ * Remove trailing `/` characters in linear time. A `\/+$` regex backtracks
+ * quadratically on strings with many trailing slashes (CodeQL
+ * js/polynomial-redos), which matters because base URLs come from host config.
+ */
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 function validateModels(models: readonly OrchestrationModel[]): void {
   if (!Array.isArray(models) || models.length === 0) {
     throw new ConfigValidationError('At least one orchestration model is required.');
@@ -227,9 +238,12 @@ export async function runParallelOrchestration(
   }
   const modelNames = models.map((model) => model.name);
   const seriesIds = series.map((item) => item.id);
-  const forecasts: Record<string, Array<GiftEvalForecast | undefined>> = {};
+  // A Map keeps arbitrary model names (including `__proto__`) from mutating
+  // Object.prototype; the plain record is only materialized via
+  // Object.fromEntries, which defines own data properties.
+  const forecasts = new Map<string, Array<GiftEvalForecast | undefined>>();
   for (const name of modelNames) {
-    forecasts[name] = new Array<GiftEvalForecast | undefined>(series.length).fill(undefined);
+    forecasts.set(name, new Array<GiftEvalForecast | undefined>(series.length).fill(undefined));
   }
   const errors: OrchestrationRunError[] = [];
 
@@ -256,12 +270,12 @@ export async function runParallelOrchestration(
       const cacheKey = `${model.name}\u0000${item.id}`;
       const cached = cache?.get(cacheKey);
       if (cached) {
-        forecasts[model.name]![job.seriesIndex] = cached;
+        forecasts.get(model.name)![job.seriesIndex] = cached;
         continue;
       }
       try {
         const result = await model.forecast(item);
-        forecasts[model.name]![job.seriesIndex] = result;
+        forecasts.get(model.name)![job.seriesIndex] = result;
         cache?.set(cacheKey, result);
       } catch (error) {
         errors.push({ model: model.name, seriesId: item.id, message: errorMessage(error) });
@@ -273,7 +287,7 @@ export async function runParallelOrchestration(
 
   const summaries: ModelRunSummary[] = [];
   for (const name of modelNames) {
-    const modelForecasts = forecasts[name]!;
+    const modelForecasts = forecasts.get(name)!;
     const windowScores: GiftEvalWindowScores[] = [];
     let forecastCount = 0;
     let modelErrors = 0;
@@ -305,7 +319,13 @@ export async function runParallelOrchestration(
   }
 
   errors.sort((a, b) => a.model.localeCompare(b.model) || a.seriesId.localeCompare(b.seriesId));
-  return { modelNames, seriesIds, forecasts, errors, summaries };
+  return {
+    modelNames,
+    seriesIds,
+    forecasts: Object.fromEntries(forecasts),
+    errors,
+    summaries,
+  };
 }
 
 /**
@@ -1268,7 +1288,7 @@ export function createOpenAiCompatibleAdvisorClient(
   if (!Number.isFinite(temperature)) {
     throw new LlmAdvisorError(`temperature must be finite, got ${String(temperature)}.`);
   }
-  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const endpoint = `${stripTrailingSlashes(baseUrl)}/chat/completions`;
   const extraHeaders: Record<string, string> = { ...(options.headers ?? {}) };
 
   return {

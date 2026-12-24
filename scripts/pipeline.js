@@ -13,7 +13,7 @@
  *   node scripts/pipeline.js --quick       # Skip export (quick mode)
  */
 
-const { execSync, spawn } = require('child_process');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -23,6 +23,7 @@ const os = require('os');
 const ROOT = path.resolve(__dirname, '..');
 const MODEL_PATH = process.env.TIMESFM_MODEL_PATH || path.join(ROOT, 'models', 'timesfm-2.5.onnx');
 const HF_MODEL = process.env.TIMESFM_HF_MODEL || 'google/timesfm-2.5-200m-pytorch';
+const NPX_BIN = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 
 const COLORS = {
   green: '\x1b[32m',
@@ -41,11 +42,16 @@ const title = (msg) => console.log(`\n${COLORS.cyan}━━━ ${msg} ━━━${
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function run(cmd, opts = {}) {
-  const label = opts.label || cmd.split(' ').slice(0, 3).join(' ') + ' …';
+/**
+ * Run an executable with an explicit argument vector. No shell is involved,
+ * so paths and environment values are passed verbatim and cannot be
+ * interpreted as shell syntax (CodeQL js/shell-command-injection-from-environment).
+ */
+function run(file, args, opts = {}) {
+  const label = opts.label || [path.basename(file), ...args].slice(0, 3).join(' ') + ' …';
   process.stdout.write(`  ${label}`);
   try {
-    const result = execSync(cmd, {
+    const result = execFileSync(file, args, {
       cwd: ROOT,
       stdio: opts.stdio || ['pipe', 'pipe', 'pipe'],
       timeout: opts.timeout || 600_000,
@@ -70,12 +76,14 @@ function run(cmd, opts = {}) {
 
 function runNode(script, args = []) {
   const scriptPath = path.join(ROOT, 'packages', 'timesfm-core', 'scripts', script);
-  const fullCmd = `node ${scriptPath} ${args.join(' ')}`;
-  return run(fullCmd, { label: `node ${script}`, fatal: true });
+  return run(process.execPath, [scriptPath, ...args], {
+    label: `node ${script}`,
+    fatal: true,
+  });
 }
 
-function runNpx(cmd) {
-  return run(`npx ${cmd}`, { label: `npx ${cmd.split(' ')[0]}`, fatal: true });
+function runNpx(args) {
+  return run(NPX_BIN, args, { label: `npx ${args[0]}`, fatal: true });
 }
 
 // ─── Phase 1: Check latest version ──────────────────────────────────────────
@@ -83,7 +91,7 @@ function runNpx(cmd) {
 function checkLatest() {
   title('Phase 1/5  Check HuggingFace Latest Version');
   try {
-    run(`python3 scripts/export-onnx.py --check-latest -m "${HF_MODEL}"`, {
+    run('python3', ['scripts/export-onnx.py', '--check-latest', '-m', HF_MODEL], {
       fatal: false,
       silent: false,
     });
@@ -96,7 +104,7 @@ function checkLatest() {
 
 function exportONNX() {
   title('Phase 2/5  Export TimesFM → ONNX');
-  run(`python3 scripts/export-onnx.py -m "${HF_MODEL}" -o "${MODEL_PATH}"`, {
+  run('python3', ['scripts/export-onnx.py', '-m', HF_MODEL, '-o', MODEL_PATH], {
     label: 'python export-onnx.py',
     fatal: true,
     stdio: 'inherit',
@@ -115,16 +123,23 @@ function validateModel() {
 
 function runTests() {
   title('Phase 4/5  Full Regression Test (all tests)');
-  runNpx('vitest run --reporter=verbose');
+  runNpx(['vitest', 'run', '--reporter=verbose']);
 }
 
 // ─── Phase 5: Benchmark ─────────────────────────────────────────────────────
 
 function benchmark() {
   title('Phase 5/5  Inference Benchmark');
-  runNpx(
-    'tsx scripts/benchmark-ci.js --json benchmark-report.json --md benchmark-report.md --html benchmark-report.html',
-  );
+  runNpx([
+    'tsx',
+    'scripts/benchmark-ci.js',
+    '--json',
+    'benchmark-report.json',
+    '--md',
+    'benchmark-report.md',
+    '--html',
+    'benchmark-report.html',
+  ]);
 }
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
@@ -219,7 +234,7 @@ async function main() {
   }
   // Dynamically count tests from vitest (available if installed)
   try {
-    const out = execSync('npx vitest run --reporter=json', {
+    const out = execFileSync(NPX_BIN, ['vitest', 'run', '--reporter=json'], {
       cwd: ROOT,
       timeout: 120_000,
       stdio: ['pipe', 'pipe', 'pipe'],
