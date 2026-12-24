@@ -27,7 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   97-configuration 50-window split the deterministic agent reproduces the
   heuristic selection on both objectives (WQL 0.0685 / 0.6885 / 767.34; MASE
   0.0691 / 0.6819 / 767.34) with an 8-step trace; covered by 40 tests with 100%
-  statement/branch/function/line coverage for `agentic.ts`.
+  statement/branch/function/line coverage for `agentic.ts`. Live validation
+  via `.github/workflows/llm-advisor.yml` (`advisor=agentic-llm`, DeepSeek
+  `deepseek-chat`, 97-configuration 4-window subset): run `51585859256`
+  recovered from two invalid tool calls but submitted a degenerate gate-0.9
+  plan (0.0482 / 0.6735 / 211.11); after prompt guidance requiring a baseline
+  `select` evaluation (commit `cfeaa03`), run `51586882517` finished in 5
+  steps and matched the heuristic selection at 0.0478 / 0.6701 / 210.25,
+  beating best-fixed Tiny (0.0482 / 0.6735 / 211.11).
 - **Confidence-gate stability study** (`scripts/benchmark-gate-stability.mts`):
   sweeps gates `0–0.2` across validation fractions `0.2–0.8` and five random
   stratified seeds per fraction with paired config-cluster bootstrap on the

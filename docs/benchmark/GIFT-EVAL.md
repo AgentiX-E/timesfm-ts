@@ -443,6 +443,19 @@ therefore accepted as an auditable, injectable tool loop that reproduces the
 heuristic baseline on this protocol, not as a free accuracy gain; the
 validation/holdout disagreement between `select` and `blend` is within noise.
 
+The live `agentic-llm` path was validated through
+`.github/workflows/llm-advisor.yml` (`advisor=agentic-llm`, DeepSeek
+`deepseek-chat`, 97-configuration 4-window subset, 192/192 windows). Run
+`51585859256` returned a 7-step trace that recovered from two invalid tool
+calls but submitted a degenerate gate-0.9 candidate (all 97 groups default,
+WQL 0.0482 / normMASE 0.6735 / MAE 211.11, equal to best-fixed Tiny). After the
+default prompt was extended to require evaluating the baseline `select`
+candidate and to document valid tool arguments (commit `cfeaa03`), run
+`51586882517` finished in 5 steps (`select` → `bootstrap_margins` → gated and
+group-restricted candidates → `submit_plan` for `select`) and matched the
+heuristic selection at WQL 0.0478 / normMASE 0.6701 / MAE 210.25, beating
+best-fixed Tiny (0.0482 / 0.6735 / 211.11).
+
 The built-in ridge learned router (`--learned-router`, 60 label-free features
 per series, 2068 per-series decisions, ridge penalty chosen by 5-fold grouped
 cross-validation on validation windows) does not beat the best fixed model

@@ -590,6 +590,33 @@ evaluates both with `--agentic` / `--agentic-llm`, `--agentic-gate`,
 for paired config-cluster bootstrap comparisons against `best-fixed` and
 `heuristic`.
 
+### Live agentic-LLM validation
+
+`.github/workflows/llm-advisor.yml` exposes an `advisor` input (`llm`,
+`agentic`, `agentic-llm`) and was dispatched twice against DeepSeek
+`deepseek-chat` on the 97-configuration 4-window subset (192 validation / 192
+holdout windows, Chronos-3 Tiny/Small):
+
+- Run `51585859256` (before prompt guidance): the model explored 7 steps,
+  recovered from two invalid `evaluate_candidate` calls (an unsupported
+  `group_winner` policy and a string `gate`), evaluated only gated candidates
+  (`gate` 0.9 and 0.5, both gating all 97 groups) and submitted one of them,
+  landing at WQL 0.0482 / normMASE 0.6735 / MAE 211.11 — equal to best-fixed
+  Tiny and worse than heuristic selection (0.0478 / 0.6701 / 210.25). The trace
+  made the failure mode explicit.
+- The default LLM prompt was then extended (commit `cfeaa03`) to document
+  valid `evaluate_candidate` argument types, warn that a high gate collapses to
+  the default model and require evaluating the baseline `select` candidate
+  before `submit_plan`.
+- Run `51586882517` (after guidance): the model finished in 5 steps —
+  `evaluate_candidate {"policy":"select"}` (validation WQL 0.039463),
+  `bootstrap_margins` (44/97 groups significant at 90 %), two gated/restricted
+  candidates (validation WQL 0.040348 and 0.039537) and `submit_plan` for the
+  baseline `select`. Holdout WQL 0.0478, normMASE 0.6701, MAE 210.25, matching
+  the heuristic selection and beating best-fixed Tiny (0.0482 / 0.6735 /
+  211.11). The live loop therefore validates transport, tool use, error
+  recovery, candidate comparison and submission end-to-end.
+
 ## Learned router
 
 `packages/timesfm-core/src/learned-router.ts` implements a dependency-free,
