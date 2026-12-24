@@ -1514,16 +1514,18 @@ export async function orchestrateForecasts(
   options: OrchestrationPipelineOptions,
 ): Promise<OrchestrationOutcome> {
   const metric = options.metric ?? options.advisor?.metric ?? 'wql';
+  const windows = options.backtest
+    ? createRollingOriginSeries(options.series, options.backtest)
+    : null;
+  if (windows !== null && windows.length === 0) {
+    throw new ConfigValidationError(
+      'Rolling-origin backtest produced no windows: every history is shorter than the validation horizon plus one observation.',
+    );
+  }
   const run = await runParallelOrchestration(options);
   let backtest: OrchestrationBacktest | undefined;
   let input: AdvisorInput;
-  if (options.backtest) {
-    const windows = createRollingOriginSeries(options.series, options.backtest);
-    if (windows.length === 0) {
-      throw new ConfigValidationError(
-        'Rolling-origin backtest produced no windows: every history is shorter than the validation horizon plus one observation.',
-      );
-    }
+  if (windows !== null) {
     const backtestRun = await runParallelOrchestration({
       models: options.models,
       series: windows,

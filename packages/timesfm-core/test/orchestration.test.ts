@@ -1704,14 +1704,16 @@ describe('orchestrateForecasts', () => {
     expect(outcome.application.errors).toEqual([]);
   });
 
-  it('rejects a backtest that produces no windows', async () => {
+  it('rejects a backtest that produces no windows before running models', async () => {
+    const calls: string[] = [];
     await expect(
       orchestrateForecasts({
-        models: pipelineModels(),
+        models: pipelineModels(calls),
         series: [seriesFixture({ id: 'tiny', history: [1, 2], horizon: 2 })],
         backtest: {},
       }),
     ).rejects.toBeInstanceOf(ConfigValidationError);
+    expect(calls).toEqual([]);
   });
 
   it('applies the heuristic blend policy when requested', async () => {
