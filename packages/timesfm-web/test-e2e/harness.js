@@ -12,6 +12,13 @@ import {
   TIMESFM_25_CONFIG,
   createForecastConfig,
   isTimesFMError,
+  runParallelOrchestration,
+  buildLearnedRouterSamples,
+  fitLearnedRouter,
+  LearnedRouterAdvisor,
+  LearnedRouterModel,
+  orchestrateForecasts,
+  routerFeatureCount,
 } from '@agentix-e/timesfm-core/browser';
 import {
   TimesFMWebInferenceEngine,
@@ -201,6 +208,83 @@ async function loadInvalidModel(options = {}) {
   }
 }
 
+/** Build a deterministic point+quantile forecast object for synthetic models. */
+function syntheticForecast(horizon, value) {
+  return {
+    point: Array.from({ length: horizon }, () => value),
+    quantiles: Array.from({ length: 9 }, () => Array.from({ length: horizon }, () => value)),
+  };
+}
+
+/**
+ * Train a learned router from synthetic backtest samples, round-trip it
+ * through JSON and run the orchestration pipeline with rolling-origin
+ * backtest evidence entirely inside the browser bundle.
+ */
+async function runOrchestration() {
+  const history = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24];
+  const training = [
+    {
+      id: 't1',
+      group: 'g1',
+      frequency: 'D',
+      horizon: 4,
+      history: history.slice(0, 12),
+      future: [26, 28, 30, 32],
+    },
+    {
+      id: 't2',
+      group: 'g1',
+      frequency: 'D',
+      horizon: 4,
+      history: history.map((value) => value * 2).slice(0, 12),
+      future: [52, 56, 60, 64],
+    },
+  ];
+  const models = [
+    {
+      name: 'naive',
+      forecast: async (series) =>
+        syntheticForecast(series.horizon, series.history[series.history.length - 1]),
+    },
+    {
+      name: 'trend',
+      forecast: async (series) => {
+        const values = series.history;
+        const last = values[values.length - 1];
+        const slope = (last - values[0]) / (values.length - 1);
+        return syntheticForecast(series.horizon, last + slope);
+      },
+    },
+  ];
+  const run = await runParallelOrchestration({ models, series: training, concurrency: 2 });
+  const dataset = buildLearnedRouterSamples(run, training, 'wql');
+  const fitted = fitLearnedRouter(dataset.samples, { alpha: 10, models: dataset.modelNames });
+  const restored = LearnedRouterModel.fromJSON(JSON.parse(JSON.stringify(fitted.toJSON())));
+  const advisor = new LearnedRouterAdvisor(restored, { metric: 'wql' });
+  const outcome = await orchestrateForecasts({
+    models,
+    series: training,
+    advisor,
+    backtest: { folds: 2, horizon: 2 },
+  });
+  const seriesDecisions = outcome.plan.decisions.filter(
+    (decision) => decision.seriesId !== undefined,
+  );
+  return {
+    modelNames: outcome.run.modelNames,
+    source: outcome.plan.source,
+    decisions: outcome.plan.decisions.length,
+    seriesDecisions: seriesDecisions.length,
+    selectedModels: seriesDecisions.map((decision) => decision.model ?? null),
+    recommendedWindows: outcome.recommendedMetrics ? outcome.recommendedMetrics.windows : 0,
+    featureCount: fitted.featureCount,
+    expectedFeatureCount: routerFeatureCount(2),
+    alpha: restored.alpha,
+    roundTripEqual: JSON.stringify(restored.toJSON()) === JSON.stringify(fitted.toJSON()),
+  };
+}
+
 /** Export the browser-safe core surface so the driver can verify exports. */
 async function inspectExports() {
   return {
@@ -208,6 +292,8 @@ async function inspectExports() {
     hasForecaster: typeof createForecastConfig === 'function',
     hasChronos2: typeof createChronos2Forecaster === 'function',
     hasChronos3: typeof createChronos3Forecaster === 'function',
+    hasOrchestration: typeof orchestrateForecasts === 'function',
+    hasLearnedRouter: typeof fitLearnedRouter === 'function',
     isTimesFMError: typeof isTimesFMError === 'function',
     webgpuAvailable: typeof navigator.gpu !== 'undefined',
     sharedMemory: typeof SharedArrayBuffer !== 'undefined',
@@ -215,5 +301,12 @@ async function inspectExports() {
   };
 }
 
-window.__timesfmE2E = { run, runChronos2, runChronos3, loadInvalidModel, inspectExports };
+window.__timesfmE2E = {
+  run,
+  runChronos2,
+  runChronos3,
+  runOrchestration,
+  loadInvalidModel,
+  inspectExports,
+};
 window.__e2eReady = true;

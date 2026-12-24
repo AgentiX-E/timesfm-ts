@@ -259,6 +259,8 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
               hasForecaster: boolean;
               hasChronos2: boolean;
               hasChronos3: boolean;
+              hasOrchestration: boolean;
+              hasLearnedRouter: boolean;
               isTimesFMError: boolean;
               webgpuAvailable: boolean;
               sharedMemory: boolean;
@@ -272,6 +274,8 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
     expect(info.hasForecaster).toBe(true);
     expect(info.hasChronos2).toBe(true);
     expect(info.hasChronos3).toBe(true);
+    expect(info.hasOrchestration).toBe(true);
+    expect(info.hasLearnedRouter).toBe(true);
     expect(info.isTimesFMError).toBe(true);
     expect(info.crossOriginIsolated).toBe(true);
   });
@@ -512,6 +516,40 @@ describe('TimesFM web browser E2E (Chromium + onnxruntime-web WASM)', () => {
     for (let h = 0; h < 4; h++) {
       expect(result.quantiles[9]![h]!).toBeGreaterThan(result.quantiles[1]![h]!);
     }
+  });
+
+  it('trains and serves a learned router with orchestration inside Chromium', async () => {
+    const result = await e2e.page.evaluate(() =>
+      (
+        window as unknown as {
+          __timesfmE2E: {
+            runOrchestration(): Promise<{
+              modelNames: string[];
+              source: string;
+              decisions: number;
+              seriesDecisions: number;
+              selectedModels: (string | null)[];
+              recommendedWindows: number;
+              featureCount: number;
+              expectedFeatureCount: number;
+              alpha: number;
+              roundTripEqual: boolean;
+            }>;
+          };
+        }
+      ).__timesfmE2E.runOrchestration(),
+    );
+    expect(result.modelNames).toEqual(['naive', 'trend']);
+    expect(result.source).toBe('learned');
+    expect(result.decisions).toBe(2);
+    expect(result.seriesDecisions).toBe(2);
+    for (const model of result.selectedModels) {
+      expect(['naive', 'trend']).toContain(model);
+    }
+    expect(result.recommendedWindows).toBe(2);
+    expect(result.featureCount).toBe(result.expectedFeatureCount);
+    expect(result.alpha).toBe(10);
+    expect(result.roundTripEqual).toBe(true);
   });
 
   it.skipIf(!FULL_MODEL || !fs.existsSync(FULL_MODEL))(

@@ -145,7 +145,11 @@ Chromium through Playwright. It verifies the complete pipeline against a tiny
 deterministic ONNX fixture (exact numeric equality with the fixture's known
 output, cross-patch autoregressive decoding, determinism across runs, context
 dependence, buffer preloading with progress events, `webgpu → wasm` fallback and
-malformed-model errors). Set `TIMESFM_WEB_E2E_MODEL=/path/to/timesfm-2.5.onnx`
+malformed-model errors). A synthetic multi-model test also trains and
+JSON-round-trips a `LearnedRouterModel` and runs `orchestrateForecasts` with
+rolling-origin backtest evidence entirely inside Chromium, proving the
+orchestration and learned-router surface ships browser-safe. Set
+`TIMESFM_WEB_E2E_MODEL=/path/to/timesfm-2.5.onnx`
 to also load and forecast with the full 885 MB model inside Chromium.
 
 ## API Documentation

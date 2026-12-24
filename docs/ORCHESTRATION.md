@@ -653,12 +653,13 @@ through `ForecastAdvisor`.
 
 ## Tests
 
-`packages/timesfm-core/test/orchestration.test.ts` (87 tests) covers every
+`packages/timesfm-core/test/orchestration.test.ts` (89 tests) covers every
 exported function, validation path, HTTP error/timeout path, prompt
 sanitization, response parser branch, custom advisor injection, function
 adapter, prompt/parser hooks, rolling-origin splitting, self-backtest evidence,
 ensemble member failure isolation and fallback mode (including a blended
-fallback) with 100% statement,
+fallback), prototype-safe `__proto__` model names and linear-time base-URL
+normalization with 100% statement,
 branch, function and line coverage for `orchestration.ts`;
 `packages/timesfm-core/test/learned-router.test.ts` (39 tests) covers feature
 extraction, ridge fitting, JSON validation, per-series decisions, series/group
