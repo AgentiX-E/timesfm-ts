@@ -1498,12 +1498,14 @@ const ADVISOR_SYSTEM_PROMPT = [
   'Choose the model expected to minimize the requested metric for each group, or an',
   'ensemble with non-negative weights summing to 1 over the listed models.',
   'Groups you omit inherit defaultModel, so only list groups that differ from it.',
-  'Never invent model names. Keep rationales short (at most 12 words).',
+  'Never invent model names. Keep rationales short (at most 12 words); omit',
+  'per-decision rationale and confidence when they add nothing.',
   'Respond with one compact JSON object (no indentation or newlines) and nothing else:',
-  '{"decisions":[{"groupId":"<group id>","mode":"select"|"ensemble"|"default",',
-  '"model":"<model name>","weights":{"<model>":<number>},"confidence":<0..1>,',
-  '"rationale":"<short reason>"}],"defaultModel":"<model name>","rationale":"<short summary>"}',
-  'Omit "weights" for select/default decisions and "model" for ensemble decisions.',
+  '{"decisions":[{"groupId":"<group id>","mode":"select","model":"<model name>"},',
+  '{"groupId":"<group id>","mode":"ensemble","weights":{"<model>":<number>}}],',
+  '"defaultModel":"<model name>","rationale":"<short summary>"}',
+  'Use "mode":"default" for a group that inherits defaultModel. Omit "weights" for',
+  'select/default decisions and "model" for ensemble decisions.',
 ].join('\n');
 
 /**
