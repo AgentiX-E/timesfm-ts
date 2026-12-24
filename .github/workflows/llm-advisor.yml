@@ -123,7 +123,6 @@ jobs:
             args+=(
               --models timesfm,chronos2,chronos3
               --timesfm-model models/timesfm-2.5.onnx
-              --chronos2-model models/chronos-2.onnx
             )
           else
             args+=(--models chronos3)
