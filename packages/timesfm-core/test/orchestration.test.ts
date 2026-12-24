@@ -1114,8 +1114,190 @@ describe('createOpenAiCompatibleAdvisorClient', () => {
     await expect(client.complete([])).rejects.toMatchObject({
       name: 'LlmAdvisorError',
       status: 429,
-      message: 'LLM request failed with HTTP 429.',
+      message: 'LLM request failed with HTTP 429: rate limited',
     });
+  });
+
+  it('includes a bounded, key-redacted HTTP error body in failures', async () => {
+    const longBody = `invalid key super-secret ${'x'.repeat(400)}\nsecond line`;
+    const client = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      apiKey: 'super-secret',
+      fetchFn: async () => ({
+        ok: false,
+        status: 401,
+        async text() {
+          return longBody;
+        },
+      }),
+    });
+    const error = await client.complete([]).catch((reason: unknown) => reason as Error);
+    expect(error).toBeInstanceOf(LlmAdvisorError);
+    expect((error as LlmAdvisorError).status).toBe(401);
+    expect(error.message).toContain('HTTP 401: invalid key *** ');
+    expect(error.message).not.toContain('super-secret');
+    expect(error.message).not.toContain('second line');
+    expect(error.message.length).toBeLessThan(300);
+
+    const emptyBody = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      fetchFn: async () => ({
+        ok: false,
+        status: 500,
+        async text() {
+          return '   ';
+        },
+      }),
+    });
+    await expect(emptyBody.complete([])).rejects.toThrow(/HTTP 500\.$/);
+  });
+
+  it('retries transient failures and fails fast on non-retryable statuses', async () => {
+    let attempts = 0;
+    const transient = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 2,
+      retryDelayMs: 1,
+      fetchFn: async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          return {
+            ok: false,
+            status: attempts === 1 ? 429 : 503,
+            async text() {
+              return 'busy';
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ choices: [{ message: { content: 'recovered' } }] });
+          },
+        };
+      },
+    });
+    expect(await transient.complete([])).toBe('recovered');
+    expect(attempts).toBe(3);
+
+    let unauthorizedAttempts = 0;
+    const unauthorized = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 2,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        unauthorizedAttempts += 1;
+        return {
+          ok: false,
+          status: 401,
+          async text() {
+            return 'bad key';
+          },
+        };
+      },
+    });
+    await expect(unauthorized.complete([])).rejects.toThrow(/HTTP 401: bad key/);
+    expect(unauthorizedAttempts).toBe(1);
+
+    let networkAttempts = 0;
+    const network = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 1,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        networkAttempts += 1;
+        if (networkAttempts === 1) throw new Error('socket hang up');
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ choices: [{ message: { content: 'ok' } }] });
+          },
+        };
+      },
+    });
+    expect(await network.complete([])).toBe('ok');
+    expect(networkAttempts).toBe(2);
+
+    let exhaustedAttempts = 0;
+    const exhausted = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 1,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        exhaustedAttempts += 1;
+        throw new Error('down');
+      },
+    });
+    await expect(exhausted.complete([])).rejects.toThrow(/LLM request failed: down/);
+    expect(exhaustedAttempts).toBe(2);
+
+    let timeoutStatusAttempts = 0;
+    const timeoutStatus = createOpenAiCompatibleAdvisorClient({
+      baseUrl: 'https://x.example/v1',
+      model: 'm',
+      retries: 1,
+      retryDelayMs: 0,
+      fetchFn: async () => {
+        timeoutStatusAttempts += 1;
+        if (timeoutStatusAttempts === 1) {
+          return {
+            ok: false,
+            status: 408,
+            async text() {
+              return 'request timeout';
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ choices: [{ message: { content: 'after-408' } }] });
+          },
+        };
+      },
+    });
+    expect(await timeoutStatus.complete([])).toBe('after-408');
+    expect(timeoutStatusAttempts).toBe(2);
+  });
+
+  it('validates retry options', () => {
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'https://x.example/v1',
+        model: 'm',
+        retries: -1,
+      }),
+    ).toThrow(/retries must be a non-negative integer/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'https://x.example/v1',
+        model: 'm',
+        retries: 1.5,
+      }),
+    ).toThrow(/retries must be a non-negative integer/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'https://x.example/v1',
+        model: 'm',
+        retryDelayMs: -5,
+      }),
+    ).toThrow(/retryDelayMs must be a non-negative number/);
+    expect(() =>
+      createOpenAiCompatibleAdvisorClient({
+        baseUrl: 'https://x.example/v1',
+        model: 'm',
+        retryDelayMs: Number.NaN,
+      }),
+    ).toThrow(/retryDelayMs must be a non-negative number/);
   });
 
   it('rejects invalid JSON responses and missing content', async () => {

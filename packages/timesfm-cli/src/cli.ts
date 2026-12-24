@@ -445,6 +445,10 @@ program
   .option('--llm-max-tokens <n>', 'Optional LLM completion token cap', (v: string) =>
     parseInt(v, 10),
   )
+  .option('--llm-retries <n>', 'Retries for transient LLM failures', (v: string) => parseInt(v, 10))
+  .option('--llm-retry-delay-ms <n>', 'Delay between LLM retries in ms', (v: string) =>
+    parseInt(v, 10),
+  )
   .option('--context <number>', 'Shared context cap in steps', (v: string) => parseInt(v, 10))
   .option('--concurrency <number>', 'Concurrent forecast jobs', (v: string) => parseInt(v, 10))
   .option('--backtest-folds <number>', 'Rolling-origin backtest folds', (v: string) =>
@@ -500,6 +504,10 @@ program
           : {}),
         ...(options.llmMaxTokens !== undefined
           ? { llmMaxTokens: options.llmMaxTokens as number }
+          : {}),
+        ...(options.llmRetries !== undefined ? { llmRetries: options.llmRetries as number } : {}),
+        ...(options.llmRetryDelayMs !== undefined
+          ? { llmRetryDelayMs: options.llmRetryDelayMs as number }
           : {}),
         ...(options.backtest === false
           ? { backtest: null }

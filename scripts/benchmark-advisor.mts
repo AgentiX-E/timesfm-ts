@@ -67,6 +67,8 @@ const { values } = parseArgs({
     'llm-model': { type: 'string' },
     'llm-timeout-ms': { type: 'string', default: '60000' },
     'llm-max-tokens': { type: 'string' },
+    'llm-retries': { type: 'string', default: '0' },
+    'llm-retry-delay-ms': { type: 'string', default: '1000' },
     'blend-temperature': { type: 'string', default: '0.2' },
     'blend-top-k': { type: 'string', default: '3' },
     'learned-router': { type: 'boolean', default: false },
@@ -94,6 +96,8 @@ if (values.help) {
       --llm-model <model>    Model identifier
       --llm-timeout-ms <n>   Per-request timeout in ms (default 60000)
       --llm-max-tokens <n>   Optional completion token cap for the LLM request
+      --llm-retries <n>      Retries for transient LLM failures (default 0)
+      --llm-retry-delay-ms <n> Delay between retries in ms (default 1000)
       --blend-temperature <n> Softmax temperature for the heuristic blend (default: 0.2)
       --blend-top-k <n>      Models mixed by the heuristic blend (default: 3)
       --learned-router       Evaluate a ridge-regression learned router trained on validation windows
@@ -464,11 +468,23 @@ async function main(): Promise<void> {
       }
       maxTokens = parsed;
     }
+    const retries = Number(values['llm-retries']);
+    if (!Number.isInteger(retries) || retries < 0) {
+      throw new Error(`--llm-retries must be a non-negative integer, got ${values['llm-retries']}`);
+    }
+    const retryDelayMs = Number(values['llm-retry-delay-ms']);
+    if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0) {
+      throw new Error(
+        `--llm-retry-delay-ms must be a non-negative number, got ${values['llm-retry-delay-ms']}`,
+      );
+    }
     const client = createOpenAiCompatibleAdvisorClient({
       baseUrl,
       model,
       apiKey,
       timeoutMs,
+      retries,
+      retryDelayMs,
       ...(maxTokens !== undefined ? { maxTokens } : {}),
     });
     const advisor = new LlmForecastAdvisor(client, { metric, timeoutMs, allowFallback: true });

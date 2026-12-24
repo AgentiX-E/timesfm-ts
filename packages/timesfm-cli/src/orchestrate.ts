@@ -124,6 +124,8 @@ export interface OrchestrateCSVOptions {
   readonly llmApiKey?: string;
   readonly llmTimeoutMs?: number;
   readonly llmMaxTokens?: number;
+  readonly llmRetries?: number;
+  readonly llmRetryDelayMs?: number;
   /** Rolling-origin backtest options; `null` disables backtesting. */
   readonly backtest?: OrchestrateBacktestOptions | null;
   readonly concurrency?: number;
@@ -360,6 +362,8 @@ function resolveAdvisor(
       ...(options.llmApiKey !== undefined ? { apiKey: options.llmApiKey } : {}),
       ...(options.llmTimeoutMs !== undefined ? { timeoutMs: options.llmTimeoutMs } : {}),
       ...(options.llmMaxTokens !== undefined ? { maxTokens: options.llmMaxTokens } : {}),
+      ...(options.llmRetries !== undefined ? { retries: options.llmRetries } : {}),
+      ...(options.llmRetryDelayMs !== undefined ? { retryDelayMs: options.llmRetryDelayMs } : {}),
       ...(options.llmFetchFn !== undefined ? { fetchFn: options.llmFetchFn } : {}),
     });
   return new LlmForecastAdvisor(client, {

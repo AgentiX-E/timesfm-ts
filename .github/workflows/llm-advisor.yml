@@ -29,6 +29,10 @@ on:
         description: 'Per-request LLM timeout in ms'
         required: true
         default: '120000'
+      retries:
+        description: 'Retries for transient LLM failures'
+        required: true
+        default: '1'
       max_tokens:
         description: 'Optional LLM completion token cap'
         required: false
@@ -110,6 +114,7 @@ jobs:
           LLM_MODEL: ${{ inputs.model }}
           LLM_TIMEOUT_MS: ${{ inputs.timeout_ms }}
           LLM_MAX_TOKENS: ${{ inputs.max_tokens }}
+          LLM_RETRIES: ${{ inputs.retries }}
           TIMESFM_LLM_BASE_URL: ${{ inputs.provider == 'zhipu' && 'https://open.bigmodel.cn/api/paas/v4' || 'https://api.deepseek.com/v1' }}
           TIMESFM_LLM_MODEL: ${{ inputs.model }}
           TIMESFM_LLM_API_KEY: ${{ inputs.provider == 'zhipu' && secrets.ZHIPU_API_KEY || secrets.DEEPSEEK_API_KEY }}
@@ -122,6 +127,7 @@ jobs:
             --llm
             --llm-model "$LLM_MODEL"
             --llm-timeout-ms "$LLM_TIMEOUT_MS"
+            --llm-retries "$LLM_RETRIES"
             --json advisor-report.json
             --md advisor-report.md
           )

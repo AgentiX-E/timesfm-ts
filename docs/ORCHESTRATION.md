@@ -301,7 +301,10 @@ interface AdvisorLlmClient {
 ```
 
 The built-in OpenAI-compatible client also accepts a `fetchFn` override, so
-tests and hosts can inject any fetch-compatible HTTP stack.
+tests and hosts can inject any fetch-compatible HTTP stack. It supports
+`retries` / `retryDelayMs` for transient failures (network errors, timeouts,
+HTTP 408/429/5xx; non-retryable 4xx fail fast) and includes a bounded,
+key-redacted HTTP error body snippet in failure messages.
 
 ### OpenAI-compatible client
 

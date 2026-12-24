@@ -1238,6 +1238,13 @@ export interface OpenAiCompatibleClientOptions {
   readonly temperature?: number;
   /** Optional max completion tokens forwarded to the provider. */
   readonly maxTokens?: number;
+  /**
+   * Number of retries for transient failures (network errors, timeouts,
+   * HTTP 408/429/5xx); default 0.  Non-retryable 4xx responses fail fast.
+   */
+  readonly retries?: number;
+  /** Delay between retries in milliseconds (default 1000). */
+  readonly retryDelayMs?: number;
   /** Extra HTTP headers merged into the request. */
   readonly headers?: Readonly<Record<string, string>>;
   /** Fetch implementation (default `globalThis.fetch`). */
@@ -1288,6 +1295,18 @@ export function createOpenAiCompatibleAdvisorClient(
   if (!Number.isFinite(temperature)) {
     throw new LlmAdvisorError(`temperature must be finite, got ${String(temperature)}.`);
   }
+  const retries = options.retries ?? 0;
+  if (!Number.isInteger(retries) || retries < 0) {
+    throw new LlmAdvisorError(
+      `LLM advisor retries must be a non-negative integer, got ${String(options.retries)}.`,
+    );
+  }
+  const retryDelayMs = options.retryDelayMs ?? 1000;
+  if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0) {
+    throw new LlmAdvisorError(
+      `LLM advisor retryDelayMs must be a non-negative number, got ${String(options.retryDelayMs)}.`,
+    );
+  }
   const endpoint = `${stripTrailingSlashes(baseUrl)}/chat/completions`;
   const extraHeaders: Record<string, string> = { ...(options.headers ?? {}) };
 
@@ -1295,8 +1314,6 @@ export function createOpenAiCompatibleAdvisorClient(
     model,
     async complete(messages, callOptions) {
       const effectiveTimeout = callOptions?.timeoutMs ?? timeoutMs;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), effectiveTimeout);
       const headers: Record<string, string> = {
         'content-type': 'application/json',
         ...extraHeaders,
@@ -1310,42 +1327,68 @@ export function createOpenAiCompatibleAdvisorClient(
         response_format: { type: 'json_object' },
       };
       if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
-      try {
-        const response = await fetchFn(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-        const text = await response.text();
-        if (!response.ok) {
-          throw new LlmAdvisorError(
-            `LLM request failed with HTTP ${response.status}.`,
-            response.status,
-          );
-        }
-        let payload: unknown;
+      for (let attempt = 0; ; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), effectiveTimeout);
         try {
-          payload = JSON.parse(text);
-        } catch {
-          throw new LlmAdvisorError('LLM response body is not valid JSON.');
+          const response = await fetchFn(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+          const text = await response.text();
+          if (!response.ok) {
+            const snippet = sanitizeErrorBody(text, apiKey);
+            throw new LlmAdvisorError(
+              `LLM request failed with HTTP ${response.status}${snippet.length > 0 ? `: ${snippet}` : '.'}`,
+              response.status,
+            );
+          }
+          let payload: unknown;
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            throw new LlmAdvisorError('LLM response body is not valid JSON.');
+          }
+          const content = extractChatContent(payload);
+          if (content === null) {
+            throw new LlmAdvisorError('LLM response did not contain choices[0].message.content.');
+          }
+          return content;
+        } catch (error) {
+          let wrapped: LlmAdvisorError;
+          if (error instanceof LlmAdvisorError) {
+            wrapped = error;
+          } else if (error instanceof Error && error.name === 'AbortError') {
+            wrapped = new LlmAdvisorError(`LLM request timed out after ${effectiveTimeout} ms.`);
+          } else {
+            wrapped = new LlmAdvisorError(`LLM request failed: ${errorMessage(error)}`);
+          }
+          if (attempt >= retries || !isRetryableLlmError(wrapped)) throw wrapped;
+          if (retryDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          }
+        } finally {
+          clearTimeout(timer);
         }
-        const content = extractChatContent(payload);
-        if (content === null) {
-          throw new LlmAdvisorError('LLM response did not contain choices[0].message.content.');
-        }
-        return content;
-      } catch (error) {
-        if (error instanceof LlmAdvisorError) throw error;
-        if (error instanceof Error && error.name === 'AbortError') {
-          throw new LlmAdvisorError(`LLM request timed out after ${effectiveTimeout} ms.`);
-        }
-        throw new LlmAdvisorError(`LLM request failed: ${errorMessage(error)}`);
-      } finally {
-        clearTimeout(timer);
       }
     },
   };
+}
+
+/** Strip whitespace and API keys from an HTTP error body and bound its length. */
+function sanitizeErrorBody(text: string, apiKey?: string): string {
+  let snippet = text.replace(/\s+/g, ' ').trim();
+  if (apiKey && apiKey.length > 0) snippet = snippet.split(apiKey).join('***');
+  return snippet.length > 200 ? `${snippet.slice(0, 200)}…` : snippet;
+}
+
+/** Transient network/timeout failures and HTTP 408/429/5xx are retryable. */
+function isRetryableLlmError(error: LlmAdvisorError): boolean {
+  const status = error.status;
+  if (status === undefined) return true;
+  return status === 408 || status === 429 || status >= 500;
 }
 
 function extractChatContent(payload: unknown): string | null {

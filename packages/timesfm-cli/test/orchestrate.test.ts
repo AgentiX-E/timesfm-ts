@@ -908,6 +908,59 @@ describe('orchestrateCSV option branches', () => {
     expect(csv).toContain('"model-a"');
   });
 
+  it('forwards LLM retry options and recovers from a transient failure', async () => {
+    const input = linearCsv();
+    const good = createFakeModel('model-a', (history, horizon) =>
+      flatForecast(horizon, history[history.length - 1]! + 1),
+    );
+    let calls = 0;
+    const fetchFn = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, status: 503, text: async () => 'busy' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    source: 'llm',
+                    metric: 'wql',
+                    model: 'retry-llm',
+                    defaultModel: 'model-a',
+                    decisions: [],
+                    rationale: 'recovered',
+                  }),
+                },
+              },
+            ],
+          }),
+      };
+    });
+    const result = await orchestrateCSV({
+      inputPath: input,
+      horizon: 2,
+      dateCol: 'date',
+      models: [makeSpec('timesfm', 'model-a')],
+      modelFactories: { timesfm: async () => good },
+      advisor: 'llm',
+      llmBaseUrl: 'http://localhost:1234/v1',
+      llmModel: 'retry-llm',
+      llmRetries: 1,
+      llmRetryDelayMs: 1,
+      llmFetchFn: fetchFn as never,
+      outputPath: path.join(tmpDir, 'llm-retry.json'),
+      logger: collectorLogger(),
+    });
+    expect(calls).toBe(2);
+    expect(result.outcome.plan.source).toBe('llm');
+    expect(result.outcome.plan.model).toBe('retry-llm');
+  });
+
   it('builds an LLM client with only base URL, model and fetch override', async () => {
     const input = linearCsv();
     const good = createFakeModel('model-a', (history, horizon) =>
