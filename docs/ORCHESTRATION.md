@@ -181,7 +181,11 @@ deterministic regardless of completion order.
 - **Ensembles** — `mode: 'ensemble'` with `weights` over model names; weights
   must be finite and non-negative, are normalized to sum to 1, and the blended
   forecast is produced by `combineQuantileForecasts`. A single positive weight
-  returns that member's forecast unchanged.
+  returns that member's forecast unchanged. When a known member's forecast is
+  missing for one series (a failed isolated job), that member is skipped, the
+  remaining weights are renormalized and the choice records the applied
+  weights; a reference to an unknown model or a series with no available
+  member is recorded in `errors`.
 
 ## LLM advisor
 

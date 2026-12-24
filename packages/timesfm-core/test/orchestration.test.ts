@@ -897,6 +897,42 @@ describe('applyAdvisorPlan', () => {
     expect(app.choices[0]!.weights).toEqual({ m2: 1 });
   });
 
+  it('skips failed ensemble members and renormalizes the remaining weights', () => {
+    const partialForecasts = {
+      m1: [forecastOf(4, 1), forecastOf(4, 2), forecastOf(4, 3)],
+      m2: [forecastOf(4, 10), undefined, forecastOf(4, 30)],
+    };
+    const plan: AdvisorPlan = {
+      ...basePlan,
+      decisions: [
+        {
+          groupId: null,
+          mode: 'ensemble',
+          weights: { m1: 1, m2: 1 },
+          confidence: 0.5,
+          rationale: 'blend',
+        },
+      ],
+    };
+    const app = applyAdvisorPlan({ plan, forecastsByModel: partialForecasts, series });
+    expect(app.errors).toEqual([]);
+    expect(app.choices[0]!.weights).toEqual({ m1: 0.5, m2: 0.5 });
+    expect(app.choices[1]!.weights).toEqual({ m1: 1 });
+    expect(app.forecasts[1]).toBe(partialForecasts.m1[1]);
+    expect(app.choices[2]!.weights).toEqual({ m1: 0.5, m2: 0.5 });
+    // When every member failed on a series the error names the first one.
+    const allFailed = applyAdvisorPlan({
+      plan,
+      forecastsByModel: {
+        m1: [undefined, undefined, undefined],
+        m2: [undefined, undefined, undefined],
+      },
+      series,
+    });
+    expect(allFailed.errors).toHaveLength(3);
+    expect(allFailed.errors[0]!.message).toMatch(/Missing forecast for ensemble member "m1"/);
+  });
+
   it('records errors for invalid weights, missing weights and missing member forecasts', () => {
     const make = (weights?: Record<string, number>) => {
       const app = applyAdvisorPlan({

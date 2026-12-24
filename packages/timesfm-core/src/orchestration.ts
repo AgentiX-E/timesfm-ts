@@ -821,8 +821,10 @@ function normalizeWeightsForApply(
 
 /**
  * Apply an advisor plan to per-model forecasts, producing one recommended
- * forecast per series.  Missing member forecasts or malformed weights are
- * recorded in `errors` and the affected series stays `undefined`.
+ * forecast per series.  Malformed weights or a reference to an unknown model
+ * are recorded in `errors` and the affected series stays `undefined`; a
+ * known member whose forecast failed for one series is skipped and the
+ * remaining ensemble weights are renormalized (job isolation).
  */
 export function applyAdvisorPlan(options: ApplyAdvisorOptions): AdvisorApplication {
   const { plan, forecastsByModel, series } = options;
@@ -846,19 +848,38 @@ export function applyAdvisorPlan(options: ApplyAdvisorOptions): AdvisorApplicati
           throw new ConfigValidationError('Ensemble decision must include weights.');
         }
         const entries = normalizeWeightsForApply(decision.weights);
-        chosenWeights = Object.fromEntries(entries);
         const components: GiftEvalForecast[] = [];
         const weights: number[] = [];
+        const names: string[] = [];
+        let firstMissing: string | null = null;
         for (const [name, weight] of entries) {
-          const memberForecast = forecastsByModel[name]?.[index];
-          if (!memberForecast) {
+          const modelForecasts = forecastsByModel[name];
+          if (!modelForecasts) {
             throw new ConfigValidationError(
               `Missing forecast for ensemble member "${name}" on series "${item.id}".`,
             );
           }
+          const memberForecast = modelForecasts[index];
+          if (!memberForecast) {
+            // Job isolation: a member that failed on this series is skipped and
+            // the remaining weights are renormalized instead of failing the
+            // whole series.
+            if (firstMissing === null) firstMissing = name;
+            continue;
+          }
           components.push(memberForecast);
           weights.push(weight);
+          names.push(name);
         }
+        if (components.length === 0) {
+          throw new ConfigValidationError(
+            `Missing forecast for ensemble member "${firstMissing!}" on series "${item.id}".`,
+          );
+        }
+        const availableWeight = weights.reduce((sum, weight) => sum + weight, 0);
+        chosenWeights = Object.fromEntries(
+          names.map((name, position) => [name, weights[position]! / availableWeight]),
+        );
         forecast =
           components.length === 1
             ? components[0]!

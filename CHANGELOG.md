@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Resilient ensemble application** (`applyAdvisorPlan`): a known ensemble
+  member whose forecast is missing on a series is now skipped and the
+  remaining weights are renormalized, preserving per-job error isolation
+  instead of failing the whole series; references to unknown models and series
+  with no available member still land in `errors`, and `choices` records the
+  weights actually applied.
 - **Softmax blend policy for the deterministic advisor**
   (`packages/timesfm-core/src/orchestration.ts`): `heuristicAdvisorPlan(input,
 metric, options)` accepts `HeuristicAdvisorOptions` (`policy: 'select' |
