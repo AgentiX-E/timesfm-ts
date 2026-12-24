@@ -1,6 +1,6 @@
 # @agentix-e/timesfm-cli
 
-> Command-line interface for TimesFM and Chronos-3 — download models and forecast time series from CSV files.
+> Command-line interface for TimesFM, Chronos-2 and Chronos-3 — download models, forecast time series and run multi-model orchestration from CSV files.
 
 [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)
 [![API Docs](https://img.shields.io/badge/docs-TypeDoc-blue)](https://agentix-e.github.io/timesfm-ts/api/modules/timesfm-cli.html)
@@ -50,7 +50,73 @@ timesfm forecast --backend chronos3 --model ./models/chronos-3-tiny.onnx \
 
 # Show model info
 timesfm info --model ./models/timesfm-2.5.onnx
+
+# Multi-model orchestration with offline routing (heuristic by default)
+timesfm orchestrate --horizon 24 \
+  --models timesfm,chronos2,chronos3 \
+  --timesfm-model ./models/timesfm-2.5.onnx \
+  --chronos2-model ./models/chronos-2.onnx \
+  --chronos3-model ./models/chronos-3-small.onnx \
+  --metric wql --output forecasts.json data.csv
+
+# Learned router (serialized LearnedRouterModel JSON)
+timesfm orchestrate --horizon 24 --models timesfm,chronos2 \
+  --advisor learned --router-model router.json --learned-mode blend data.csv
+
+# LLM advisor (OpenAI-compatible endpoint; credentials only from the environment)
+TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
+TIMESFM_LLM_MODEL=deepseek-chat \
+TIMESFM_LLM_API_KEY=... \
+timesfm orchestrate --horizon 24 --models timesfm,chronos2 --advisor llm data.csv
 ```
+
+## Multi-Model Orchestration
+
+`timesfm orchestrate <input.csv>` runs every selected backend over the same
+series, cuts a causal rolling-origin backtest from each history to score the
+candidates without future labels, derives a routing plan and writes the
+recommended forecasts.
+
+| Option                                | Description                                                       |
+| ------------------------------------- | ----------------------------------------------------------------- |
+| `-H, --horizon <n>`                   | Forecast horizon (required)                                       |
+| `--models <list>`                     | Comma-separated backends: `timesfm,chronos2,chronos3` (default)   |
+| `--timesfm-model <path>`              | TimesFM ONNX path (default: cached model)                         |
+| `--chronos2-model <path>`             | Chronos-2 ONNX path (default: cached model)                       |
+| `--chronos3-model <path>`             | Chronos-3 ONNX path (default: cached small model)                 |
+| `--metric <wql\|mase\|mae>`           | Advisor metric (default `wql`)                                    |
+| `--advisor <heuristic\|learned\|llm>` | Routing strategy (default `heuristic`)                            |
+| `--router-model <path>`               | Serialized `LearnedRouterModel` JSON (required for `learned`)     |
+| `--learned-mode <select\|blend>`      | Per-series selection or top-K softmax blend (default `select`)    |
+| `--learned-temperature <n>`           | Softmax temperature for learned blends                            |
+| `--learned-top-k <n>`                 | Models mixed by learned blends                                    |
+| `--llm-base-url <url>`                | OpenAI-compatible base URL (default `TIMESFM_LLM_BASE_URL`)       |
+| `--llm-model <model>`                 | LLM model id (default `TIMESFM_LLM_MODEL`)                        |
+| `--llm-timeout-ms <n>`                | Per-request timeout (default 30000)                               |
+| `--llm-max-tokens <n>`                | Optional completion token cap                                     |
+| `-d, --date-col <name>`               | Date column (default `date`)                                      |
+| `-v, --value-cols <names>`            | Comma-separated value columns (default: all numeric)              |
+| `--frequency <freq>`                  | Sampling frequency for MASE scaling (default `D`)                 |
+| `--group <id>`                        | Group id shared by the series (default `csv`)                     |
+| `--context <n>`                       | Shared context cap in steps (default 2048)                        |
+| `--concurrency <n>`                   | Concurrent forecast jobs (default 1)                              |
+| `--backtest-folds <n>`                | Rolling-origin backtest folds (default 1)                         |
+| `--no-backtest`                       | Disable backtesting (only useful with pre-labelled future values) |
+| `--trend-differencing`                | Enable Chronos-3 trend differencing                               |
+| `-o, --output <path>`                 | Output file (default stdout)                                      |
+| `--output-format <json\|csv>`         | Output format (default `json`)                                    |
+
+JSON output contains the `plan` (source, metric, decisions, rationale), per
+series `model`/`weights`/`confidence`/`rationale`, `point_forecast` and the
+nine quantiles (`q10`..`q90`), plus `models_summary`, `errors` and the
+`backtest` summary (including per-model backtest metrics in `backtest.models_summary`). CSV output emits `series_id, horizon_step, model,
+point_forecast, q10, q50, q90`.
+
+The LLM advisor reads credentials only from `TIMESFM_LLM_API_KEY` (never from
+flags or files), sends only aggregate validation metrics and label-free series
+profiles, validates the JSON plan strictly and falls back to the deterministic
+heuristic on transport or parsing failures. Any host can bypass the CLI
+plumbing and inject its own `ForecastAdvisor` through the programmatic API.
 
 ## Backends
 
@@ -76,9 +142,11 @@ The `forecast` command resolves the model in this order:
 
 Key exports:
 
-- CLI entry point (Commander-based) — `timesfm setup`, `timesfm forecast`, `timesfm info`
+- CLI entry point (Commander-based) — `timesfm setup`, `timesfm forecast`, `timesfm orchestrate`, `timesfm info`
 - `csvForecast` — Programmatic CSV forecasting with full config control
+- `orchestrateCSV` — Programmatic multi-model orchestration over a CSV (heuristic, learned or LLM advisor)
 - `CSVForecastOptions` / `CSVForecastLogger` — TypeScript types for programmatic CSV forecasting
+- `OrchestrateCSVOptions` / `OrchestrateCSVResult` / `OrchestrateModelSpec` — Orchestration types
 
 ## License
 

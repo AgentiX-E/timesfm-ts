@@ -36,6 +36,7 @@ import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { csvForecast, type CSVForecastOptions } from './csv-forecast.js';
+import { orchestrateCSV } from './orchestrate.js';
 import type { ProxyConfig, DownloadOptions, TimesFMDownloadSource } from '@agentix-e/timesfm-core';
 import type {
   Chronos2DownloadSource,
@@ -346,7 +347,7 @@ program
     parseInt(v, 10),
   )
   .option('-m, --model <path>', 'Path to TimesFM ONNX model (auto-download if omitted)')
-  .option('-d, --date-col <name>', 'Date column name (default: "date")', 'date')
+  .option('-d, --date-col <name>', 'Date column name', 'date')
   .option('-v, --value-cols <names>', 'Comma-separated value column names (default: all numeric)')
   .option('-o, --output <path>', 'Output file path (default: stdout)')
   .option('--output-format <format>', 'Output format: csv or json', 'csv')
@@ -400,6 +401,120 @@ program
       };
 
       await csvForecast(forecastOptions);
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+// ─── orchestrate — multi-model forecasting with offline routing ────────────
+
+program
+  .command('orchestrate')
+  .description('Forecast a CSV with multiple models in parallel and route per group/series')
+  .argument('<input>', 'Path to input CSV file')
+  .requiredOption('-H, --horizon <number>', 'Forecast horizon (number of steps)', (v: string) =>
+    parseInt(v, 10),
+  )
+  .option(
+    '--models <list>',
+    'Comma-separated backends: timesfm, chronos2, chronos3',
+    'timesfm,chronos2',
+  )
+  .option('--timesfm-model <path>', 'Path to TimesFM ONNX model (default: cached model)')
+  .option('--chronos2-model <path>', 'Path to Chronos-2 ONNX model (default: cached model)')
+  .option('--chronos3-model <path>', 'Path to Chronos-3 ONNX model (default: cached model)')
+  .option('-d, --date-col <name>', 'Date column name', 'date')
+  .option('-v, --value-cols <names>', 'Comma-separated value column names (default: all numeric)')
+  .option('--frequency <freq>', 'Sampling frequency for MASE scaling', 'D')
+  .option('--group <id>', 'Group id shared by all series', 'csv')
+  .option('--metric <name>', 'Advisor metric: wql, mase or mae', 'wql')
+  .option('--advisor <kind>', 'Advisor: heuristic, learned or llm', 'heuristic')
+  .option(
+    '--router-model <path>',
+    'Serialized learned router JSON (required for --advisor learned)',
+  )
+  .option('--learned-mode <mode>', 'Learned router mode: select or blend', 'select')
+  .option('--learned-temperature <n>', 'Learned router softmax temperature', (v: string) =>
+    parseFloat(v),
+  )
+  .option('--learned-top-k <n>', 'Learned router blend top-K', (v: string) => parseInt(v, 10))
+  .option('--llm-base-url <url>', 'OpenAI-compatible LLM base URL (default: TIMESFM_LLM_BASE_URL)')
+  .option('--llm-model <model>', 'LLM model identifier (default: TIMESFM_LLM_MODEL)')
+  .option('--llm-timeout-ms <n>', 'Per-request LLM timeout in ms', (v: string) => parseInt(v, 10))
+  .option('--llm-max-tokens <n>', 'Optional LLM completion token cap', (v: string) =>
+    parseInt(v, 10),
+  )
+  .option('--context <number>', 'Shared context cap in steps', (v: string) => parseInt(v, 10))
+  .option('--concurrency <number>', 'Concurrent forecast jobs', (v: string) => parseInt(v, 10))
+  .option('--backtest-folds <number>', 'Rolling-origin backtest folds', (v: string) =>
+    parseInt(v, 10),
+  )
+  .option('--no-backtest', 'Disable rolling-origin backtesting (requires labeled future data)')
+  .option('--trend-differencing', 'Enable Chronos-3 trend differencing', false)
+  .option('-o, --output <path>', 'Output file path (default: stdout)')
+  .option('--output-format <format>', 'Output format: json or csv', 'json')
+  .action(async (input: string, options: Record<string, unknown>) => {
+    try {
+      const kinds = ((options.models as string) || '')
+        .split(',')
+        .map((entry: string) => entry.trim())
+        .filter((entry: string) => entry.length > 0);
+      if (kinds.length === 0) {
+        throw new Error('--models must list at least one backend.');
+      }
+      const paths: Record<string, string | undefined> = {
+        timesfm: options.timesfmModel as string | undefined,
+        chronos2: options.chronos2Model as string | undefined,
+        chronos3: options.chronos3Model as string | undefined,
+      };
+      const models = kinds.map((kind: string) => ({
+        kind: kind as 'timesfm' | 'chronos2' | 'chronos3',
+        ...(paths[kind] !== undefined ? { modelPath: paths[kind] } : {}),
+      }));
+      await orchestrateCSV({
+        inputPath: input,
+        horizon: options.horizon as number,
+        dateCol: options.dateCol as string,
+        valueCols: options.valueCols
+          ? (options.valueCols as string).split(',').map((s: string) => s.trim())
+          : undefined,
+        frequency: options.frequency as string,
+        group: options.group as string,
+        maxContext: (options.context as number) ?? 2048,
+        models,
+        metric: options.metric as 'wql' | 'mase' | 'mae',
+        advisor: options.advisor as 'heuristic' | 'learned' | 'llm',
+        routerModelPath: options.routerModel as string | undefined,
+        learnedMode: options.learnedMode as 'select' | 'blend',
+        ...(options.learnedTemperature !== undefined
+          ? { learnedTemperature: options.learnedTemperature as number }
+          : {}),
+        ...(options.learnedTopK !== undefined
+          ? { learnedTopK: options.learnedTopK as number }
+          : {}),
+        ...(options.llmBaseUrl !== undefined ? { llmBaseUrl: options.llmBaseUrl as string } : {}),
+        ...(options.llmModel !== undefined ? { llmModel: options.llmModel as string } : {}),
+        ...(options.llmTimeoutMs !== undefined
+          ? { llmTimeoutMs: options.llmTimeoutMs as number }
+          : {}),
+        ...(options.llmMaxTokens !== undefined
+          ? { llmMaxTokens: options.llmMaxTokens as number }
+          : {}),
+        ...(options.backtest === false
+          ? { backtest: null }
+          : {
+              backtest: {
+                folds: (options.backtestFolds as number) ?? 1,
+              },
+            }),
+        ...(options.concurrency !== undefined
+          ? { concurrency: options.concurrency as number }
+          : {}),
+        trendDifferencing: options.trendDifferencing === true,
+        outputPath: options.output as string | undefined,
+        outputFormat: options.outputFormat as 'json' | 'csv',
+      });
     } catch (err) {
       console.error('Error:', err instanceof Error ? err.message : String(err));
       process.exit(1);

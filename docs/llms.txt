@@ -32,7 +32,7 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - `@agentix-e/timesfm-core` — pure TypeScript core: model, IInferenceEngine abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark protocol adapters. Subpaths: `./browser` (browser-safe entry without Node built-ins), `./xreg`, `./hierarchical`, `./multivariate`, `./benchmarks`; all also re-exported from the root entry.
 - `@agentix-e/timesfm-node` — Node.js ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader (`downloadChronos2Model`, `defaultChronos2ModelPath`, `CHRONOS2_GITHUB_RELEASE_URL`/`CHRONOS2_HUGGINGFACE_URL`, source selection); re-exports all core APIs; `./benchmarks` subpath.
 - `@agentix-e/timesfm-web` — Browser engine (`onnxruntime-web`: WASM/WebGPU/WebGL), re-exporting the browser-safe core entry; serializes `session.run()` for Web WASM; Chronos-2/Chronos-3 browser forecasters (`createChronos2Forecaster`, `createChronos3Forecaster`, `loadWebOnnxSession`, `configureOrtWebWasm`); `./benchmarks` subpath; Playwright/Chromium E2E suite (`pnpm test:e2e`).
-- `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`chronos2 setup`/`forecast`/`info`, CSV I/O).
+- `@agentix-e/timesfm-cli` — CLI tool (`timesfm setup`/`chronos2 setup`/`forecast`/`orchestrate`/`info`, CSV I/O, multi-model routing).
 
 ## Key Features
 - Zero-shot forecasting — no training required
@@ -54,7 +54,7 @@ const { pointForecast, quantileForecast } = await model.forecast(24, [new Float3
 - Production-grade — native C++ ONNX backend (CPU, CUDA, DirectML)
 - Browser inference — WASM, WebGPU, WebGL backends; browser-safe `@agentix-e/timesfm-core/browser` entry; Chronos-2/Chronos-3 forecasters in the browser with serialized onnxruntime-web sessions; real Chromium E2E via `pnpm test:e2e`
 - Proxy support — 3-tier cascade (options → TIMESFM_PROXY_* → HTTPS_PROXY with NO_PROXY) shared by both model downloaders, with password file
-- CLI tool — timesfm setup/chronos2 setup/forecast/info with CSV I/O
+- CLI tool — timesfm setup/chronos2 setup/forecast/orchestrate/info with CSV I/O; `orchestrate` runs TimesFM, Chronos-2 and Chronos-3 over one CSV with causal rolling-origin backtesting and heuristic, learned-router or LLM routing (JSON/CSV output)
 - OIDC npm provenance — verifiable build attestations
 
 ## Documentation

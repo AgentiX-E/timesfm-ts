@@ -50,7 +50,7 @@ Raw Time Series → [Preprocessor] → [ONNX Runtime] → [Postprocessor] → Fo
 | `@agentix-e/timesfm-core` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-core?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-core) | Pure TypeScript core: model, `IInferenceEngine` abstraction, decode loop, pre/post-processing, XReg covariates, hierarchical reconciliation, multivariate dependence layer, benchmark adapters & protocols |
 | `@agentix-e/timesfm-node` | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-node?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-node) | **Node.js** ONNX Runtime engine (`onnxruntime-node`) + Chronos-2 ONNX backend & verified model downloader; re-exports the full core API                                                                    |
 | `@agentix-e/timesfm-web`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-web?color=orange)](https://www.npmjs.com/package/@agentix-e/timesfm-web) | **Browser** engine (`onnxruntime-web`: WASM / WebGPU / WebGL) + Chronos-2/Chronos-3 browser forecasters; re-exports the full core API                                                                      |
-| `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `forecast` / `info`, CSV I/O)                                                                                                                                                  |
+| `@agentix-e/timesfm-cli`  | [![npm](https://img.shields.io/npm/v/@agentix-e/timesfm-cli?color=blue)](https://www.npmjs.com/package/@agentix-e/timesfm-cli)   | CLI tool (`timesfm setup` / `forecast` / `orchestrate` / `info`, CSV I/O, multi-model routing)                                                                                                             |
 
 Core capabilities are also exposed as subpath exports: `@agentix-e/timesfm-core/browser` (browser-safe entry without Node built-ins), `/xreg`, `/hierarchical`, `/multivariate` and `/benchmarks` (Node.js and Web packages expose `/benchmarks` as well).
 
@@ -840,6 +840,12 @@ TIMESFM_PROXY_URL=http://proxy:8080 TIMESFM_PROXY_USERNAME=user TIMESFM_PROXY_PA
 timesfm forecast --horizon 24 data.csv                     # Auto: cache → download
 timesfm forecast -m ./custom.onnx --horizon 24 data.csv    # Explicit path
 TIMESFM_MODEL_PATH=./prod.onnx timesfm forecast --horizon 24 data.csv  # Environment variable
+
+# Multi-model orchestration with offline routing
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --metric wql --output forecasts.json data.csv
+timesfm orchestrate --horizon 24 --models timesfm,chronos2 \
+  --advisor learned --router-model router.json --learned-mode blend data.csv
 
 # Model path resolution priority: ① --model ② $TIMESFM_MODEL_PATH ③ default cache ④ auto download
 ```

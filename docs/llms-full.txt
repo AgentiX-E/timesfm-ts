@@ -97,7 +97,7 @@ The project follows a strict layered architecture with dependency injection:
 `@agentix-e/timesfm-web` supports WebGPU (Chrome 113+, Edge 113+), WASM (all modern browsers) and WebGL (fallback) with automatic provider fallback. Accepts a model as URL string or pre-loaded ArrayBuffer, auto-detects the WASM binary path (Node require.resolve → jsdelivr CDN fallback derived from `ort.env.version`), serializes `session.run()` calls, re-exports the browser-safe core entry (`@agentix-e/timesfm-core/browser`, no Node built-ins) and exposes `@agentix-e/timesfm-web/benchmarks`. The 885 MB model must fit in WASM ~4GB memory. Real-browser E2E tests (`pnpm test:e2e`, `vitest.e2e.config.ts`, Playwright/Chromium + esbuild browser bundle + COOP/COEP headers) verify exact preprocess→ONNX→postprocess numerics against deterministic tiny ONNX fixtures (TimesFM, Chronos-3 including trend differencing, Chronos-2 joint inference), cross-patch autoregressive decoding, determinism, buffer loading with progress events, provider fallback and error mapping; `TIMESFM_WEB_E2E_MODEL` adds the full 885 MB model test.
 
 ### Layer 4: CLI Tool (timesfm-cli)
-- Commander-based CLI with commands: setup, chronos2 setup, forecast, info
+- Commander-based CLI with commands: setup, chronos2 setup, forecast, orchestrate, info
 - Download source selection: `--source github|custom` (`TIMESFM_DOWNLOAD_SOURCE`) for TimesFM, `--source auto|github|huggingface|custom` (`TIMESFM_CHRONOS2_DOWNLOAD_SOURCE`) for Chronos-2, plus `--url` for custom mirrors
 - CSV input/output with auto NaN interpolation (csv-parse, csv-stringify)
 - Model path resolution: --model flag → TIMESFM_MODEL_PATH env → cache → auto-download

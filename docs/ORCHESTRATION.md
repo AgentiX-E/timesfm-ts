@@ -632,6 +632,42 @@ through `ForecastAdvisor`.
   routing table over lightly fine-tuned experts, which is the natural next
   step once a host has fine-tuned candidates (inject via `ForecastAdvisor`).
 
+## CLI
+
+`@agentix-e/timesfm-cli` exposes the same pipeline as `timesfm orchestrate`:
+
+```bash
+# Heuristic routing across TimesFM, Chronos-2 and Chronos-3 on one CSV
+timesfm orchestrate --horizon 24 --models timesfm,chronos2,chronos3 \
+  --timesfm-model ./models/timesfm-2.5.onnx \
+  --chronos2-model ./models/chronos-2.onnx \
+  --chronos3-model ./models/chronos-3-small.onnx \
+  --metric wql --output forecasts.json data.csv
+
+# Serialized learned router with per-series blending
+timesfm orchestrate --horizon 24 --models timesfm,chronos2 \
+  --advisor learned --router-model router.json \
+  --learned-mode blend --learned-temperature 0.1 --learned-top-k 3 data.csv
+
+# LLM advisor (OpenAI-compatible endpoint, credentials from the environment)
+TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 \
+TIMESFM_LLM_MODEL=deepseek-chat \
+TIMESFM_LLM_API_KEY=... \
+timesfm orchestrate --horizon 24 --models timesfm,chronos2 --advisor llm data.csv
+```
+
+`orchestrateCSV()` parses the CSV once (`date` column plus numeric value
+columns), removes trailing gaps, builds one `OrchestrationSeries` per value
+column (shared group `--group`, frequency `--frequency`), loads the requested
+backends, runs a causal rolling-origin backtest by default (`--backtest-folds`,
+disable with `--no-backtest`), derives the plan through the selected advisor
+and writes JSON (`plan`, per-series `model`/`weights`/`confidence`/`rationale`,
+`point_forecast`, `q10`..`q90`, `models_summary`, `errors`, `backtest`) or CSV
+(`series_id,horizon_step,model,point_forecast,q10,q50,q90`). Every loaded model
+is disposed even when a factory or the pipeline throws, and `--concurrency`
+controls parallel forecast jobs. See `packages/timesfm-cli/README.md` for the
+full option table.
+
 ## Limitations
 
 - Evidence needs a historical backtest: either labeled future windows,
@@ -650,6 +686,13 @@ through `ForecastAdvisor`.
 - The LLM advisor adds network latency and nondeterminism when enabled;
   temperature 0 and JSON mode improve stability, but the deterministic heuristic
   remains the reproducible baseline.
+- Per-(configuration, model) point/quantile shift calibration fitted on the 25
+  validation windows was evaluated as a CPU proxy for TW3Cast-style specialists
+  and degraded holdout normalized MASE (Chronos-3 Small 0.6815 → 0.7183,
+  paired config-cluster bootstrap 95 % CI [+0.0189, +0.1488]) with unchanged
+  WQL and only a 6-point MAE improvement; gated selection over raw forecasts
+  (0.6847–0.6907) also trails best-fixed Small. It is not shipped; see
+  `docs/benchmark/GIFT-EVAL.md`.
 
 ## Tests
 
@@ -666,3 +709,10 @@ extraction, ridge fitting, JSON validation, per-series decisions, series/group
 precedence, leave-one-out sample construction and end-to-end orchestration with
 100% statement, branch, function and line coverage for `learned-router.ts`; the
 97-configuration catalogue has 9 additional tests.
+`packages/timesfm-cli/test/orchestrate.test.ts` (24 tests) and
+`orchestrate-factories.test.ts` (7 tests) cover the CLI orchestration flow
+(JSON/CSV output, stdout, learned select/blend, injected and OpenAI-compatible
+LLM advisors with fallback, option validation, failure isolation, disposal on
+error) and the default backend factories (TimesFM, Chronos-2, Chronos-3 output
+conversion, context truncation and disposal) with 100% statement/function/line
+and >96% branch coverage for `orchestrate.ts`.

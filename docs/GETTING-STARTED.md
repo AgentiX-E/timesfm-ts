@@ -951,6 +951,33 @@ npx @agentix-e/timesfm-cli forecast \
   input.csv
 ```
 
+### Multi-Model Orchestration
+
+```bash
+# Run TimesFM, Chronos-2 and Chronos-3 over the same CSV and route per group
+npx @agentix-e/timesfm-cli orchestrate \
+  --timesfm-model ./models/timesfm-2.5.onnx \
+  --horizon 24 --models timesfm,chronos2,chronos3 \
+  --metric wql --output forecasts.json input.csv
+
+# Learned router (serialized LearnedRouterModel JSON)
+npx @agentix-e/timesfm-cli orchestrate --horizon 24 \
+  --models timesfm,chronos2 --advisor learned \
+  --router-model router.json --learned-mode blend input.csv
+
+# LLM advisor (credentials only from the environment)
+TIMESFM_LLM_BASE_URL=https://api.deepseek.com/v1 TIMESFM_LLM_MODEL=deepseek-chat \
+TIMESFM_LLM_API_KEY=... npx @agentix-e/timesfm-cli orchestrate \
+  --horizon 24 --models timesfm,chronos2 --advisor llm input.csv
+```
+
+`orchestrate` cuts a causal rolling-origin backtest from each history
+(`--backtest-folds`, disable with `--no-backtest`), derives a routing plan with
+the heuristic, a serialized learned router or an OpenAI-compatible LLM advisor,
+and writes JSON (`plan`, per-series `model`/`weights`, `point_forecast`,
+`q10`..`q90`, `models_summary`, `backtest`) or CSV. See
+`packages/timesfm-cli/README.md` for the complete option table.
+
 ### CLI Parameters
 
 | Parameter                       | Required | Description                        |
