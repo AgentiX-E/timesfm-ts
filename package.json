@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@agentix-e/timesfm-node": "workspace:*",
-    "@changesets/cli": "^2.31.0",
+    "@changesets/cli": "^3.2.0",
     "@types/node": "^26.0.1",
     "@typescript-eslint/eslint-plugin": "^8.62.1",
     "@typescript-eslint/parser": "^8.62.1",
